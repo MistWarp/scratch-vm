@@ -80,6 +80,8 @@ const defaultBuiltinExtensions = {
 
 const ERROR_THROTTLE_MS = 250;
 
+const NEVER_REGISTERED = /did not finish registering/;
+
 const toDataURL = source => `data:application/javascript,${encodeURIComponent(source)}`;
 
 const workerIdOf = serviceName => +serviceName.split('.')[1];
@@ -476,7 +478,7 @@ class ExtensionManager {
             await loadSandboxedOnce(rewritten);
             this._finishedLoadingExtensionScript();
         } catch (rewrittenError) {
-            if (rewritten === extensionURL) {
+            if (rewritten === extensionURL || NEVER_REGISTERED.test(String(rewrittenError && rewrittenError.message))) {
                 return this._failedLoadingExtensionScript(rewrittenError);
             }
             log.warn(`Falling back to original extension URL after rewrite failed: ${extensionURL}`,

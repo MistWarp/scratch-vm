@@ -6,14 +6,20 @@ const source = fs.readFileSync(require.resolve('../../src/extension-support/exte
 
 const startWorker = behavior => {
     let finish;
-    let timeout;
+    const timers = [];
     const errors = new Map();
     const result = new Promise(resolve => { finish = resolve; });
     const context = {
         module: {exports: {}},
-        setTimeout: callback => { timeout = callback; return 1; },
-        clearTimeout: () => {},
+        setTimeout: (callback, ms) => {
+            timers.push({callback, ms, cleared: false});
+            return timers.length;
+        },
+        clearTimeout: handle => {
+            if (timers[handle - 1]) timers[handle - 1].cleared = true;
+        },
         self: {
+            alert: () => {},
             addEventListener: (type, callback) => errors.set(type, callback),
             removeEventListener: type => errors.delete(type)
         },
@@ -23,7 +29,8 @@ const startWorker = behavior => {
                 script,
                 register: object => context.Scratch.extensions.register(object),
                 crash: () => errors.get('error')({message: 'Extension requires VM access'}),
-                timeout: () => timeout()
+                alert: message => context.self.alert(message),
+                timeout: () => timers.find(timer => timer.ms === 30000).callback()
             }))}
         }
     };
@@ -56,11 +63,16 @@ const startWorker = behavior => {
         })
     })[name];
     vm.runInNewContext(source, context);
-    return {result, errors};
+    const fire = async ms => {
+        for (let i = 0; i < 20 && !timers.some(timer => timer.ms === ms); i++) await new Promise(setImmediate);
+        const timer = timers.find(candidate => candidate.ms === ms);
+        if (timer && !timer.cleared) timer.callback();
+    };
+    return {result, errors, fire};
 };
 
 test('a script which loads without registering fails instead of hanging', async () => {
-    const worker = startWorker(({script, timeout}) => { script.onload(); timeout(); });
+    const worker = startWorker(({script, timeout}) => { script.onload(); setImmediate(timeout); });
     const [, error] = await worker.result;
     assert.match(error, /did not finish registering/);
     await new Promise(resolve => setImmediate(resolve));
@@ -83,5 +95,40 @@ test('registration rejection reaches the host', async () => {
 test('valid sandboxed extensions still initialize', async () => {
     const [id, error] = await startWorker(({script, register}) => { register({}); script.onload(); }).result;
     assert.strictEqual(id, 1);
+    assert.strictEqual(error, undefined);
+});
+
+test('a script that never arrives says it did not finish loading', async () => {
+    const worker = startWorker(({timeout}) => { timeout(); });
+    const [, error] = await worker.result;
+    assert.match(error, /did not finish loading/);
+});
+
+test('an extension that alerts and stops before registering fails after a short wait', async () => {
+    const worker = startWorker(({script, alert}) => {
+        alert('Tile Grids must run unsandboxed');
+        script.onload();
+    });
+    await worker.fire(1000);
+    const [, error] = await worker.result;
+    assert.match(error, /Tile Grids must run unsandboxed/);
+});
+
+test('an extension that alerts and then registers still loads', async () => {
+    const [, error] = await startWorker(({script, alert, register}) => {
+        alert('Welcome');
+        register({});
+        script.onload();
+    }).result;
+    assert.strictEqual(error, undefined);
+});
+
+test('an extension that alerts and registers a moment later still loads', async () => {
+    const worker = startWorker(({script, alert, register}) => {
+        alert('Extension v1.2 loaded');
+        script.onload();
+        setImmediate(() => register({}));
+    });
+    const [, error] = await worker.result;
     assert.strictEqual(error, undefined);
 });
