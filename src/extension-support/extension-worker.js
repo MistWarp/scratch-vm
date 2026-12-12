@@ -14,6 +14,19 @@ const translate = createTranslate(null);
 let scriptCounter = 0;
 let scriptNames = [];
 
+const alertsWhileLoading = [];
+
+const keepAlertsWhileLoading = () => {
+    if (isWorker || typeof self.alert !== 'function') return;
+    const showAlert = self.alert;
+    self.alert = function (...args) {
+        alertsWhileLoading.push(String(args[0]));
+        return showAlert.apply(this, args);
+    };
+};
+
+keepAlertsWhileLoading();
+
 const readEmbeddedSource = url => {
     if (!url.startsWith('data:') || typeof fetch !== 'function' || typeof Blob !== 'function') {
         return Promise.resolve(null);
@@ -74,6 +87,9 @@ class ExtensionWorker {
                 });
                 try {
                     await Promise.race([loadScripts(extension), failed]);
+                    if (this.initialRegistrations.length === 0 && alertsWhileLoading.length > 0) {
+                        throw new Error(alertsWhileLoading[0]);
+                    }
                     await Promise.race([this.firstRegistrationPromise, failed]);
 
                     const initialRegistrations = this.initialRegistrations;

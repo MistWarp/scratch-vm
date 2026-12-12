@@ -14,6 +14,7 @@ const startWorker = behavior => {
         setTimeout: callback => { timeout = callback; return 1; },
         clearTimeout: () => {},
         self: {
+            alert: () => {},
             addEventListener: (type, callback) => errors.set(type, callback),
             removeEventListener: type => errors.delete(type)
         },
@@ -23,6 +24,7 @@ const startWorker = behavior => {
                 script,
                 register: object => context.Scratch.extensions.register(object),
                 crash: () => errors.get('error')({message: 'Extension requires VM access'}),
+                alert: message => context.self.alert(message),
                 timeout: () => timeout()
             }))}
         }
@@ -83,5 +85,23 @@ test('registration rejection reaches the host', async () => {
 test('valid sandboxed extensions still initialize', async () => {
     const [id, error] = await startWorker(({script, register}) => { register({}); script.onload(); }).result;
     assert.strictEqual(id, 1);
+    assert.strictEqual(error, undefined);
+});
+
+test('an extension that alerts and stops before registering fails right away', async () => {
+    const worker = startWorker(({script, alert}) => {
+        alert('Tile Grids must run unsandboxed');
+        script.onload();
+    });
+    const [, error] = await worker.result;
+    assert.match(error, /Tile Grids must run unsandboxed/);
+});
+
+test('an extension that alerts and then registers still loads', async () => {
+    const [, error] = await startWorker(({script, alert, register}) => {
+        alert('Welcome');
+        register({});
+        script.onload();
+    }).result;
     assert.strictEqual(error, undefined);
 });
