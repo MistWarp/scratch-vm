@@ -16,6 +16,8 @@ let scriptNames = [];
 
 const alertsWhileLoading = [];
 
+const REGISTER_AFTER_ALERT_MS = 1000;
+
 const keepAlertsWhileLoading = () => {
     if (isWorker || typeof self.alert !== 'function') return;
     const showAlert = self.alert;
@@ -70,10 +72,13 @@ class ExtensionWorker {
                 this.workerId = id;
 
                 let timer;
+                let alertTimer;
                 let onError;
+                let scriptLoaded = false;
                 const failed = new Promise((resolve, reject) => {
-                    timer = setTimeout(() => reject(new Error(
-                        `Extension did not finish registering within 30 seconds: ${extension}`
+                    timer = setTimeout(() => reject(new Error(scriptLoaded ?
+                        `Extension did not finish registering within 30 seconds: ${extension}` :
+                        `Extension did not finish loading within 30 seconds: ${extension}`
                     )), 30000);
                     onError = event => {
                         const error = new Error(event.message || `Extension failed to start: ${extension}`);
@@ -87,8 +92,13 @@ class ExtensionWorker {
                 });
                 try {
                     await Promise.race([loadScripts(extension), failed]);
+                    scriptLoaded = true;
                     if (this.initialRegistrations.length === 0 && alertsWhileLoading.length > 0) {
-                        throw new Error(alertsWhileLoading[0]);
+                        const stoppedAfterAlert = new Promise((resolve, reject) => {
+                            alertTimer = setTimeout(() => reject(new Error(alertsWhileLoading[0])),
+                                REGISTER_AFTER_ALERT_MS);
+                        });
+                        await Promise.race([this.firstRegistrationPromise, failed, stoppedAfterAlert]);
                     }
                     await Promise.race([this.firstRegistrationPromise, failed]);
 
@@ -104,6 +114,7 @@ class ExtensionWorker {
                     await dispatch.call('extensions', 'onWorkerInit', id, `${e}`, location);
                 } finally {
                     clearTimeout(timer);
+                    clearTimeout(alertTimer);
                     if (typeof self.removeEventListener === 'function') self.removeEventListener('error', onError);
                 }
             });

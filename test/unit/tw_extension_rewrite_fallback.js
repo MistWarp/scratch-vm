@@ -60,3 +60,10 @@ test('a pinned copy that fails to load still falls back to the original URL', as
     assert.ok(error);
     assert.strictEqual(attempts, 2);
 });
+
+test('a pinned copy that never finished loading still falls back to the original URL', async () => {
+    const {attempts} = await loadPinnedCopyThatFails(
+        'Error: Extension did not finish loading within 30 seconds: https://example.com/pinned-copy.js'
+    );
+    assert.strictEqual(attempts, 2);
+});
