@@ -103,17 +103,26 @@ const recordDefinition = (definition, any) => {
     const addField = name => {
         if (typeof name === 'string' && name && !fields.includes(name)) fields.push(name);
     };
-    const input = new Proxy({}, {
-        get (object, key) {
-            if (key === 'appendField') {
-                return (field, name) => {
-                    addField(name);
-                    return input;
-                };
+    const makeInput = inputName => {
+        let input = null;
+        const chainable = new Proxy(() => {}, {
+            apply: () => input,
+            get: (object, key) => (typeof key === 'symbol' ? object[key] : any)
+        });
+        input = new Proxy({}, {
+            get (object, key) {
+                if (key === 'name') return inputName;
+                if (key === 'appendField') {
+                    return (field, name) => {
+                        addField(name);
+                        return input;
+                    };
+                }
+                return chainable;
             }
-            return () => input;
-        }
-    });
+        });
+        return input;
+    };
     const state = {};
     const self = new Proxy(state, {
         get (object, key) {
@@ -136,10 +145,10 @@ const recordDefinition = (definition, any) => {
             if (key === 'appendValueInput' || key === 'appendStatementInput') {
                 return name => {
                     addInput(name);
-                    return input;
+                    return makeInput(name);
                 };
             }
-            if (key === 'appendDummyInput') return () => input;
+            if (key === 'appendDummyInput') return name => makeInput(name);
             if (key === 'getInput' || key === 'getField') return () => null;
             if (key === 'inputList') return [];
             if (Object.prototype.hasOwnProperty.call(object, key)) return object[key];
