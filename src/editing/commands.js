@@ -12,8 +12,8 @@ const METHODS = [
     'addCostume', 'addCostumeFromLibrary', 'duplicateCostume', 'deleteCostume', 'renameCostume',
     'reorderCostume', 'shareCostumeToTarget', 'updateSvg', 'updateBitmap',
     'addSound', 'duplicateSound', 'deleteSound', 'renameSound', 'reorderSound',
-    'shareSoundToTarget', 'updateSoundBuffer', 'shareBlocksToTarget', 'postSpriteInfo', 'addBackdrop',
-    'setVariableValue'
+    'shareSoundToTarget', 'updateSoundBuffer', 'replaceSoundEncoding', 'shareBlocksToTarget',
+    'postSpriteInfo', 'addBackdrop', 'setVariableValue'
 ];
 const EXTENSIONS = ['loadExtensionURL', 'removeExtension', 'reorderExtension'];
 const INDEXED = {
@@ -29,6 +29,7 @@ const INDEXED = {
     deleteSound: ['sounds', 0],
     renameSound: ['sounds', 0],
     updateSoundBuffer: ['sounds', 0],
+    replaceSoundEncoding: ['sounds', 1],
     shareSoundToTarget: ['sounds', 0],
     reorderSound: ['sounds', 1]
 };
@@ -125,6 +126,7 @@ class EditingCommands {
             args = [args[0], clampIndex(args[1], list), clampIndex(args[2], list)];
             if (args[1] === args[2]) return false;
         }
+        if (method === 'replaceSoundEncoding') target = vm.runtime.getTargetById(args[0]);
         if (method === 'addBackdrop') target = vm.runtime.getTargetForStage();
         if (method === 'setVariableValue') {
             const owner = vm.runtime.getTargetById(args[0]);

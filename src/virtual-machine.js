@@ -38,6 +38,8 @@ const {replaceTargetScripts} = require('./engine/replace-target-scripts');
 
 const RESERVED_NAMES = ['_mouse_', '_stage_', '_edge_', '_myself_', '_random_'];
 
+const SOUND_LENGTH_TOLERANCE_SECONDS = 0.01;
+
 const RESERVED_METADATA_KEYS = ['semver', 'vm', 'origin', 'platform'];
 
 if (typeof document === 'undefined') {
@@ -1544,6 +1546,35 @@ class VirtualMachine extends EventEmitter {
         // encoding the updated sound. We don't want to store anything in this
         // case, and gui should have logged an error.
 
+        this.emitTargetsUpdate();
+    }
+
+    async replaceSoundEncoding (targetId, soundIndex, encoding, dataFormat) {
+        const target = this.runtime.getTargetById(targetId);
+        const sound = target && target.sprite.sounds[soundIndex];
+        if (!sound) throw new Error('The sound no longer exists.');
+        const {audioEngine, storage} = this.runtime;
+        const replacedAsset = sound.asset;
+        const data = new Uint8Array(encoding);
+        const buffer = audioEngine ? await audioEngine.decodeSoundBuffer({data}) : null;
+        const duration = sound.sampleCount / sound.rate;
+        if (buffer && Math.abs(buffer.duration - duration) > SOUND_LENGTH_TOLERANCE_SECONDS) {
+            throw new Error('The new encoding does not have the same length as the sound.');
+        }
+        if (sound.asset !== replacedAsset || !target.sprite.sounds.includes(sound)) {
+            throw new Error('The sound changed while it was being encoded.');
+        }
+        sound.asset = storage.createAsset(storage.AssetType.Sound, dataFormat, data, null, true);
+        sound.assetId = sound.asset.assetId;
+        sound.dataFormat = dataFormat;
+        sound.format = '';
+        sound.md5 = `${sound.assetId}.${dataFormat}`;
+        if (buffer) {
+            const player = target.sprite.soundBank && target.sprite.soundBank.getSoundPlayer(sound.soundId);
+            if (player) player.buffer = buffer;
+            sound.sampleCount = buffer.length;
+            sound.rate = buffer.sampleRate;
+        }
         this.emitTargetsUpdate();
     }
 
