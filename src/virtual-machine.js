@@ -1549,10 +1549,11 @@ class VirtualMachine extends EventEmitter {
         this.emitTargetsUpdate();
     }
 
-    async replaceSoundEncoding (targetId, soundIndex, encoding, dataFormat) {
+    async replaceSoundEncoding (targetId, soundIndex, encoding, dataFormat, replacedMd5) {
         const target = this.runtime.getTargetById(targetId);
         const sound = target && target.sprite.sounds[soundIndex];
         if (!sound) throw new Error('The sound no longer exists.');
+        if (sound.md5 !== replacedMd5) throw new Error('The sound changed before it was replaced.');
         const {audioEngine, storage} = this.runtime;
         const replacedAsset = sound.asset;
         const data = new Uint8Array(encoding);
