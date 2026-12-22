@@ -2,6 +2,7 @@ const StringUtil = require('../util/string-util');
 const log = require('../util/log');
 const AsyncLimiter = require('../util/async-limiter');
 const {loadSvgString, serializeSvgToString} = require('@turbowarp/scratch-svg-renderer');
+const canStayEncoded = require('./can-stay-encoded');
 const {parseVectorMetadata} = require('../serialization/tw-costume-import-export');
 
 const loadVector_ = function (costume, runtime, rotationCenter, optVersion) {
@@ -156,9 +157,15 @@ const _persistentReadImage = async asset => {
     throw firstError;
 };
 
+const _readEncodedImage = asset => {
+    const url = URL.createObjectURL(new Blob([asset.data], {type: asset.assetType.contentType}));
+    return readAsImageElement(url).finally(() => URL.revokeObjectURL(url));
+};
+
 // Browsers break when we do too many createImageBitmap at the same time.
 const MAX_CONCURRENT_IMAGE_DECODES = 50;
 const readImage = new AsyncLimiter(_persistentReadImage, MAX_CONCURRENT_IMAGE_DECODES);
+const readEncodedImage = new AsyncLimiter(_readEncodedImage, MAX_CONCURRENT_IMAGE_DECODES);
 
 /**
  * Return a promise to fetch a bitmap from storage and return it as a canvas
@@ -191,9 +198,10 @@ const fetchBitmapCanvas_ = function (costume, runtime, rotationCenter, assetLoad
             return null;
         }
 
+        const reader = runtime.renderer.residency && canStayEncoded(asset.data) ? readEncodedImage : readImage;
         return assetLoad ?
-            assetLoad.cacheImage(asset, () => readImage.do(asset)) :
-            readImage.do(asset);
+            assetLoad.cacheImage(asset, () => reader.do(asset)) :
+            reader.do(asset);
     }))
         .then(([baseImageElement, textImageElement]) => {
             if (!baseImageElement) {
