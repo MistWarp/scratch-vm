@@ -571,7 +571,7 @@ class JSGenerator {
                 Precedence.EQUALITY
             );
         case InputOpcode.OP_COS:
-            return primary(`roundTrig(Math.cos(Math.PI * ${at(node.value, Precedence.EXPONENT)} / 180))`);
+            return primary(`trigCos(${argument(node.value)})`);
         case InputOpcode.OP_DIVIDE:
             return binary(at(node.left, Precedence.MULTIPLICATIVE), '/', at(node.right, Precedence.EXPONENT), Precedence.MULTIPLICATIVE);
         case InputOpcode.OP_EQUALS: {
@@ -670,6 +670,12 @@ class JSGenerator {
                 const modulus = +node.right.inputs.value;
                 const exponent = Math.round(Math.log2(modulus));
                 if (exponent >= 0 && exponent <= 52 && 2 ** exponent === modulus) {
+                    if (exponent <= 31 && !node.left.isSometimesType(InputType.NUMBER_FRACT)) {
+                        const temp = this.localVariables.next();
+                        this.expressionTempVariables.push(temp);
+                        const masked = `(${temp} = ${argument(node.left)}) & ${modulus - 1}`;
+                        return expression(`${masked} || ${temp} - ${temp}`, Precedence.OR);
+                    }
                     return primary(`modP2(${argument(node.left)}, ${modulus})`);
                 }
                 if (Number.isFinite(modulus) && modulus !== 0) {
@@ -702,7 +708,7 @@ class JSGenerator {
         case InputOpcode.OP_ROUND:
             return primary(`Math.round(${argument(node.value)})`);
         case InputOpcode.OP_SIN:
-            return primary(`roundTrig(Math.sin(Math.PI * ${at(node.value, Precedence.EXPONENT)} / 180))`);
+            return primary(`trigSin(${argument(node.value)})`);
         case InputOpcode.OP_SQRT:
             return primary(`Math.sqrt(${argument(node.value)})`);
         case InputOpcode.OP_SUBTRACT:

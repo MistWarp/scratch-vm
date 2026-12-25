@@ -2,7 +2,6 @@
 
 const {StackOpcode, InputOpcode, InputType} = require('./enums.js');
 const {foldStack} = require('./irfold');
-const log = require('../util/log');
 
 // These imports are used by jsdoc comments but eslint doesn't know that
 /* eslint-disable no-unused-vars */
@@ -27,13 +26,16 @@ class TypeState {
     constructor () {
         /** @type {Object.<string, InputType | 0>}*/
         this.variables = Object.create(null);
+
+        this.cleared = false;
     }
 
     /**
      * @returns {boolean}
      */
     clear () {
-        let modified = false;
+        let modified = !this.cleared;
+        this.cleared = true;
         for (const varId in this.variables) {
             if (this.variables[varId] !== InputType.ANY) {
                 modified = true;
@@ -53,6 +55,7 @@ class TypeState {
         for (const varId in this.variables) {
             clone.variables[varId] = this.variables[varId];
         }
+        clone.cleared = this.cleared;
         return clone;
     }
 
@@ -63,7 +66,9 @@ class TypeState {
      * @private
      */
     mutate (other, stateMutator) {
-        let modified = false;
+        const cleared = this.cleared || other.cleared;
+        let modified = cleared !== this.cleared;
+        this.cleared = cleared;
         for (const varId in other.variables) {
             const newValue = stateMutator(varId);
             if (newValue !== this.variables[varId]) {
@@ -104,6 +109,7 @@ class TypeState {
         return this.mutate(other, varId => {
             const otherType = other.variables[varId];
             if (otherType) return otherType;
+            if (other.cleared) return InputType.ANY;
             return this.variables[varId] ?? InputType.ANY;
         });
     }
@@ -150,6 +156,7 @@ class IROptimizer {
 
         /** @private @type {TypeState | null} The state the analyzed script could exit in */
         this.exitState = null;
+        this.analyzedBreaks = 0;
     }
 
     /**
@@ -609,13 +616,28 @@ class IROptimizer {
             modified = state.setVariableType(inputs.variable, inputs.value.type) || modified;
             break;
         case StackOpcode.CONTROL_WHILE:
-        case StackOpcode.CONTROL_FOR:
-            modified = this.analyzeInputs(inputs, state) || modified;
+        case StackOpcode.CONTROL_FOR: {
+            const breaks = this.analyzedBreaks;
             modified = this.analyzeLoopedStack(inputs.do, state, stackBlock, true) || modified;
+            if (breaks !== this.analyzedBreaks) modified = state.clear() || modified;
             break;
-        case StackOpcode.CONTROL_REPEAT:
+        }
+        case StackOpcode.CONTROL_REPEAT: {
             modified = this.analyzeInputs(inputs, state) || modified;
+            const breaks = this.analyzedBreaks;
             modified = this.analyzeLoopedStack(inputs.do, state, stackBlock, false) || modified;
+            if (breaks !== this.analyzedBreaks) modified = state.clear() || modified;
+            break;
+        }
+        case StackOpcode.CONTROL_BREAK:
+            this.analyzedBreaks++;
+            break;
+        case StackOpcode.CONTROL_SWITCH:
+        case StackOpcode.CONTROL_CASE:
+        case StackOpcode.CONTROL_DEFAULT:
+            modified = this.analyzeInputs(inputs, state) || modified;
+            modified = state.clear() || modified;
+            modified = this.analyzeStack(inputs.do, state.clone()) || modified;
             break;
         case StackOpcode.CONTROL_IF_ELSE: {
             modified = this.analyzeInputs(inputs, state) || modified;
@@ -740,32 +762,29 @@ class IROptimizer {
             if (willReevaluateInputs) {
                 modified = this.analyzeInputs(block.inputs, state) || modified;
             }
+            if (block.opcode === StackOpcode.CONTROL_FOR) {
+                state.setVariableType(block.inputs.variable, InputType.NUMBER_POS_INT);
+            }
             block.entryState = state.clone();
             block.exitState = state.clone();
             return this.analyzeStack(stack, state) || modified;
         }
 
-        let iterations = 0;
+        const conditionState = state.clone();
         let keepLooping;
         do {
-            // If we are stuck in an apparent infinite loop, give up and assume the worst.
-            if (iterations > 10000) {
-                log.error('analyzeLoopedStack stuck in likely infinite loop; quitting', block, state);
-                modified = state.clear();
-                block.entryState = state.clone();
-                block.exitState = state.clone();
-                modified = this.analyzeInputs(block.inputs, state) || modified;
-                return this.analyzeStack(stack, state) || modified;
-            }
-            iterations++;
-
-            const newState = state.clone();
-            modified = this.analyzeStack(stack, newState) || modified;
-            modified = (keepLooping = state.or(newState)) || modified;
-
+            state.overwrite(conditionState);
             if (willReevaluateInputs) {
                 modified = this.analyzeInputs(block.inputs, state) || modified;
             }
+
+            const bodyState = state.clone();
+            if (block.opcode === StackOpcode.CONTROL_FOR) {
+                bodyState.setVariableType(block.inputs.variable, InputType.NUMBER_POS_INT);
+            }
+            modified = this.analyzeStack(stack, bodyState) || modified;
+            keepLooping = conditionState.or(bodyState);
+            modified = keepLooping || modified;
         } while (keepLooping);
         block.entryState = state.clone();
         return modified;

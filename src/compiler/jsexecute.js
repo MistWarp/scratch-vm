@@ -17,6 +17,7 @@ const globalState = {
     blockUtility: require('./compat-block-utility'),
     listFind: require('./list-search').listFind,
     listsMayHaveChanged: require('./list-search').listsMayHaveChanged,
+    trig: require('../util/tw-trig'),
     /** @type{import("../engine/thread")?} */
     thread: null
 };
@@ -671,29 +672,23 @@ runtimeFunctions.mod = `const mod = (n, modulus) => {
 
 runtimeFunctions.modP2 = `const modP2 = (n, modulus) => n - (Math.floor(n / modulus) * modulus)`;
 
-const roundTrigBody = `const scaled = (value + 0) * 1e10;
+runtimeFunctions.roundTrig = `const roundTrig = value => {
+    const scaled = (value + 0) * 1e10;
     const rounded = Math.round(scaled);
     if (Math.abs(rounded - scaled) < 0.4999 && Math.abs(scaled) < 8e11) return rounded / 1e10;
-    return parseFloat(value.toFixed(10));`;
-
-runtimeFunctions.roundTrig = `const roundTrig = value => {
-    ${roundTrigBody}
+    return parseFloat(value.toFixed(10));
 }`;
+
+runtimeFunctions.trigSin = `const trigSin = globalState.trig.sin`;
+
+runtimeFunctions.trigCos = `const trigCos = globalState.trig.cos`;
 
 /**
  * Implements Scratch tangent.
  * @param {number} angle Angle in degrees.
  * @returns {number} value of tangent or Infinity or -Infinity
  */
-runtimeFunctions.tan = `const tan = (angle) => {
-    angle = angle % 360;
-    switch (angle) {
-    case -270: case 90: return Infinity;
-    case -90: case 270: return -Infinity;
-    }
-    const value = Math.tan((Math.PI * angle) / 180);
-    ${roundTrigBody}
-}`;
+runtimeFunctions.tan = `const tan = globalState.trig.tan`;
 
 runtimeFunctions.tfBase = `const tfBaseChars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const tfBaseValid = /^(?:[2-9]|[12][0-9]|3[0-6])$/;

@@ -98,3 +98,109 @@ test('modulo by a constant keeps floored-division semantics', async () => {
 
     JSGenerator.testingApparatus = null;
 });
+
+const block = (opcode, parent, next, inputs = {}, fields = {}) => ({
+    opcode, parent, next, inputs, fields, topLevel: false
+});
+
+const variableField = name => ({VARIABLE: [name, name]});
+const numberInput = value => [1, [4, String(value)]];
+const warpMutation = {
+    tagName: 'mutation', children: [], proccode: 'run', argumentids: '[]', argumentnames: '[]',
+    argumentdefaults: '[]', warp: 'true'
+};
+const variableInput = name => [3, [12, name, name], [4, '']];
+
+const makeIntegerProject = (dividend, between) => {
+    const blocks = {
+        hat: {...block('event_whenflagclicked', null, 'call'), topLevel: true, x: 0, y: 0},
+        call: {...block('procedures_call', 'hat', null), mutation: warpMutation},
+        define: {...block('procedures_definition', null, 'floor', {custom_block: [1, 'prototype']}),
+            topLevel: true, x: 0, y: 500},
+        prototype: {...block('procedures_prototype', 'define', null), shadow: true, mutation: warpMutation},
+        floor: block('data_setvariableto', 'define', between ? 'change' : 'result',
+            {VALUE: [3, 'floorOf', [10, '']]}, variableField('v')),
+        floorOf: block('operator_mathop', 'floor', null, {NUM: [3, 'source', [4, '0']]},
+            {OPERATOR: ['floor', null]}),
+        source: block('motion_xposition', 'floorOf', null),
+        result: block('data_setvariableto', between ? 'change' : 'floor', null,
+            {VALUE: [3, 'mod', [10, '']]}, variableField('out')),
+        mod: block('operator_mod', 'result', null, {NUM1: variableInput('v'), NUM2: numberInput(4)})
+    };
+    if (between) {
+        Object.assign(blocks, between);
+        blocks.change.parent = 'floor';
+        blocks.change.next = 'result';
+    }
+    const project = makeProject();
+    project.targets[1].blocks = blocks;
+    project.targets[1].variables = {v: ['v', dividend], out: ['out', 'unset']};
+    return project;
+};
+
+const addHalf = parent => block('data_changevariableby', parent, null, {VALUE: numberInput(0.5)}, variableField('v'));
+
+const FRACTION_MAKERS = {
+    'a switch case': {
+        change: block('control_switch', 'floor', 'result', {VALUE: numberInput(1), SUBSTACK: [2, 'case']}),
+        case: block('control_case', 'change', null, {VALUE: numberInput(1), SUBSTACK: [2, 'add']}),
+        add: addHalf('case')
+    },
+    'a loop left early': {
+        change: block('control_repeat', 'floor', 'result', {TIMES: numberInput(1), SUBSTACK: [2, 'add']}),
+        add: {...addHalf('change'), next: 'leave'},
+        leave: block('control_break', 'add', 'restore'),
+        restore: block('data_setvariableto', 'leave', null, {VALUE: numberInput(8)}, variableField('v'))
+    },
+    'a for each counter': {
+        change: block('control_for_each', 'floor', 'result', {VALUE: numberInput(1), SUBSTACK: [2, 'add']},
+            variableField('v')),
+        add: addHalf('change')
+    }
+};
+
+const run = async project => {
+    const vm = new VirtualMachine();
+    vm.setCompilerOptions({enabled: true});
+    vm.runtime.start = () => {};
+    await vm.loadProject(project);
+    const sprite = vm.runtime.targets.find(target => target.getName() === 'Sprite');
+    return dividend => {
+        sprite.setXY(dividend, 0);
+        vm.greenFlag();
+        for (let i = 0; i < 3; i++) vm.runtime._step();
+        return Object.values(sprite.variables).find(variable => variable.name === 'out').value;
+    };
+};
+
+test('integer dividends are masked without changing the result', async () => {
+    let generated = '';
+    JSGenerator.testingApparatus = {
+        report (jsgen, factorySource) {
+            generated += factorySource;
+        }
+    };
+    const result = await run(makeIntegerProject(0, null));
+    for (const dividend of [0, -0, 1, -1, 4, -4, 7, -7, 2147483647, -2147483649, 4294967301, 1099511627781]) {
+        const expected = scratchMod(Math.floor(dividend), 4) || 0;
+        assert.strictEqual(result(dividend), expected, `floor(${dividend}) mod 4`);
+    }
+    assert.ok(/& 3 \|\|/.test(generated), 'a known integer is masked');
+    assert.ok(!generated.includes('modP2('), 'no helper is needed for a known integer');
+    JSGenerator.testingApparatus = null;
+});
+
+for (const [name, between] of Object.entries(FRACTION_MAKERS)) {
+    test(`a fraction made by ${name} is not masked away`, async () => {
+        let generated = '';
+        JSGenerator.testingApparatus = {
+            report (jsgen, factorySource) {
+                generated += factorySource;
+            }
+        };
+        const result = await run(makeIntegerProject(0, structuredClone(between)));
+        assert.strictEqual(result(5), 1.5);
+        assert.ok(generated.includes('modP2('), generated);
+        JSGenerator.testingApparatus = null;
+    });
+}

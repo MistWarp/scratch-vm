@@ -350,6 +350,8 @@ test('sin, cos and tan round the way Scratch does on every angle', () => {
     const operators = new Scratch3OperatorsBlocks({});
     const compiledRound = jsexecute.scopedEval('roundTrig');
     const compiledTan = jsexecute.scopedEval('tan');
+    const compiledSin = jsexecute.scopedEval('trigSin');
+    const compiledCos = jsexecute.scopedEval('trigCos');
     const check = angle => {
         const radians = (Math.PI * angle) / 180;
         const sin = scratchSin(angle);
@@ -363,6 +365,8 @@ test('sin, cos and tan round the way Scratch does on every angle', () => {
         if (
             !Object.is(compiledRound(Math.sin(radians)), sin) ||
             !Object.is(compiledRound(Math.cos(radians)), cos) ||
+            !Object.is(compiledSin(angle), sin) ||
+            !Object.is(compiledCos(angle), cos) ||
             !Object.is(compiledTan(angle), tan)
         ) assert.fail(`the compiled helpers disagree with Scratch at ${show(angle)}`);
     };
