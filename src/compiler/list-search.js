@@ -1,5 +1,7 @@
 /* eslint-disable no-undefined, prefer-template, no-self-compare */
 
+const COMBINING_DOT_ABOVE = '\u0307';
+
 const isNotActuallyZero = val => {
     if (typeof val !== 'string') return false;
     for (let i = 0; i < val.length; i++) {
@@ -42,14 +44,32 @@ const listScanGeneric = (list, item, start) => {
     }
     return -1;
 };
+const listScanUncased = (list, itemString, start) => {
+    const found = list.indexOf(itemString, start);
+    const end = found === -1 ? list.length : found;
+    for (let i = start; i < end; i++) {
+        const value = list[i];
+        if (typeof value === 'object' && ('' + value).toLowerCase() === itemString) {
+            return i;
+        }
+    }
+    return found;
+};
 const listScanText = (list, item, start) => {
     const itemString = ('' + item).toLowerCase();
+    if (itemString === itemString.toUpperCase()) {
+        return listScanUncased(list, itemString, start);
+    }
     const first = itemString.charCodeAt(0);
+    const lengthIsStable = !itemString.includes(COMBINING_DOT_ABOVE);
     for (let i = start; i < list.length; i++) {
         const value = list[i];
         if (typeof value === 'string') {
             if (value === item) {
                 return i;
+            }
+            if (lengthIsStable && value.length !== itemString.length) {
+                continue;
             }
             const code = value.charCodeAt(0);
             if (code < 128 && (code > 64 && code < 91 ? code + 32 : code) !== first) {
