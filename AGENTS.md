@@ -11,9 +11,31 @@ scratch-vm runs MistWarp projects: the runtime, the interpreter, the compiler, s
 | `src/compiler/` | `irgen` turns blocks into IR, then `iroptimizer` and `irfold`, then `jsgen` produces JS source, and `jsexecute` runs it. |
 | `src/serialization/` | sb2, sb3, compression, project options (`project-options-comment.js`) and reserved stage comments. |
 | `src/extension-support/` | The extension manager, sandboxing, and the toolbox conversion (`scratch-blocks-toolbox.js`). |
+| `src/blocks/definitions/` | One definition per block. The interpreter, the compiler, constant folding and the save format all read it. |
 | `src/blocks/`, `src/extensions/` | Core block packages and built-in extensions, including the MistWarp ones (`rotur`, `mistwarp_games`). |
 
 `src/` has no require cycles. Keep it that way: put shared constants and helpers in a leaf module rather than requiring back up the tree.
+
+## Adding or changing an operator block
+
+Everything the VM knows about an operator is one entry in `src/blocks/definitions/operators.js`:
+
+```js
+operator_letters_of: block({
+    inputs: {start: number('LETTER1'), end: number('LETTER2'), string: text('STRING')},
+    returns: STRING,
+    run: ({start, end, string}) => string.substring(start - 1, end),
+    compile: ({start, end, string}) => js`${string}.substring(${start} - 1, ${end})`
+})
+```
+
+- `inputs` names each input, gives its type and says which block input it comes from. Values reach `run` already converted to that type.
+- `run` is the interpreter, and folds the block at compile time when every input is a constant. Set `foldable: false` if the result is not always the same.
+- `compile` writes the JavaScript. Put inputs straight into the `js` template: brackets are added where they are needed. A string in a hole becomes a quoted string, and `temp()` gives a local variable. `toType` changes a constant in place, so read a constant's value before converting it.
+- `returns` is the widest type the result can have. The optional `narrow` works out a tighter one from the input types.
+- Optional: `variadic` (input prefix when the block can grow), `simplify` (return a cheaper equivalent), `lower` (change the inputs the compiler sees; needs `foldable: false`).
+
+`npm run check:types` checks the definitions, and so does your editor. `test/unit/tw_block_definitions.js` picks up new operators by itself and checks that they give the same result interpreted, folded and compiled.
 
 ## Things that look safe to change but are not
 

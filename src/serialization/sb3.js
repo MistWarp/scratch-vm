@@ -24,6 +24,7 @@ const {loadSound} = require('../import/load-sound.js');
 const {deserializeCostume, deserializeSound} = require('./deserialize-assets.js');
 const ProjectAssetLoad = require('./project-asset-load');
 const {CORE_OPCODE_PREFIXES} = require('../extension-support/core-extensions');
+const {blockDefinitions} = require('../blocks/definitions');
 
 const hasOwnProperty = Object.prototype.hasOwnProperty;
 
@@ -101,26 +102,20 @@ const primitiveOpcodeInfoMap = {
 // We don't enforce this limit, but Scratch does, so we need to handle it for compatibility.
 const UPSTREAM_MAX_COMMENT_LENGTH = 8000;
 
-const EXTENDABLE_OPERATORS = {
-    __proto__: null,
-    operator_add: 'NUM',
-    operator_subtract: 'NUM',
-    operator_multiply: 'NUM',
-    operator_divide: 'NUM',
-    operator_mod: 'NUM',
-    operator_and: 'OPERAND',
-    operator_or: 'OPERAND',
-    operator_join: 'STRING'
-};
+const EXTENDABLE_OPERATORS = Object.create(null);
+for (const opcode in blockDefinitions) {
+    const {savedAsPairs, variadic} = blockDefinitions[opcode];
+    if (savedAsPairs) EXTENDABLE_OPERATORS[opcode] = variadic;
+}
 
 // Blocks that vanilla Scratch has no opcode for, but which are constant enough to be saved as a
 // stage variable holding the value. Vanilla runs them as an ordinary variable reporter; MistWarp
 // turns them back into blocks on load. The id is the name so the same variable is reused forever.
-const VANILLA_CONSTANTS = {
-    __proto__: null,
-    operator_pi: {name: 'mistwarp.pi', value: Math.PI},
-    operator_newline: {name: 'mistwarp.newline', value: '\n'}
-};
+const VANILLA_CONSTANTS = Object.create(null);
+for (const opcode in blockDefinitions) {
+    const {savedAs: name, value} = blockDefinitions[opcode];
+    if (name) VANILLA_CONSTANTS[opcode] = {name, value};
+}
 
 const CONSTANT_OPCODE_BY_NAME = Object.create(null);
 for (const opcode in VANILLA_CONSTANTS) {

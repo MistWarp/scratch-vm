@@ -1,3 +1,5 @@
+const {blockDefinitions} = require('../blocks/definitions');
+
 const NAME_INPUTS = new Map([
     ['looks_switchcostumeto', 'COSTUME'],
     ['looks_switchbackdropto', 'BACKDROP'],
@@ -50,10 +52,7 @@ const PLAIN_OPCODES = new Set([
     'sensing_setdragmode', 'sensing_loudness', 'sensing_loud', 'sensing_timer', 'sensing_resettimer',
     'sensing_of', 'sensing_of_object_menu', 'sensing_current', 'sensing_dayssince2000', 'sensing_username',
     'sensing_userid', 'sensing_online',
-    'operator_add', 'operator_subtract', 'operator_multiply', 'operator_divide', 'operator_random',
-    'operator_gt', 'operator_lt', 'operator_equals', 'operator_and', 'operator_or', 'operator_not',
-    'operator_join', 'operator_letter_of', 'operator_length', 'operator_contains', 'operator_mod',
-    'operator_round', 'operator_mathop',
+    ...Object.keys(blockDefinitions),
     'data_variable', 'data_changevariableby', 'data_showvariable', 'data_hidevariable', 'data_listcontents',
     'data_deleteoflist', 'data_deletealloflist', 'data_itemoflist', 'data_itemnumoflist',
     'data_lengthoflist', 'data_listcontainsitem', 'data_showlist', 'data_hidelist', 'data_listindexall',

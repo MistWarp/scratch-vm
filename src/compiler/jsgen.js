@@ -6,6 +6,9 @@ const VariablePool = require('./variable-pool');
 const jsexecute = require('./jsexecute');
 const environment = require('./environment');
 const {StackOpcode, InputOpcode, InputType, COMPILER_INPUT_TYPES} = require('./enums.js');
+const {isSafeInputForEqualsOptimization} = require('./ir-values');
+const {Precedence, Template, shapeOf} = require('./js-template');
+const {operations} = require('../blocks/definitions');
 const {buildCompFuncHelpers} = require('./extension-compiler');
 const oldCompilerCompatibility = require('./old-compiler-compatibility.js');
 const Sampler = require('../engine/tw-sampler.js');
@@ -86,7 +89,7 @@ const PROMOTION_SAFE_INPUT = new Set([
     InputOpcode.SENSING_MOUSE_Y,
     InputOpcode.SENSING_MOUSE_DOWN,
     InputOpcode.SENSING_KEY_DOWN,
-    ...Object.values(InputOpcode).filter(opcode => opcode.startsWith('op.'))
+    ...operations.keys()
 ]);
 
 /**
@@ -103,30 +106,6 @@ const functionNameVariablePool = new VariablePool('fun');
  * Variable pool used for generated generator functions.
  */
 const generatorNameVariablePool = new VariablePool('gen');
-
-/**
- * JavaScript operator precedence of generated expressions. Higher binds tighter. An expression is
- * only parenthesized when it lands somewhere that needs it to bind tighter than it does.
- * @readonly
- * @enum {number}
- */
-const Precedence = {
-    LOWEST: 0,
-    YIELD: 2,
-    CONDITIONAL: 3,
-    NULLISH: 3,
-    OR: 4,
-    AND: 5,
-    BITWISE_OR: 6,
-    EQUALITY: 9,
-    RELATIONAL: 10,
-    SHIFT: 11,
-    ADDITIVE: 12,
-    MULTIPLICATIVE: 13,
-    EXPONENT: 14,
-    UNARY: 15,
-    CALL: 17
-};
 
 /**
  * @typedef Expression
@@ -154,25 +133,10 @@ const primary = js => expression(js, Precedence.CALL);
 const conditional = js => expression(js, Precedence.CONDITIONAL);
 
 /**
- * @param {string} left Already parenthesized as the operator needs.
- * @param {string} operator
- * @param {string} right Already parenthesized as the operator needs.
- * @param {Precedence} precedence Precedence of the operator.
- * @returns {Expression}
- */
-const binary = (left, operator, right, precedence) => expression(`${left} ${operator} ${right}`, precedence);
-
-/**
  * @param {string} operand Already bound at least as tightly as a unary operator.
  * @returns {Expression}
  */
 const unaryPlus = operand => expression(operand.startsWith('+') ? `+(${operand})` : `+${operand}`, Precedence.UNARY);
-
-/**
- * @param {string} js A comparison to negate as a whole.
- * @returns {Expression}
- */
-const unaryNot = js => expression(`!(${js})`, Precedence.UNARY);
 
 /**
  * @param {number} value
@@ -224,29 +188,6 @@ const foreign = js => {
         }
     }
     return primary(js);
-};
-
-/**
- * @param {IntermediateInput} input
- * @returns {boolean} true if the input is a literal below zero (not -0).
- */
-const isNegativeConstant = input => input.opcode === InputOpcode.CONSTANT &&
-    typeof input.inputs.value === 'number' && input.inputs.value < 0;
-
-const isSafeInputForEqualsOptimization = (input, other) => {
-    // Only optimize constants
-    if (input.opcode !== InputOpcode.CONSTANT) return false;
-    // Only optimize when the constant can always be thought of as a number
-    if (input.isAlwaysType(InputType.NUMBER) || input.isAlwaysType(InputType.STRING_NUM)) {
-        if (other.isSometimesType(InputType.NUMBER_NAN | InputType.STRING_NAN | InputType.BOOLEAN_INTERPRETABLE)) {
-            // Never optimize 0 if the other input can be NaN, '' or a boolean.
-            // eg. if '< 0 = "" >' was optimized it would turn into `0 === +""`,
-            //  which would be true even though Scratch would return false.
-            return (+input.inputs.value) !== 0;
-        }
-        return true;
-    }
-    return false;
 };
 
 /**
@@ -392,16 +333,36 @@ class JSGenerator {
         return `!${this.descendInputAt(block, Precedence.UNARY)}`;
     }
 
-    /**
-     * @param {IntermediateInput} block An input to compare case-insensitively.
-     * @returns {string} The input lowercased, done now if it is a literal.
-     */
-    descendLowercased (block) {
-        const input = block.toType(InputType.STRING);
-        if (input.opcode === InputOpcode.CONSTANT) {
-            return `"${sanitize(input.inputs.value.toLowerCase())}"`;
+    descendOperation (node, operation) {
+        if (operation.wrapsAround) this.descendedIntoModulo = true;
+        return this.descendTemplate(operation.compile(node, {
+            temp: () => {
+                const temp = this.localVariables.next();
+                this.expressionTempVariables.push(temp);
+                return primary(temp);
+            }
+        }));
+    }
+
+    descendTemplate (value) {
+        if (value instanceof Template) {
+            const {bindings, precedence, hole} = shapeOf(value);
+            if (hole >= 0) return this.descendTemplate(value.holes[hole]);
+            let js = value.strings[0];
+            for (let i = 0; i < bindings.length; i++) {
+                const part = this.descendTemplate(value.holes[i]);
+                const needsParentheses = part.precedence < bindings[i] ||
+                    (bindings[i] === Precedence.CALL && typeof value.holes[i] === 'number') ||
+                    (/[-+]$/.test(js) && /^[-+]/.test(part.js));
+                js += needsParentheses ? `(${part.js})` : part.js;
+                js += value.strings[i + 1];
+            }
+            return expression(js, precedence);
         }
-        return `${this.descendInputAt(input, Precedence.CALL)}.toLowerCase()`;
+        if (value instanceof IntermediateInput) return this.descendInputExpression(value);
+        if (typeof value === 'number') return numberLiteral(value);
+        if (typeof value === 'string') return primary(`"${sanitize(value)}"`);
+        return value;
     }
 
     /**
@@ -547,180 +508,6 @@ class JSGenerator {
         case InputOpcode.SENSING_MOUSE_Y:
             return primary('runtime.ioDevices.mouse.getScratchY()');
 
-        case InputOpcode.OP_ABS:
-            return primary(`Math.abs(${argument(node.value)})`);
-        case InputOpcode.OP_ACOS:
-            return expression(`Math.acos(${argument(node.value)}) * 180 / Math.PI`, Precedence.MULTIPLICATIVE);
-        case InputOpcode.OP_ADD:
-            if (isNegativeConstant(node.right)) {
-                // x + -1 reads as x - 1, and IEEE addition of a negated value is subtraction.
-                return binary(at(node.left, Precedence.ADDITIVE), '-', numberLiteral(-node.right.inputs.value).js, Precedence.ADDITIVE);
-            }
-            return binary(at(node.left, Precedence.ADDITIVE), '+', at(node.right, Precedence.MULTIPLICATIVE), Precedence.ADDITIVE);
-        case InputOpcode.OP_AND:
-            return binary(at(node.left, Precedence.AND), '&&', at(node.right, Precedence.BITWISE_OR), Precedence.AND);
-        case InputOpcode.OP_ASIN:
-            return expression(`Math.asin(${argument(node.value)}) * 180 / Math.PI`, Precedence.MULTIPLICATIVE);
-        case InputOpcode.OP_ATAN:
-            return expression(`Math.atan(${argument(node.value)}) * 180 / Math.PI`, Precedence.MULTIPLICATIVE);
-        case InputOpcode.OP_CEILING:
-            return primary(`Math.ceil(${argument(node.value)})`);
-        case InputOpcode.OP_CONTAINS:
-            return expression(
-                `${this.descendLowercased(node.string)}.indexOf(${this.descendLowercased(node.contains)}) !== -1`,
-                Precedence.EQUALITY
-            );
-        case InputOpcode.OP_COS:
-            return primary(`trigCos(${argument(node.value)})`);
-        case InputOpcode.OP_DIVIDE:
-            return binary(at(node.left, Precedence.MULTIPLICATIVE), '/', at(node.right, Precedence.EXPONENT), Precedence.MULTIPLICATIVE);
-        case InputOpcode.OP_EQUALS: {
-            const left = node.left;
-            const right = node.right;
-
-            // When either operand is known to never be a number, only use string comparison to avoid all number parsing.
-            if (!left.isSometimesType(InputType.NUMBER_INTERPRETABLE) || !right.isSometimesType(InputType.NUMBER_INTERPRETABLE)) {
-                return binary(this.descendLowercased(left), '===', this.descendLowercased(right), Precedence.EQUALITY);
-            }
-            // When both operands are known to be numbers, we can use ===
-            if (left.isAlwaysType(InputType.NUMBER_INTERPRETABLE) && right.isAlwaysType(InputType.NUMBER_INTERPRETABLE)) {
-                return binary(at(left.toType(InputType.NUMBER), Precedence.EQUALITY), '===', at(right.toType(InputType.NUMBER), Precedence.RELATIONAL), Precedence.EQUALITY);
-            }
-            // In certain conditions, we can use === when one of the operands is known to be a safe number.
-            if (isSafeInputForEqualsOptimization(left, right) || isSafeInputForEqualsOptimization(right, left)) {
-                return binary(at(left.toType(InputType.NUMBER), Precedence.EQUALITY), '===', at(right.toType(InputType.NUMBER), Precedence.RELATIONAL), Precedence.EQUALITY);
-            }
-            // No compile-time optimizations possible - use fallback method.
-            return primary(`compareEqual(${argument(left)}, ${argument(right)})`);
-        }
-        case InputOpcode.OP_POW_E:
-            return primary(`Math.exp(${argument(node.value)})`);
-        case InputOpcode.OP_FLOOR:
-            return primary(`Math.floor(${argument(node.value)})`);
-        case InputOpcode.OP_GREATER: {
-            const left = node.left;
-            const right = node.right;
-            // When the left operand is a number and the right operand is a number or NaN, we can use >
-            if (left.isAlwaysType(InputType.NUMBER_INTERPRETABLE) && right.isAlwaysType(InputType.NUMBER_INTERPRETABLE | InputType.NUMBER_NAN)) {
-                return binary(at(left.toType(InputType.NUMBER), Precedence.RELATIONAL), '>', at(right.toType(InputType.NUMBER_OR_NAN), Precedence.SHIFT), Precedence.RELATIONAL);
-            }
-            // When the left operand is a number or NaN and the right operand is a number, we can negate <=
-            if (left.isAlwaysType(InputType.NUMBER_INTERPRETABLE | InputType.NUMBER_NAN) && right.isAlwaysType(InputType.NUMBER_INTERPRETABLE)) {
-                return unaryNot(`${at(left.toType(InputType.NUMBER_OR_NAN), Precedence.RELATIONAL)} <= ${at(right.toType(InputType.NUMBER), Precedence.SHIFT)}`);
-            }
-            // When either operand is known to never be a number, avoid all number parsing.
-            if (!left.isSometimesType(InputType.NUMBER_INTERPRETABLE) || !right.isSometimesType(InputType.NUMBER_INTERPRETABLE)) {
-                return binary(this.descendLowercased(left), '>', this.descendLowercased(right), Precedence.RELATIONAL);
-            }
-            // No compile-time optimizations possible - use fallback method.
-            return primary(`compareGreaterThan(${argument(left)}, ${argument(right)})`);
-        }
-        case InputOpcode.OP_JOIN: {
-            // The left side is already a string, so + stringifies the right side exactly like "" + x would.
-            const right = node.right.opcode === InputOpcode.CAST_STRING && !node.right.reuse ? node.right.inputs.target : node.right;
-            return binary(at(node.left, Precedence.ADDITIVE), '+', at(right, Precedence.MULTIPLICATIVE), Precedence.ADDITIVE);
-        }
-        case InputOpcode.OP_LENGTH:
-            return primary(`${at(node.string, Precedence.CALL)}.length`);
-        case InputOpcode.OP_LESS: {
-            const left = node.left;
-            const right = node.right;
-            // When the left operand is a number or NaN and the right operand is a number, we can use <
-            if (left.isAlwaysType(InputType.NUMBER_INTERPRETABLE | InputType.NUMBER_NAN) && right.isAlwaysType(InputType.NUMBER_INTERPRETABLE)) {
-                return binary(at(left.toType(InputType.NUMBER_OR_NAN), Precedence.RELATIONAL), '<', at(right.toType(InputType.NUMBER), Precedence.SHIFT), Precedence.RELATIONAL);
-            }
-            // When the left operand is a number and the right operand is a number or NaN, we can negate >=
-            if (left.isAlwaysType(InputType.NUMBER_INTERPRETABLE) && right.isAlwaysType(InputType.NUMBER_INTERPRETABLE | InputType.NUMBER_NAN)) {
-                return unaryNot(`${at(left.toType(InputType.NUMBER), Precedence.RELATIONAL)} >= ${at(right.toType(InputType.NUMBER_OR_NAN), Precedence.SHIFT)}`);
-            }
-            // When either operand is known to never be a number, avoid all number parsing.
-            if (!left.isSometimesType(InputType.NUMBER_INTERPRETABLE) || !right.isSometimesType(InputType.NUMBER_INTERPRETABLE)) {
-                return binary(this.descendLowercased(left), '<', this.descendLowercased(right), Precedence.RELATIONAL);
-            }
-            // No compile-time optimizations possible - use fallback method.
-            return primary(`compareLessThan(${argument(left)}, ${argument(right)})`);
-        }
-        case InputOpcode.OP_LETTER_OF:
-            return expression(
-                `${at(node.string, Precedence.CALL)}[${at(node.letter, Precedence.ADDITIVE)} - 1] || ""`,
-                Precedence.OR
-            );
-        case InputOpcode.OP_LETTERS_OF:
-            return primary(`${at(node.string, Precedence.CALL)}.substring(${at(node.start, Precedence.ADDITIVE)} - 1, ${argument(node.end)})`);
-        case InputOpcode.OP_INDEX_OF:
-            return expression(
-                `${this.descendLowercased(node.string)}.indexOf(${this.descendLowercased(node.substring)}) + 1`,
-                Precedence.ADDITIVE
-            );
-        case InputOpcode.OP_CHANGE_CASE:
-            return primary(`${at(node.string, Precedence.CALL)}.${node.upper ? 'toUpperCase' : 'toLowerCase'}()`);
-        case InputOpcode.OP_REPEAT:
-            return primary(`repeatString(${argument(node.string)}, ${argument(node.count)})`);
-        case InputOpcode.OP_REPLACE:
-            return primary(`replaceString(${argument(node.substring)}, ${argument(node.string)}, ${argument(node.replacement)})`);
-        case InputOpcode.OP_TRIM:
-            return primary(`${at(node.string, Precedence.CALL)}.trim()`);
-        case InputOpcode.OP_LOG_E:
-            return primary(`Math.log(${argument(node.value)})`);
-        case InputOpcode.OP_LOG_10:
-            return expression(`Math.log(${argument(node.value)}) / Math.LN10`, Precedence.MULTIPLICATIVE);
-        case InputOpcode.OP_MOD: {
-            this.descendedIntoModulo = true;
-            if (node.right.opcode === InputOpcode.CONSTANT) {
-                const modulus = +node.right.inputs.value;
-                const exponent = Math.round(Math.log2(modulus));
-                if (exponent >= 0 && exponent <= 52 && 2 ** exponent === modulus) {
-                    if (exponent <= 31 && !node.left.isSometimesType(InputType.NUMBER_FRACT)) {
-                        const temp = this.localVariables.next();
-                        this.expressionTempVariables.push(temp);
-                        const masked = `(${temp} = ${argument(node.left)}) & ${modulus - 1}`;
-                        return expression(`${masked} || ${temp} - ${temp}`, Precedence.OR);
-                    }
-                    return primary(`modP2(${argument(node.left)}, ${modulus})`);
-                }
-                if (Number.isFinite(modulus) && modulus !== 0) {
-                    const temp = this.localVariables.next();
-                    this.expressionTempVariables.push(temp);
-                    const modulusSource = modulus < 0 ? `(${modulus})` : `${modulus}`;
-                    const remainder = `(${temp} = ${at(node.left, Precedence.MULTIPLICATIVE)} % ${modulusSource})`;
-                    return expression(`${remainder} / ${modulusSource} < 0 ? ${temp} + ${modulusSource} : ${temp}`, Precedence.CONDITIONAL);
-                }
-            }
-            return primary(`mod(${argument(node.left)}, ${argument(node.right)})`);
-        }
-        case InputOpcode.OP_MULTIPLY:
-            return binary(at(node.left, Precedence.MULTIPLICATIVE), '*', at(node.right, Precedence.EXPONENT), Precedence.MULTIPLICATIVE);
-        case InputOpcode.OP_NOT:
-            if (node.operand.opcode === InputOpcode.OP_NOT) {
-                return this.descendInputExpression(node.operand.inputs.operand);
-            }
-            return expression(`!${at(node.operand, Precedence.UNARY)}`, Precedence.UNARY);
-        case InputOpcode.OP_OR:
-            return binary(at(node.left, Precedence.OR), '||', at(node.right, Precedence.AND), Precedence.OR);
-        case InputOpcode.OP_RANDOM:
-            if (node.useInts) {
-                return primary(`randomInt(${argument(node.low)}, ${argument(node.high)})`);
-            }
-            if (node.useFloats) {
-                return primary(`randomFloat(${argument(node.low)}, ${argument(node.high)})`);
-            }
-            return primary(`runtime.ext_scratch3_operators._random(${argument(node.low)}, ${argument(node.high)})`);
-        case InputOpcode.OP_ROUND:
-            return primary(`Math.round(${argument(node.value)})`);
-        case InputOpcode.OP_SIN:
-            return primary(`trigSin(${argument(node.value)})`);
-        case InputOpcode.OP_SQRT:
-            return primary(`Math.sqrt(${argument(node.value)})`);
-        case InputOpcode.OP_SUBTRACT:
-            if (isNegativeConstant(node.right)) {
-                return binary(at(node.left, Precedence.ADDITIVE), '+', numberLiteral(-node.right.inputs.value).js, Precedence.ADDITIVE);
-            }
-            return binary(at(node.left, Precedence.ADDITIVE), '-', at(node.right, Precedence.MULTIPLICATIVE), Precedence.ADDITIVE);
-        case InputOpcode.OP_TAN:
-            return primary(`tan(${argument(node.value)})`);
-        case InputOpcode.OP_POW_10:
-            return expression(`10 ** ${at(node.value, Precedence.EXPONENT)}`, Precedence.EXPONENT);
-
         case InputOpcode.PROCEDURE_CALL: {
             const procedureCode = node.code;
             const procedureVariant = node.variant;
@@ -825,9 +612,12 @@ class JSGenerator {
         case InputOpcode.VAR_GET:
             return primary(this.variableValue(node.variable));
 
-        default:
+        default: {
+            const operation = operations.get(block.opcode);
+            if (operation) return this.descendOperation(node, operation);
             log.warn(`JS: Unknown input: ${block.opcode}`, node);
             throw new Error(`JS: Unknown input: ${block.opcode}`);
+        }
         }
     }
 

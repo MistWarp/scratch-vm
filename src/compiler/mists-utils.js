@@ -58,18 +58,9 @@ const mistsUtils = Object.freeze({
     MaxInt: c('number', () => 'Number.MAX_SAFE_INTEGER')
 });
 
-const variadic = (name, input, mutation) => {
-    const count = Math.max(2, parseInt(mutation.itemcount, 10) || 2);
-    return `Math.${name}(${Array.from({length: count}, (_, index) => input.number(`NUM${index + 1}`)).join(',')})`;
-};
-
 const core = Object.freeze({
     sensing_stagewidth: c('number', ({runtime}) => `${runtime}.stageWidth`),
-    sensing_stageheight: c('number', ({runtime}) => `${runtime}.stageHeight`),
-    operator_clamp: c('number', ({input: i}) =>
-        `Math.min(Math.max(${i.number('NUM')}, ${i.number('MIN')}), ${i.number('MAX')})`),
-    operator_min: c('number', ({input, mutation}) => variadic('min', input, mutation)),
-    operator_max: c('number', ({input, mutation}) => variadic('max', input, mutation))
+    sensing_stageheight: c('number', ({runtime}) => `${runtime}.stageHeight`)
 });
 
 const int32Binary = op => c('number', ({input: i}) => `(${i.numberOrNaN('LEFT')} ${op} ${i.numberOrNaN('RIGHT')})`);

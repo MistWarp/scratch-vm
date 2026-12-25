@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "target": "es2022",
+    "lib": ["es2022", "dom"],
+    "module": "commonjs",
+    "moduleResolution": "bundler",
+    "noEmit": true,
+    "types": [],
+    "strict": true,
+    "noImplicitAny": false,
+    "skipLibCheck": true
+  },
+  "include": ["src/blocks/definitions", "src/compiler/js-template.js", "src/compiler/ir-values.js", "src/compiler/arithmetic-types.js"]
+}

@@ -1,11 +1,12 @@
 // @ts-check
 
-const Cast = require('../util/cast');
 const StringUtil = require('../util/string-util');
 const BlockType = require('../extension-support/block-type');
 const Variable = require('../engine/variable');
 const log = require('../util/log');
 const compatBlocks = require('./compat-blocks');
+const {blockDefinitions} = require('../blocks/definitions');
+const {operandCount} = require('../blocks/definitions/define');
 const {StackOpcode, InputOpcode, InputType, COMPILER_INPUT_TYPES} = require('./enums.js');
 const {
     IntermediateStackBlock,
@@ -238,26 +239,36 @@ class ScriptTreeGenerator {
         return intermediate;
     }
 
-    /**
-     * Compile MistWarp's extendable operators as nested native operations.
-     * @param {*} block Operator block.
-     * @param {string} prefix Input name prefix.
-     * @param {string} opcode IR opcode.
-     * @param {number} resultType Result type.
-     * @param {number} inputType Operand type.
-     * @returns {IntermediateInput}
-     */
-    descendVariadicOperator (block, prefix, opcode, resultType, inputType) {
-        const parsedCount = Number.parseInt(block.mutation?.itemcount, 10);
-        const count = parsedCount >= 2 ? parsedCount : 2;
-        let result = new IntermediateInput(opcode, resultType, {
-            left: this.descendInputOfBlock(block, `${prefix}1`).toType(inputType),
-            right: this.descendInputOfBlock(block, `${prefix}2`).toType(inputType)
-        });
+    descendDefinedBlock (block, definition) {
+        if (definition.kind === 'constant') return this.createConstantInput(definition.value);
+        if (definition.kind === 'choice') {
+            const choice = definition.choices.get(block.fields[definition.field].value.toLowerCase());
+            return choice ? this.descendDefinedBlock(block, choice) : this.createConstantInput(0);
+        }
+
+        const {inputs, variadic} = definition;
+        const read = (name, input) => {
+            if (input.kind === 'field') return block.fields[name].value;
+            const value = this.descendInputOfBlock(block, name);
+            return input.type === null ? value : value.toType(input.type);
+        };
+
+        const nodes = {};
+        for (const key in inputs) nodes[key] = read(inputs[key].name, inputs[key]);
+        if (definition.lower) {
+            const lowered = definition.lower(nodes);
+            return lowered instanceof IntermediateInput ? lowered :
+                new IntermediateInput(definition.ir, lowered.returns, lowered.inputs);
+        }
+        let result = new IntermediateInput(definition.ir, definition.returns, nodes);
+        if (!variadic) return result;
+
+        const [left, right] = Object.keys(inputs);
+        const count = operandCount(block.mutation);
         for (let i = 3; i <= count; i++) {
-            result = new IntermediateInput(opcode, resultType, {
-                left: result.toType(inputType),
-                right: this.descendInputOfBlock(block, `${prefix}${i}`).toType(inputType)
+            result = new IntermediateInput(definition.ir, definition.returns, {
+                [left]: result.toType(inputs[left].type),
+                [right]: read(`${variadic}${i}`, inputs[right])
             });
         }
         return result;
@@ -287,6 +298,9 @@ class ScriptTreeGenerator {
                 return oldCompilerResult;
             }
         }
+
+        const definition = blockDefinitions[block.opcode];
+        if (definition) return this.descendDefinedBlock(block, definition);
 
         switch (block.opcode) {
         case 'colour_picker':
@@ -389,192 +403,6 @@ class ScriptTreeGenerator {
             return new IntermediateInput(InputOpcode.MOTION_X_GET, InputType.NUMBER);
         case 'motion_yposition':
             return new IntermediateInput(InputOpcode.MOTION_Y_GET, InputType.NUMBER);
-
-        case 'operator_add':
-            return this.descendVariadicOperator(
-                block, 'NUM', InputOpcode.OP_ADD, InputType.NUMBER_OR_NAN, InputType.NUMBER
-            );
-        case 'operator_and':
-            return this.descendVariadicOperator(
-                block, 'OPERAND', InputOpcode.OP_AND, InputType.BOOLEAN, InputType.BOOLEAN
-            );
-        case 'operator_contains':
-            return new IntermediateInput(InputOpcode.OP_CONTAINS, InputType.BOOLEAN, {
-                string: this.descendInputOfBlock(block, 'STRING1').toType(InputType.STRING),
-                contains: this.descendInputOfBlock(block, 'STRING2').toType(InputType.STRING)
-            });
-        case 'operator_divide':
-            return this.descendVariadicOperator(
-                block, 'NUM', InputOpcode.OP_DIVIDE, InputType.NUMBER_OR_NAN, InputType.NUMBER
-            );
-        case 'operator_equals':
-            return new IntermediateInput(InputOpcode.OP_EQUALS, InputType.BOOLEAN, {
-                left: this.descendInputOfBlock(block, 'OPERAND1'),
-                right: this.descendInputOfBlock(block, 'OPERAND2')
-            });
-        case 'operator_gt':
-            return new IntermediateInput(InputOpcode.OP_GREATER, InputType.BOOLEAN, {
-                left: this.descendInputOfBlock(block, 'OPERAND1'),
-                right: this.descendInputOfBlock(block, 'OPERAND2')
-            });
-        case 'operator_join':
-            return this.descendVariadicOperator(
-                block, 'STRING', InputOpcode.OP_JOIN, InputType.STRING, InputType.STRING
-            );
-        case 'operator_length':
-            return new IntermediateInput(InputOpcode.OP_LENGTH, InputType.NUMBER_POS_INT | InputType.NUMBER_ZERO, {
-                string: this.descendInputOfBlock(block, 'STRING').toType(InputType.STRING)
-            });
-        case 'operator_letter_of':
-            return new IntermediateInput(InputOpcode.OP_LETTER_OF, InputType.STRING, {
-                letter: this.descendInputOfBlock(block, 'LETTER').toType(InputType.NUMBER_INDEX),
-                string: this.descendInputOfBlock(block, 'STRING').toType(InputType.STRING)
-            });
-        case 'operator_letters_of':
-            return new IntermediateInput(InputOpcode.OP_LETTERS_OF, InputType.STRING, {
-                start: this.descendInputOfBlock(block, 'LETTER1').toType(InputType.NUMBER),
-                end: this.descendInputOfBlock(block, 'LETTER2').toType(InputType.NUMBER),
-                string: this.descendInputOfBlock(block, 'STRING').toType(InputType.STRING)
-            });
-        case 'operator_index_of':
-            return new IntermediateInput(InputOpcode.OP_INDEX_OF, InputType.NUMBER_WHOLE, {
-                substring: this.descendInputOfBlock(block, 'SUBSTRING').toType(InputType.STRING),
-                string: this.descendInputOfBlock(block, 'STRING').toType(InputType.STRING)
-            });
-        case 'operator_change_case':
-            return new IntermediateInput(InputOpcode.OP_CHANGE_CASE, InputType.STRING, {
-                string: this.descendInputOfBlock(block, 'STRING').toType(InputType.STRING),
-                upper: block.fields.CASE.value === 'uppercase'
-            });
-        case 'operator_repeat':
-            return new IntermediateInput(InputOpcode.OP_REPEAT, InputType.STRING, {
-                string: this.descendInputOfBlock(block, 'STRING').toType(InputType.STRING),
-                count: this.descendInputOfBlock(block, 'REPEAT').toType(InputType.NUMBER)
-            });
-        case 'operator_replace':
-            return new IntermediateInput(InputOpcode.OP_REPLACE, InputType.STRING, {
-                substring: this.descendInputOfBlock(block, 'SUBSTRING').toType(InputType.STRING),
-                string: this.descendInputOfBlock(block, 'STRING').toType(InputType.STRING),
-                replacement: this.descendInputOfBlock(block, 'REPLACE').toType(InputType.STRING)
-            });
-        case 'operator_trim':
-            return new IntermediateInput(InputOpcode.OP_TRIM, InputType.STRING, {
-                string: this.descendInputOfBlock(block, 'STRING').toType(InputType.STRING)
-            });
-        case 'operator_pi':
-            return this.createConstantInput(Math.PI);
-        case 'operator_newline':
-            return this.createConstantInput('\n');
-        case 'operator_lt':
-            return new IntermediateInput(InputOpcode.OP_LESS, InputType.BOOLEAN, {
-                left: this.descendInputOfBlock(block, 'OPERAND1'),
-                right: this.descendInputOfBlock(block, 'OPERAND2')
-            });
-        case 'operator_mathop': {
-            const value = this.descendInputOfBlock(block, 'NUM').toType(InputType.NUMBER);
-            const operator = block.fields.OPERATOR.value.toLowerCase();
-            switch (operator) {
-            case 'abs': return new IntermediateInput(InputOpcode.OP_ABS, InputType.NUMBER_POS | InputType.NUMBER_ZERO, {value});
-            case 'floor': return new IntermediateInput(InputOpcode.OP_FLOOR, InputType.NUMBER_INT | InputType.NUMBER_INF, {value});
-            case 'ceiling': return new IntermediateInput(InputOpcode.OP_CEILING, InputType.NUMBER_INT | InputType.NUMBER_INF, {value});
-            case 'sqrt': return new IntermediateInput(InputOpcode.OP_SQRT, InputType.NUMBER_OR_NAN, {value});
-            case 'sin': return new IntermediateInput(InputOpcode.OP_SIN, InputType.NUMBER_OR_NAN, {value});
-            case 'cos': return new IntermediateInput(InputOpcode.OP_COS, InputType.NUMBER_OR_NAN, {value});
-            case 'tan': return new IntermediateInput(InputOpcode.OP_TAN, InputType.NUMBER_OR_NAN, {value});
-            case 'asin': return new IntermediateInput(InputOpcode.OP_ASIN, InputType.NUMBER_OR_NAN, {value});
-            case 'acos': return new IntermediateInput(InputOpcode.OP_ACOS, InputType.NUMBER_OR_NAN, {value});
-            case 'atan': return new IntermediateInput(InputOpcode.OP_ATAN, InputType.NUMBER, {value});
-            case 'ln': return new IntermediateInput(InputOpcode.OP_LOG_E, InputType.NUMBER_OR_NAN, {value});
-            case 'log': return new IntermediateInput(InputOpcode.OP_LOG_10, InputType.NUMBER_OR_NAN, {value});
-            case 'e ^': return new IntermediateInput(InputOpcode.OP_POW_E, InputType.NUMBER, {value});
-            case '10 ^': return new IntermediateInput(InputOpcode.OP_POW_10, InputType.NUMBER, {value});
-            default: return this.createConstantInput(0);
-            }
-        }
-        case 'operator_mod':
-            return this.descendVariadicOperator(
-                block, 'NUM', InputOpcode.OP_MOD, InputType.NUMBER_OR_NAN, InputType.NUMBER
-            );
-        case 'operator_multiply':
-            return this.descendVariadicOperator(
-                block, 'NUM', InputOpcode.OP_MULTIPLY, InputType.NUMBER_OR_NAN, InputType.NUMBER
-            );
-        case 'operator_not':
-            return new IntermediateInput(InputOpcode.OP_NOT, InputType.BOOLEAN, {
-                operand: this.descendInputOfBlock(block, 'OPERAND').toType(InputType.BOOLEAN)
-            });
-        case 'operator_or':
-            return this.descendVariadicOperator(
-                block, 'OPERAND', InputOpcode.OP_OR, InputType.BOOLEAN, InputType.BOOLEAN
-            );
-        case 'operator_random': {
-            const from = this.descendInputOfBlock(block, 'FROM');
-            const to = this.descendInputOfBlock(block, 'TO');
-            // If both values are known at compile time, we can do some optimizations.
-            // TODO: move optimizations to jsgen?
-            if (from.opcode === InputOpcode.CONSTANT && to.opcode === InputOpcode.CONSTANT) {
-                const sFrom = from.inputs.value;
-                const sTo = to.inputs.value;
-                const nFrom = Cast.toNumber(sFrom);
-                const nTo = Cast.toNumber(sTo);
-                // If both numbers are the same, random is unnecessary.
-                // todo: this probably never happens so consider removing
-                if (nFrom === nTo) {
-                    return this.createConstantInput(nFrom);
-                }
-                // If both are ints, hint this to the compiler
-                if (Cast.isInt(sFrom) && Cast.isInt(sTo)) {
-                    // Both inputs are ints, so we know neither are NaN
-                    return new IntermediateInput(InputOpcode.OP_RANDOM, InputType.NUMBER, {
-                        low: (nFrom <= nTo ? from : to).toType(InputType.NUMBER),
-                        high: (nFrom <= nTo ? to : from).toType(InputType.NUMBER),
-                        useInts: true,
-                        useFloats: false
-                    });
-                }
-                // Otherwise hint that these are floats
-                return new IntermediateInput(InputOpcode.OP_RANDOM, InputType.NUMBER_OR_NAN, {
-                    low: (nFrom <= nTo ? from : to).toType(InputType.NUMBER),
-                    high: (nFrom <= nTo ? to : from).toType(InputType.NUMBER),
-                    useInts: false,
-                    useFloats: true
-                });
-            } else if (from.opcode === InputOpcode.CONSTANT) {
-                // If only one value is known at compile-time, we can still attempt some optimizations.
-                if (!Cast.isInt(Cast.toNumber(from.inputs.value))) {
-                    return new IntermediateInput(InputOpcode.OP_RANDOM, InputType.NUMBER_OR_NAN, {
-                        low: from.toType(InputType.NUMBER),
-                        high: to.toType(InputType.NUMBER),
-                        useInts: false,
-                        useFloats: true
-                    });
-                }
-            } else if (to.opcode === InputOpcode.CONSTANT) {
-                if (!Cast.isInt(Cast.toNumber(from.inputs.value))) {
-                    return new IntermediateInput(InputOpcode.OP_RANDOM, InputType.NUMBER_OR_NAN, {
-                        low: from.toType(InputType.NUMBER),
-                        high: to.toType(InputType.NUMBER),
-                        useInts: false,
-                        useFloats: true
-                    });
-                }
-            }
-            // No optimizations possible
-            return new IntermediateInput(InputOpcode.OP_RANDOM, InputType.NUMBER_OR_NAN, {
-                low: from,
-                high: to,
-                useInts: false,
-                useFloats: false
-            });
-        }
-        case 'operator_round':
-            return new IntermediateInput(InputOpcode.OP_ROUND, InputType.NUMBER_INT | InputType.NUMBER_INF, {
-                value: this.descendInputOfBlock(block, 'NUM').toType(InputType.NUMBER)
-            });
-        case 'operator_subtract':
-            return this.descendVariadicOperator(
-                block, 'NUM', InputOpcode.OP_SUBTRACT, InputType.NUMBER_OR_NAN, InputType.NUMBER
-            );
 
         case 'procedures_call': {
             const procedureInfo = this.getProcedureInfo(block);

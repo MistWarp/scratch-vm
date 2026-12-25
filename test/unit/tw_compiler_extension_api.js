@@ -92,14 +92,6 @@ test('compiler extension API emits native code', async () => {
 
     assert.match(source, /3 \* 2/, 'custom reporter was compiled directly');
     assert.doesNotMatch(source, /compilerTest_double/, 'compatibility bridge was not used');
-
-    const input = name => name;
-    input.number = name => name;
-    assert.strictEqual(
-        vm.runtime.compilerExtensions.get('operator_min').compile({input, mutation: {itemcount: '3'}}),
-        'Math.min(NUM1,NUM2,NUM3)',
-        'extendable compiler inputs follow their mutation'
-    );
 });
 
 const buildProject = (extensions, blocks) => ({
