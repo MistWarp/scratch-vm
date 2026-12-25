@@ -82,6 +82,27 @@ test('stringify', () => {
     assert.strictEqual(parsed.f.nested, 0);
 });
 
+test('stringify replaces every non-finite number wherever it sits', () => {
+    assert.strictEqual(StringUtil.stringify(NaN), '0');
+    assert.strictEqual(StringUtil.stringify(Infinity), '0');
+    assert.strictEqual(StringUtil.stringify(-Infinity), '0');
+    assert.strictEqual(StringUtil.stringify([1, [2, [NaN, {a: [-Infinity]}]]]), '[1,[2,[0,{"a":[0]}]]]');
+});
+
+test('stringify keeps JSON.stringify output when nothing needs replacing', () => {
+    const plain = {a: [1, -0, 'NaN', null, true, {}], b: undefined, c: [undefined], d: () => {}};
+    assert.strictEqual(StringUtil.stringify(plain), JSON.stringify(plain));
+    assert.strictEqual(StringUtil.stringify(plain), '{"a":[1,0,"NaN",null,true,{}],"c":[null]}');
+    assert.strictEqual(StringUtil.stringify(-0), '0');
+    assert.strictEqual(StringUtil.stringify(undefined), void 0);
+});
+
+test('stringify replaces non-finite numbers that toJSON produces', () => {
+    const made = {toJSON: () => ({x: NaN, y: [Infinity]})};
+    assert.strictEqual(StringUtil.stringify({list: [made]}), '{"list":[{"x":0,"y":[0]}]}');
+    assert.strictEqual(StringUtil.stringify({date: new Date(0)}), '{"date":"1970-01-01T00:00:00.000Z"}');
+});
+
 test('replaceUnsafeChars', () => {
     const empty = '';
     assert.strictEqual(StringUtil.replaceUnsafeChars(empty), empty);

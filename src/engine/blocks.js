@@ -37,6 +37,8 @@ class Blocks {
          */
         this._scripts = [];
 
+        Object.defineProperty(this, '_scriptPositions', {writable: true, enumerable: false, value: new Map()});
+
         /**
          * Runtime Cache
          * @type {{inputs: {}, procedureParamNames: {}, procedureDefinitions: {}}}
@@ -453,6 +455,7 @@ class Blocks {
         // Block create/update/destroy
         switch (e.type) {
         case 'create': {
+            if (this._hasAllBlocks(e.ids)) return;
             const newBlocks = adapter(e);
             // A create event can create many blocks. Add them all.
             for (let i = 0; i < newBlocks.length; i++) {
@@ -761,7 +764,7 @@ class Blocks {
         // Blocks are added as a top-level stack if they are marked as a top-block
         // (if they were top-level XML in the event).
         if (block.topLevel) {
-            this._addScript(block.id);
+            this._addScript(block.id, true);
         }
 
         this.resetCache();
@@ -769,6 +772,14 @@ class Blocks {
         // A new block was actually added to the block container,
         // emit a project changed event
         this.emitProjectChanged();
+    }
+
+    _hasAllBlocks (ids) {
+        if (!ids || ids.length === 0) return false;
+        for (let i = 0; i < ids.length; i++) {
+            if (!Object.prototype.hasOwnProperty.call(this._blocks, ids[i])) return false;
+        }
+        return true;
     }
 
     /**
@@ -830,10 +841,12 @@ class Blocks {
                     });
                 }
             }
+            this.resetCache();
             break;
         case 'mutation':
             block.mutation = mutationAdapter(args.value);
             this.revision++;
+            this.resetCache();
             break;
         case 'checkbox': {
             const stage = this.runtime.getTargetForStage();
@@ -902,13 +915,13 @@ class Blocks {
                     }));
                 }
             }
+
+            this._cache._monitored = null;
             break;
         }
         }
 
         this.emitProjectChanged();
-
-        this.resetCache();
     }
 
     /**
@@ -1441,17 +1454,26 @@ class Blocks {
      * Helper to add a stack to `this._scripts`.
      * @param {?string} topBlockId ID of block that starts the script.
      */
-    _addScript (topBlockId) {
+    _addScript (topBlockId, isNewBlock) {
         const block = this._blocks[topBlockId];
         if (block && block.shadow) {
             block.topLevel = false;
             return;
         }
-        const i = this._scripts.indexOf(topBlockId);
-        if (i > -1) return; // Already in scripts.
-        this._scripts.push(topBlockId);
+        if (!isNewBlock && this._indexOfScript(topBlockId) > -1) return; // Already in scripts.
+        this._scriptPositions.set(topBlockId, this._scripts.push(topBlockId) - 1);
         // Update `topLevel` property on the top block.
         this._blocks[topBlockId].topLevel = true;
+    }
+
+    _indexOfScript (topBlockId) {
+        const scripts = this._scripts;
+        const hint = this._scriptPositions.get(topBlockId);
+        let i = typeof hint === 'number' ? Math.min(hint, scripts.length - 1) : -1;
+        while (i >= 0 && scripts[i] !== topBlockId) i--;
+        if (i < 0) i = scripts.indexOf(topBlockId);
+        if (i > -1) this._scriptPositions.set(topBlockId, i);
+        return i;
     }
 
     /**
@@ -1459,8 +1481,11 @@ class Blocks {
      * @param {?string} topBlockId ID of block that starts the script.
      */
     _deleteScript (topBlockId) {
-        const i = this._scripts.indexOf(topBlockId);
-        if (i > -1) this._scripts.splice(i, 1);
+        const i = this._indexOfScript(topBlockId);
+        if (i > -1) {
+            this._scripts.splice(i, 1);
+            this._scriptPositions.delete(topBlockId);
+        }
         // Update `topLevel` property on the top block.
         if (this._blocks[topBlockId]) this._blocks[topBlockId].topLevel = false;
     }
