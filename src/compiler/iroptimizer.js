@@ -527,7 +527,15 @@ class IROptimizer {
     analyzeInputBlock (inputBlock, state) {
         const inputs = inputBlock.inputs;
 
-        let modified = this.analyzeInputs(inputs, state);
+        let modified;
+        if (inputBlock.opcode === InputOpcode.OP_AND || inputBlock.opcode === InputOpcode.OP_OR) {
+            modified = this.analyzeInputBlock(inputs.left, state);
+            const rightState = state.clone();
+            modified = this.analyzeInputBlock(inputs.right, rightState) || modified;
+            modified = state.or(rightState) || modified;
+        } else {
+            modified = this.analyzeInputs(inputs, state);
+        }
         const newType = this.getInputType(inputBlock, state);
 
         modified = modified || newType !== inputBlock.type;
@@ -551,8 +559,9 @@ class IROptimizer {
             modified = state.clear() || modified;
             break;
         case InputOpcode.PROCEDURE_CALL: {
-            modified = this.analyzeInputs(inputs.inputs, state) || modified;
             const script = this.ir.procedures[inputs.variant];
+            if (script && script.stack === null) break;
+            modified = this.analyzeInputs(inputs.arguments, state) || modified;
 
             if (!script || !script.cachedAnalysisEndState) {
                 modified = state.clear() || modified;
@@ -659,9 +668,9 @@ class IROptimizer {
             break;
         }
         case StackOpcode.PROCEDURE_CALL: {
-            modified = this.analyzeInputs(inputs, state) || modified;
-            modified = this.analyzeInputs(inputs.inputs, state) || modified;
             const script = this.ir.procedures[inputs.variant];
+            if (script && script.stack === null) break;
+            modified = this.analyzeInputs(inputs.arguments, state) || modified;
 
             if (!script || !script.cachedAnalysisEndState) {
                 modified = state.clear() || modified;
@@ -703,10 +712,16 @@ class IROptimizer {
         case StackOpcode.RAW_SOURCE:
             modified = this.analyzeInputs(inputs.fragments, state) || modified;
             modified = state.clear() || modified;
+            this.analyzedBreaks++;
+            this.addPossibleExitState(state);
             break;
         case StackOpcode.EXTENSION:
             modified = this.analyzeInputs(inputs.inputs, state) || modified;
-            if (!inputs.compiler.pure) modified = state.clear() || modified;
+            if (!inputs.compiler.pure) {
+                modified = state.clear() || modified;
+                this.analyzedBreaks++;
+                this.addPossibleExitState(state);
+            }
             break;
         case StackOpcode.ADDON_CALL:
         case StackOpcode.OLD_COMPILER_COMPATIBILITY_LAYER:
