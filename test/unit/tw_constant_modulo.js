@@ -253,24 +253,41 @@ test('a custom reporter used as an argument changes variable types', async () =>
     assert.strictEqual(result(5), 1.5);
 });
 
-for (const [name, source] of [['break', 'if (true) break;'], ['return', 'if (true) return "";']]) {
-    test(`raw source that can ${name} does not hide a fraction`, () => {
-        const {IROptimizer, TypeState} = require('../../src/compiler/iroptimizer');
-        const {IntermediateStackBlock, IntermediateStack, IntermediateInput} = require('../../src/compiler/intermediate');
-        const {StackOpcode, InputOpcode, InputType} = require('../../src/compiler/enums');
+const optimizerParts = () => ({
+    ...require('../../src/compiler/iroptimizer'),
+    ...require('../../src/compiler/intermediate'),
+    ...require('../../src/compiler/enums')
+});
+
+const opaqueBlocks = {
+    'raw source': ({IntermediateStackBlock, StackOpcode}) =>
+        new IntermediateStackBlock(StackOpcode.RAW_SOURCE, {fragments: []}),
+    'an extension command': ({IntermediateStackBlock, StackOpcode}) =>
+        new IntermediateStackBlock(StackOpcode.EXTENSION, {inputs: {}, compiler: {pure: false}}),
+    'an extension control block': ({IntermediateStackBlock, IntermediateStack, StackOpcode}) =>
+        new IntermediateStackBlock(StackOpcode.EXTENSION_CONTROL, {
+            inputs: {}, substacks: {1: new IntermediateStack([])}, compiler: {pure: false}
+        })
+};
+
+for (const [name, makeBlock] of Object.entries(opaqueBlocks)) {
+    test(`${name} may break, continue or return`, () => {
+        const parts = optimizerParts();
+        const {IROptimizer, TypeState, IntermediateStackBlock, IntermediateStack, IntermediateInput} = parts;
+        const {StackOpcode, InputOpcode, InputType} = parts;
         const variable = {scope: 'target', id: 'v', name: 'v'};
         const constant = value => new IntermediateInput(InputOpcode.CONSTANT, InputType.NUMBER_POS_INT, {value});
-        const raw = new IntermediateStackBlock(StackOpcode.RAW_SOURCE, {
-            fragments: [new IntermediateInput(InputOpcode.CONSTANT, InputType.STRING, {value: source})]
-        });
-        const restore = new IntermediateStackBlock(StackOpcode.VAR_SET, {variable, value: constant(8)});
+        const setVariable = () => new IntermediateStackBlock(StackOpcode.VAR_SET, {variable, value: constant(8)});
+        const read = new IntermediateInput(InputOpcode.VAR_GET, InputType.ANY, {variable});
+        const show = new IntermediateStackBlock(StackOpcode.LOOKS_SAY, {message: read});
         const loop = new IntermediateStackBlock(StackOpcode.CONTROL_REPEAT, {
-            times: constant(1), do: new IntermediateStack([raw, restore])
+            times: constant(2), do: new IntermediateStack([show, makeBlock(parts), setVariable()])
         });
         const optimizer = new IROptimizer({procedures: {}});
         const state = new TypeState();
-        optimizer.analyzeStack(new IntermediateStack([loop]), state);
-        assert.strictEqual(state.getVariableType(variable), InputType.ANY);
-        assert.strictEqual(optimizer.exitState.getVariableType(variable), InputType.ANY);
+        optimizer.analyzeStack(new IntermediateStack([setVariable(), loop]), state);
+        assert.strictEqual(read.type, InputType.ANY, 'the next iteration can start at the block');
+        assert.strictEqual(state.getVariableType(variable), InputType.ANY, 'the loop can end at the block');
+        assert.strictEqual(optimizer.exitState.getVariableType(variable), InputType.ANY, 'so can the procedure');
     });
 }

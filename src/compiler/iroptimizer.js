@@ -157,6 +157,7 @@ class IROptimizer {
         /** @private @type {TypeState | null} The state the analyzed script could exit in */
         this.exitState = null;
         this.analyzedBreaks = 0;
+        this.analyzedOpaqueExits = 0;
     }
 
     /**
@@ -593,6 +594,12 @@ class IROptimizer {
         return modified;
     }
 
+    addPossibleBreakContinueOrReturn (state) {
+        this.analyzedBreaks++;
+        this.analyzedOpaqueExits++;
+        this.addPossibleExitState(state);
+    }
+
     /**
      * @param {TypeState} state
      */
@@ -707,26 +714,29 @@ class IROptimizer {
                 modified = state.or(newState) || modified;
             }
             modified = state.clear() || modified;
+            this.addPossibleBreakContinueOrReturn(state);
             break;
         }
         case StackOpcode.RAW_SOURCE:
             modified = this.analyzeInputs(inputs.fragments, state) || modified;
             modified = state.clear() || modified;
-            this.analyzedBreaks++;
-            this.addPossibleExitState(state);
+            this.addPossibleBreakContinueOrReturn(state);
             break;
         case StackOpcode.EXTENSION:
             modified = this.analyzeInputs(inputs.inputs, state) || modified;
             if (!inputs.compiler.pure) {
                 modified = state.clear() || modified;
-                this.analyzedBreaks++;
-                this.addPossibleExitState(state);
+                this.addPossibleBreakContinueOrReturn(state);
             }
             break;
         case StackOpcode.ADDON_CALL:
+            modified = this.analyzeInputs(inputs, state) || modified;
+            modified = state.clear() || modified;
+            break;
         case StackOpcode.OLD_COMPILER_COMPATIBILITY_LAYER:
             modified = this.analyzeInputs(inputs, state) || modified;
             modified = state.clear() || modified;
+            this.addPossibleBreakContinueOrReturn(state);
             break;
         default:
             modified = this.analyzeInputs(inputs, state) || modified;
@@ -797,7 +807,9 @@ class IROptimizer {
             if (block.opcode === StackOpcode.CONTROL_FOR) {
                 bodyState.setVariableType(block.inputs.variable, InputType.NUMBER_POS_INT);
             }
+            const opaqueExits = this.analyzedOpaqueExits;
             modified = this.analyzeStack(stack, bodyState) || modified;
+            if (opaqueExits !== this.analyzedOpaqueExits) bodyState.clear();
             keepLooping = conditionState.or(bodyState);
             modified = keepLooping || modified;
         } while (keepLooping);
