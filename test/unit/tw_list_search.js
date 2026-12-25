@@ -620,6 +620,8 @@ for (const [name, poke] of Object.entries(POKES)) {
 const expectScan = (list, item, expected) => {
     assert.strictEqual(listScanGeneric(list, item, 0), expected, `generic scan for ${stringify(item)}`);
     assert.strictEqual(listScan(list, item, 0), expected, `scan for ${stringify(item)} in ${stringify(list)}`);
+    const far = Array.from({length: 600}, () => 'filler').concat(list);
+    assert.strictEqual(listScan(far, item, 0), expected === -1 ? -1 : expected + 600, `far scan for ${stringify(item)}`);
 };
 
 test('case-insensitive matches respect length changes from lowercasing', () => {

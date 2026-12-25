@@ -1,6 +1,7 @@
 /* eslint-disable no-undefined, prefer-template, no-self-compare */
 
 const COMBINING_DOT_ABOVE = '\u0307';
+const NEARBY_ITEMS = 256;
 
 const isNotActuallyZero = val => {
     if (typeof val !== 'string') return false;
@@ -55,14 +56,9 @@ const listScanUncased = (list, itemString, start) => {
     }
     return found;
 };
-const listScanText = (list, item, start) => {
-    const itemString = ('' + item).toLowerCase();
-    if (itemString === itemString.toUpperCase()) {
-        return listScanUncased(list, itemString, start);
-    }
+const listScanCased = (list, item, itemString, start, end, lengthIsStable) => {
     const first = itemString.charCodeAt(0);
-    const lengthIsStable = !itemString.includes(COMBINING_DOT_ABOVE);
-    for (let i = start; i < list.length; i++) {
+    for (let i = start; i < end; i++) {
         const value = list[i];
         if (typeof value === 'string') {
             if (value === item) {
@@ -87,6 +83,17 @@ const listScanText = (list, item, start) => {
         }
     }
     return -1;
+};
+const listScanText = (list, item, start) => {
+    const itemString = ('' + item).toLowerCase();
+    const nearby = Math.min(list.length, start + NEARBY_ITEMS);
+    const found = listScanCased(list, item, itemString, start, nearby, false);
+    if (found !== -1 || nearby === list.length) return found;
+    if (itemString === itemString.toUpperCase()) {
+        return listScanUncased(list, itemString, nearby);
+    }
+    const lengthIsStable = !itemString.includes(COMBINING_DOT_ABOVE);
+    return listScanCased(list, item, itemString, nearby, list.length, lengthIsStable);
 };
 const listScanNumber = (list, itemNumber, start) => {
     for (let i = start; i < list.length; i++) {
