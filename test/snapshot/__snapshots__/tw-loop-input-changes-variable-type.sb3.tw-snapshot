@@ -1,0 +1,68 @@
+// TW Snapshot
+// Input SHA-256: 3c81db7239f32e2afef4726c091ab4c9c827c7d1cc494e2965b75876206ed528
+
+// Sprite1 script
+(function factoryXYZ(target, procedures, checks) { const runtime = target.runtime; const stage = runtime.getTargetForStage();
+return function* genXYZ () {
+runtime.ext_scratch3_looks._say("plan 4", target);
+yield* procedures["Wtest"]();
+runtime.ext_scratch3_looks._say("end", target);
+retire(); return;
+}; })
+
+// Sprite1 Wtest
+(function factoryXYZ(target, procedures, checks) { const runtime = target.runtime; const stage = runtime.getTargetForStage();
+const b0 = stage.variables["iM,{3KXFFGS4bD?y|ic?"] || stage.lookupOrCreateVariable("iM,{3KXFFGS4bD?y|ic?", "i");
+const b1 = stage.variables["TKp0~Yq2#:v$wHI%qx9$"] || stage.lookupOrCreateVariable("TKp0~Yq2#:v$wHI%qx9$", "x");
+const b2 = runtime.getOpcodeFunction("sound_setvolumeto");
+const b3 = runtime.getOpcodeFunction("sound_volume");
+checks.push(() => b0 === (stage.variables["iM,{3KXFFGS4bD?y|ic?"] || stage.lookupOrCreateVariable("iM,{3KXFFGS4bD?y|ic?", "i")) && b1 === (stage.variables["TKp0~Yq2#:v$wHI%qx9$"] || stage.lookupOrCreateVariable("TKp0~Yq2#:v$wHI%qx9$", "x")) && b2 === (runtime.getOpcodeFunction("sound_setvolumeto")) && b3 === (runtime.getOpcodeFunction("sound_volume")));
+return function* genXYZ_test () {
+var a1, a2, a3, a5, a6, a7, a8, a9;
+var a0 = 0; while (a0 < ((a1 = +procedures["Wset to string"]()) === a1 ? a1 : 0)) { a0++; b0.value = a0;
+}
+if (((a2 = +b0.value) === a2 ? a2 : 0) + 1 === 1) {
+runtime.ext_scratch3_looks._say("pass for each count sets the variable", target);
+} else {
+runtime.ext_scratch3_looks._say("fail for each count sets the variable", target);
+}
+while (!compareEqual(procedures["Wset to string"](), 0)) {
+b1.value = 5;
+}
+if (((a3 = +b1.value) === a3 ? a3 : 0) + 1 === 1) {
+runtime.ext_scratch3_looks._say("pass repeat until condition sets a variable the body sets", target);
+} else {
+runtime.ext_scratch3_looks._say("fail repeat until condition sets a variable the body sets", target);
+}
+if (executeInCompatibilityLayerNow({"VOLUME":0,}, b2, "n") === COMPATIBILITY_WAITING) yield* executeInCompatibilityLayerLater(b2, true, false, "n");
+b0.value = "abc";
+var a4 = 0; while (a4 < ((a5 = +((a6 = executeInCompatibilityLayerNow({}, b3, "J")) === COMPATIBILITY_WAITING ? yield* executeInCompatibilityLayerLater(b3, true, false, "J") : a6)) === a5 ? a5 : 0)) { a4++; b0.value = a4;
+}
+if (((a7 = +b0.value) === a7 ? a7 : 0) + 1 === 1) {
+runtime.ext_scratch3_looks._say("pass for each count uses compatibility layer", target);
+} else {
+runtime.ext_scratch3_looks._say("fail for each count uses compatibility layer", target);
+}
+b1.value = "abc";
+while (!compareEqual((a8 = executeInCompatibilityLayerNow({}, b3, "O")) === COMPATIBILITY_WAITING ? yield* executeInCompatibilityLayerLater(b3, true, false, "O") : a8, 0)) {
+b1.value = 5;
+}
+if (((a9 = +b1.value) === a9 ? a9 : 0) + 1 === 1) {
+runtime.ext_scratch3_looks._say("pass repeat until condition uses compatibility layer", target);
+} else {
+runtime.ext_scratch3_looks._say("fail repeat until condition uses compatibility layer", target);
+}
+return "";
+}; })
+
+// Sprite1 Wset to string
+(function factoryXYZ(target, procedures, checks) { const runtime = target.runtime; const stage = runtime.getTargetForStage();
+const b0 = stage.variables["iM,{3KXFFGS4bD?y|ic?"] || stage.lookupOrCreateVariable("iM,{3KXFFGS4bD?y|ic?", "i");
+const b1 = stage.variables["TKp0~Yq2#:v$wHI%qx9$"] || stage.lookupOrCreateVariable("TKp0~Yq2#:v$wHI%qx9$", "x");
+checks.push(() => b0 === (stage.variables["iM,{3KXFFGS4bD?y|ic?"] || stage.lookupOrCreateVariable("iM,{3KXFFGS4bD?y|ic?", "i")) && b1 === (stage.variables["TKp0~Yq2#:v$wHI%qx9$"] || stage.lookupOrCreateVariable("TKp0~Yq2#:v$wHI%qx9$", "x")));
+return function funXYZ_set_to_string () {
+b0.value = "abc";
+b1.value = "abc";
+return 0;
+return "";
+}; })

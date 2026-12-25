@@ -439,7 +439,7 @@ const serializePrimitiveBlock = function (block) {
  * @return {object} An object representing the serialized inputs
  */
 const serializeInputs = function (inputs) {
-    const obj = Object.create(null);
+    const obj = {};
     for (const inputName in inputs) {
         if (!hasOwnProperty.call(inputs, inputName)) continue;
         // if block and shadow refer to the same block, only serialize one
@@ -473,7 +473,7 @@ const serializeInputs = function (inputs) {
  * @return {object} An object representing the serialized fields
  */
 const serializeFields = function (fields) {
-    const obj = Object.create(null);
+    const obj = {};
     for (const fieldName in fields) {
         if (!hasOwnProperty.call(fields, fieldName)) continue;
         obj[fieldName] = [fields[fieldName].value];
@@ -496,7 +496,7 @@ const serializeBlock = function (block) {
     const serializedPrimitive = serializePrimitiveBlock(block);
     if (serializedPrimitive) return serializedPrimitive;
     // If serializedPrimitive is null, proceed with serializing a non-primitive block
-    const obj = Object.create(null);
+    const obj = {};
     obj.opcode = block.opcode;
     // NOTE: this is extremely important to serialize even if null;
     // not serializing `next: null` results in strange behavior with block

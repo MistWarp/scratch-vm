@@ -250,7 +250,7 @@ procedures["ZassertTrue %b %s"](b0.value.length === 22, "should output 22 items"
 b1.value = 0;
 for (var a0 = b0.value.length; a0 > 0; a0--) {
 b1.value = a1 = ((a2 = +b1.value) === a2 ? a2 : 0) + 1;
-procedures["ZassertTrue %b %s"](compareEqual(listGet(b0.value, a1), listGet(b2.value, a1)), "item " + ("" + a1 + " should match expected output"));
+procedures["ZassertTrue %b %s"](compareEqual(b0.value[Math.floor(a1) - 1] ?? "", b2.value[Math.floor(a1) - 1] ?? ""), "item " + ("" + a1 + " should match expected output"));
 yield;
 }
 procedures["ZOKAY %s"]("" + runtime.ioDevices.clock.projectTimer() + " seconds");

@@ -1,5 +1,16 @@
 const log = require('./log');
 
+const needsReplacer = value => {
+    if (typeof value === 'number') return !Number.isFinite(value);
+    if (typeof value !== 'object' || value === null) return false;
+    if (typeof value.toJSON === 'function') return true;
+    if (Array.isArray(value)) return value.some(needsReplacer);
+    for (const key of Object.keys(value)) {
+        if (needsReplacer(value[key])) return true;
+    }
+    return false;
+};
+
 class StringUtil {
     static withoutTrailingDigits (s) {
         let i = s.length - 1;
@@ -65,6 +76,7 @@ class StringUtil {
      * @return {!string} The JSON.stringified string with Infinity/NaN replaced with 0
      */
     static stringify (obj) {
+        if (!needsReplacer(obj)) return JSON.stringify(obj);
         return JSON.stringify(obj, (_key, value) => {
             if (typeof value === 'number' &&
                (value === Infinity || value === -Infinity || isNaN(value))){

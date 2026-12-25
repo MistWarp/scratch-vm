@@ -5,6 +5,7 @@ const Variable = require('../../src/engine/variable');
 const adapter = require('../../src/engine/adapter');
 const events = require('../fixtures/events.json');
 const Runtime = require('../../src/engine/runtime');
+const Target = require('../../src/engine/target');
 
 test('spec', () => {
     const b = new Blocks(new Runtime());
@@ -1074,4 +1075,93 @@ test('getAllVariableAndListReferences returns broadcast when we tell it to', () 
     assert.strictEqual(varListRefs['mock broadcast message id'].length, 1);
     assert.strictEqual(varListRefs['mock broadcast message id'][0].type, Variable.BROADCAST_MESSAGE_TYPE);
     assert.strictEqual(varListRefs['mock broadcast message id'][0].referencingField.value, 'my message');
+});
+
+const makeTopBlock = id => ({
+    id,
+    opcode: 'TEST_BLOCK',
+    next: null,
+    parent: null,
+    inputs: {},
+    fields: {},
+    topLevel: true
+});
+
+test('script list stays correct when other code reorders or replaces it', () => {
+    const b = new Blocks(new Runtime());
+    b.createBlock(makeTopBlock('a'));
+    b.createBlock(makeTopBlock('b'));
+    b.createBlock(makeTopBlock('c'));
+    b.getScripts().reverse();
+    b.moveBlock({id: 'a', newCoordinate: {x: 1, y: 2}});
+    b.moveBlock({id: 'c', newCoordinate: {x: 1, y: 2}});
+    assert.deepStrictEqual(b.getScripts(), ['c', 'b', 'a']);
+    b._scripts = ['b', 'c'];
+    b.moveBlock({id: 'a', newCoordinate: {x: 3, y: 4}});
+    assert.deepStrictEqual(b.getScripts(), ['b', 'c', 'a']);
+    b._scripts.splice(0, 1);
+    b.moveBlock({id: 'a', newCoordinate: {x: 5, y: 6}});
+    assert.deepStrictEqual(b.getScripts(), ['c', 'a']);
+    b.deleteBlock('a');
+    assert.deepStrictEqual(b.getScripts(), ['c']);
+    b.createBlock(makeTopBlock('a'));
+    b.deleteBlock('c');
+    assert.deepStrictEqual(b.getScripts(), ['a']);
+});
+
+test('duplicated blocks keep their own script list', () => {
+    const b = new Blocks(new Runtime());
+    b.createBlock(makeTopBlock('a'));
+    b.createBlock(makeTopBlock('b'));
+    const copy = b.duplicate();
+    copy.moveBlock({id: 'b', newCoordinate: {x: 1, y: 1}});
+    copy.deleteBlock('a');
+    assert.deepStrictEqual(copy.getScripts(), ['b']);
+    assert.deepStrictEqual(b.getScripts(), ['a', 'b']);
+});
+
+test('changing a monitor checkbox keeps compiled scripts', () => {
+    const runtime = new Runtime();
+    const stage = new Target(runtime);
+    stage.isStage = true;
+    runtime.targets.push(stage);
+    runtime.setEditingTarget(stage);
+    const b = new Blocks(runtime, true);
+    b.createBlock(makeTopBlock('a'));
+    b.cacheCompileResult('a', 1);
+    b._cache._monitored = [];
+    b.changeBlock({id: 'a', element: 'checkbox', value: false});
+    assert.ok(b.getCachedCompileResult('a'));
+    assert.strictEqual(b._cache._monitored, null);
+    b.changeBlock({id: 'a', element: 'mutation', value: '<mutation></mutation>'});
+    assert.strictEqual(b.getCachedCompileResult('a'), null);
+});
+
+test('create events for stored blocks do not parse their XML', () => {
+    const b = new Blocks(new Runtime());
+    b.createBlock(makeTopBlock('a'));
+    const revision = b.revision;
+    b.blocklyListen({
+        type: 'create',
+        blockId: 'a',
+        ids: ['a'],
+        get xml () {
+            throw new Error('parsed');
+        }
+    });
+    assert.strictEqual(b.revision, revision);
+    assert.deepStrictEqual(b.getScripts(), ['a']);
+});
+
+test('create events with a new block are applied', () => {
+    const b = new Blocks(new Runtime());
+    b.createBlock(makeTopBlock('a'));
+    b.blocklyListen({
+        type: 'create',
+        blockId: 'a',
+        ids: ['a', 'n'],
+        xml: {outerHTML: '<block type="motion_movesteps" id="a"><value name="STEPS">' +
+            '<shadow type="math_number" id="n"><field name="NUM">10</field></shadow></value></block>'}
+    });
+    assert.strictEqual(b.getBlock('n').opcode, 'math_number');
 });

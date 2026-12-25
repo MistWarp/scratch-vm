@@ -62,23 +62,23 @@ const b0 = stage.variables["aBQ}o|vZt_fHtB~ZyHPZ-@return-"] || stage.lookupOrCre
 checks.push(() => b0 === (stage.variables["aBQ}o|vZt_fHtB~ZyHPZ-@return-"] || stage.lookupOrCreateVariable("aBQ}o|vZt_fHtB~ZyHPZ-@return-", "@return")));
 return function funXYZ_test_includes () {
 procedures["W%s .includes( %s )"]("abc", "");
-procedures["Zassert %b %s"](("" + b0.value).toLowerCase() === "true", "abc must include empty string");
+procedures["Zassert %b %s"](b0.value.toLowerCase() === "true", "abc must include empty string");
 procedures["W%s .includes( %s )"]("", "");
-procedures["Zassert %b %s"](("" + b0.value).toLowerCase() === "true", "empty string must include empty string");
+procedures["Zassert %b %s"](b0.value.toLowerCase() === "true", "empty string must include empty string");
 procedures["W%s .includes( %s )"]("abc", "abc");
-procedures["Zassert %b %s"](("" + b0.value).toLowerCase() === "true", "abc must include abc");
+procedures["Zassert %b %s"](b0.value.toLowerCase() === "true", "abc must include abc");
 procedures["W%s .includes( %s )"]("abc", "a");
-procedures["Zassert %b %s"](("" + b0.value).toLowerCase() === "true", "abc must include a");
+procedures["Zassert %b %s"](b0.value.toLowerCase() === "true", "abc must include a");
 procedures["W%s .includes( %s )"]("abc", "b");
-procedures["Zassert %b %s"](("" + b0.value).toLowerCase() === "true", "abc must include b");
+procedures["Zassert %b %s"](b0.value.toLowerCase() === "true", "abc must include b");
 procedures["W%s .includes( %s )"]("abc", "c");
-procedures["Zassert %b %s"](("" + b0.value).toLowerCase() === "true", "abc must include c");
+procedures["Zassert %b %s"](b0.value.toLowerCase() === "true", "abc must include c");
 procedures["W%s .includes( %s )"]("abc", "ab");
-procedures["Zassert %b %s"](("" + b0.value).toLowerCase() === "true", "abc must include ab");
+procedures["Zassert %b %s"](b0.value.toLowerCase() === "true", "abc must include ab");
 procedures["W%s .includes( %s )"]("abc", "bc");
-procedures["Zassert %b %s"](("" + b0.value).toLowerCase() === "true", "abc must include bc");
+procedures["Zassert %b %s"](b0.value.toLowerCase() === "true", "abc must include bc");
 procedures["W%s .includes( %s )"]("abc", "aa");
-procedures["Zassert %b %s"](("" + b0.value).toLowerCase() === "false", "abc must not include aa");
+procedures["Zassert %b %s"](b0.value.toLowerCase() === "false", "abc must not include aa");
 return "";
 }; })
 
@@ -89,13 +89,13 @@ checks.push(() => b0 === (stage.variables["aBQ}o|vZt_fHtB~ZyHPZ-@return-"] || st
 return function funXYZ_test_indexOf () {
 var a0, a1, a2, a3;
 procedures["W%s .indexOf( %s )"](123, 1);
-procedures["Zassert %b %s"](((a0 = +b0.value) === a0 ? a0 : 0) === 1, "index of 1 in 123 is 1");
+procedures["Zassert %b %s"](((a0 = b0.value) === a0 ? a0 : 0) === 1, "index of 1 in 123 is 1");
 procedures["W%s .indexOf( %s )"](123, 2);
-procedures["Zassert %b %s"](((a1 = +b0.value) === a1 ? a1 : 0) === 2, "index of 2 in 123 is 2");
+procedures["Zassert %b %s"](((a1 = b0.value) === a1 ? a1 : 0) === 2, "index of 2 in 123 is 2");
 procedures["W%s .indexOf( %s )"](123, 3);
-procedures["Zassert %b %s"](((a2 = +b0.value) === a2 ? a2 : 0) === 3, "index of 3 in 123 is 3");
+procedures["Zassert %b %s"](((a2 = b0.value) === a2 ? a2 : 0) === 3, "index of 3 in 123 is 3");
 procedures["W%s .indexOf( %s )"](123, "aaaa");
-procedures["Zassert %b %s"](((a3 = +b0.value) === a3 ? a3 : 0) === -1, "index of aaaa in 123 is -1");
+procedures["Zassert %b %s"](((a3 = b0.value) === a3 ? a3 : 0) === -1, "index of aaaa in 123 is -1");
 return "";
 }; })
 
@@ -112,7 +112,7 @@ checks.push(() => b0 === (stage.variables["aBQ}o|vZt_fHtB~ZyHPZ-@return-"] || st
 return function funXYZ_test_replace () {
 var a0, a1;
 procedures["W%s .replace( %s with %s )"](123456, 345, "a");
-procedures["Zassert %b %s"](("" + b0.value).toLowerCase() === "12a6", "replace expected 12a6");
+procedures["Zassert %b %s"](b0.value.toLowerCase() === "12a6", "replace expected 12a6");
 procedures["W%s .replace( %s with %s )"](123, 123, 456);
 procedures["Zassert %b %s"](((a0 = +b0.value) === a0 ? a0 : 0) === 456, "replace expected 456");
 procedures["W%s .replace( %s with %s )"](123, 1234, 456);

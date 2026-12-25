@@ -1,0 +1,67 @@
+// TW Snapshot
+// Input SHA-256: 5eb813cef5d0f8dd59df3063d48b6146b53b917601fde7579761dd6c8e9a49f9
+
+// Sprite1 script
+(function factoryXYZ(target, procedures, checks) { const runtime = target.runtime; const stage = runtime.getTargetForStage();
+return function* genXYZ () {
+runtime.ext_scratch3_looks._say("plan 6", target);
+yield* procedures["Wtest"]();
+runtime.ext_scratch3_looks._say("end", target);
+retire(); return;
+}; })
+
+// Sprite1 Wtest
+(function factoryXYZ(target, procedures, checks) { const runtime = target.runtime; const stage = runtime.getTargetForStage();
+const b0 = stage.variables["!NZm%`yPpE-PFUfzFr5?"] || stage.lookupOrCreateVariable("!NZm%`yPpE-PFUfzFr5?", "i");
+const b1 = stage.variables["eKVd6BFGwe}jhv!Hger@"] || stage.lookupOrCreateVariable("eKVd6BFGwe}jhv!Hger@", "sum");
+checks.push(() => b0 === (stage.variables["!NZm%`yPpE-PFUfzFr5?"] || stage.lookupOrCreateVariable("!NZm%`yPpE-PFUfzFr5?", "i")) && b1 === (stage.variables["eKVd6BFGwe}jhv!Hger@"] || stage.lookupOrCreateVariable("eKVd6BFGwe}jhv!Hger@", "sum")));
+return function* genXYZ_test () {
+var a1, a2, a3, a4, a5, a7;
+b0.value = "abc";
+b1.value = 0;
+var a0 = 0; while (a0 < 3) { a0++; b0.value = a0;
+if (b0.value === 2) {
+runtime.ext_scratch3_looks._say("pass variable is a number inside the loop", target);
+}
+b1.value = ((a1 = +b1.value) === a1 ? a1 : 0) + b0.value;
+if (isStuck()) yield;
+}
+if (((a2 = +b1.value) === a2 ? a2 : 0) === 6) {
+runtime.ext_scratch3_looks._say("pass loop ran three times", target);
+} else {
+runtime.ext_scratch3_looks._say("fail loop ran three times", target);
+}
+if (((a3 = +b0.value) === a3 ? a3 : 0) + 1 === 4) {
+runtime.ext_scratch3_looks._say("pass variable is a number after the loop", target);
+} else {
+runtime.ext_scratch3_looks._say("fail variable is a number after the loop", target);
+}
+b0.value = a4 = "abc";
+if (((a5 = +a4) === a5 ? a5 : 0) + 1 === 1) {
+runtime.ext_scratch3_looks._say("pass zero iterations keep the old value", target);
+} else {
+runtime.ext_scratch3_looks._say("fail zero iterations keep the old value", target);
+}
+b0.value = 1;
+var a6 = 0; while (a6 < 2) { a6++; b0.value = a6;
+b0.value = "abc";
+if (isStuck()) yield;
+}
+if (((a7 = +b0.value) === a7 ? a7 : 0) + 1 === 1) {
+runtime.ext_scratch3_looks._say("pass body can replace the variable", target);
+} else {
+runtime.ext_scratch3_looks._say("fail body can replace the variable", target);
+}
+b0.value = "abc";
+var a8 = 0; while (a8 < 1) { a8++; b0.value = a8;
+var a9 = 0; while (a9 < 2) { a9++; b0.value = a9;
+if (b0.value === 2) {
+runtime.ext_scratch3_looks._say("pass nested loops using the same variable", target);
+}
+if (isStuck()) yield;
+}
+b0.value = "abc";
+if (isStuck()) yield;
+}
+return "";
+}; })

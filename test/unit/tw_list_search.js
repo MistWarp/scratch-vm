@@ -616,3 +616,35 @@ for (const [name, poke] of Object.entries(POKES)) {
         vm.quit();
     });
 }
+
+const expectScan = (list, item, expected) => {
+    assert.strictEqual(listScanGeneric(list, item, 0), expected, `generic scan for ${stringify(item)}`);
+    assert.strictEqual(listScan(list, item, 0), expected, `scan for ${stringify(item)} in ${stringify(list)}`);
+    const far = Array.from({length: 600}, () => 'filler').concat(list);
+    assert.strictEqual(listScan(far, item, 0), expected === -1 ? -1 : expected + 600, `far scan for ${stringify(item)}`);
+};
+
+test('case-insensitive matches respect length changes from lowercasing', () => {
+    expectScan(['APPLES', 'APPL', 'APPLE'], 'apple', 2);
+    expectScan(['xx', '\u0130'], 'i\u0307', 1);
+    expectScan(['xx', 'i\u0307'], '\u0130', 1);
+    expectScan(['xx', 'i'], '\u0130', -1);
+    expectScan(['abc\u0130def'], 'ABCi\u0307DEF', 0);
+});
+
+test('needles without letter case find strings, arrays, objects and numbers', () => {
+    expectScan(['a', '12.', '12.5'], '12.5', 2);
+    expectScan(['a', ['!'], '!'], '!', 1);
+    expectScan(['a', '!', ['!']], '!', 1);
+    expectScan(['a', ['?', '?'], '?,?'], '?,?', 1);
+    expectScan(['a', {}, '?'], '?', 2);
+    expectScan(['a', null, '', []], '', 2);
+    expectScan(['a', [], ''], '', 1);
+    expectScan([1, 2, 3], ' ', -1);
+    expectScan(['x', 3, '3'], '3', 1);
+});
+
+test('an uncased search starts where it is told to', () => {
+    assert.strictEqual(listScan(['!', 'a', ['!'], '!'], '!', 1), 2);
+    assert.strictEqual(listScan(['!', 'a', 'b', '!'], '!', 1), 3);
+});
