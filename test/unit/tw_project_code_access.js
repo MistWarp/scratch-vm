@@ -248,6 +248,8 @@ test('a pinned copy that will not load does not give the live URL full access', 
     vm.quit();
 });
 
+const patchingBlocks = () => hydrated('patching_jscommand', 'ARG1');
+
 const hostedVM = () => {
     const vm = makeVM(() => false);
     vm.securityManager.canKeepExtension = () => Promise.resolve(false);
@@ -258,9 +260,15 @@ test('a host can keep JavaScript off in projects that have none', async () => {
     const vm = hostedVM();
     await vm.loadProject(project({}));
     assert.strictEqual(vm.extensionManager.projectCodeAllowed, false);
+    await vm.extensionManager.loadExtensionURL('patching');
     vm.extensionManager.setProjectCodeAllowed(true);
     await vm.loadProject(project({}));
     assert.strictEqual(vm.extensionManager.projectCodeAllowed, false);
+    assert.strictEqual(vm.extensionManager.isExtensionLoaded('patching'), false);
+    await vm.extensionManager.loadExtensionURL('patching');
+    vm.extensionManager.setProjectCodeAllowed(true);
+    await vm.shareBlocksToTarget(patchingBlocks(), vm.runtime.targets[0].id, vm.runtime.targets[0].id);
+    assert.strictEqual(run(vm), 1);
     vm.quit();
 });
 

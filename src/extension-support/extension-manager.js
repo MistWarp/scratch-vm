@@ -6,7 +6,7 @@ const RuntimeEvents = require('../engine/runtime-events');
 const BlockType = require('./block-type');
 const {CORE_EXTENSION_IDS: coreExtensions} = require('./core-extensions');
 const SecurityManager = require('./tw-security-manager');
-const {usesOnlyOwnBlocks} = require('./sandboxed-block-xml');
+const {keepOwnBlocks} = require('./sandboxed-block-xml');
 const {isRawSourceOpcode} = require('../compiler/raw-source-opcodes');
 const {CONSOLE_LEVELS, MAX_CONSOLE_TEXT, formatConsoleArgs, locateInStack} = require('./tw-console-capture');
 
@@ -901,8 +901,9 @@ class ExtensionManager {
         if (blockInfo.blockType === BlockType.XML) {
             blockInfo = Object.assign({}, blockInfo);
             blockInfo.xml = String(blockInfo.xml) || '';
-            if (sandboxed && !usesOnlyOwnBlocks(blockInfo.xml, extensionId)) {
-                throw new Error('A sandboxed extension can only show its own blocks');
+            if (sandboxed) {
+                blockInfo.xml = keepOwnBlocks(blockInfo.xml, extensionId);
+                if (blockInfo.xml === null) throw new Error('A sandboxed extension can only show its own blocks');
             }
             return blockInfo;
         }

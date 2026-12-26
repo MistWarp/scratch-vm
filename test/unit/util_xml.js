@@ -41,8 +41,5 @@ test('xmlEscape should handle non strings', () => {
     const arrayWithNumbers = [1, 2, 3];
     assert.strictEqual(xml(arrayWithNumbers), '1,2,3');
 
-    // Objects shouldn't get provided to replaceUnsafeChars, but in the event
-    // they do, it should just return the object (and log an error)
-    const object = {hello: 'world'};
-    assert.strictEqual(xml(object), object);
+    assert.strictEqual(xml({toString: () => '<world>'}), '&lt;world&gt;');
 });

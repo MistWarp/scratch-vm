@@ -1083,6 +1083,9 @@ class VirtualMachine extends EventEmitter {
             const allowed = Boolean(await this.securityManager.canKeepExtension('builtin:patching', checkOptions));
             ensureActive();
             this.extensionManager.setProjectCodeAllowed(allowed);
+            if (!allowed && this.extensionManager.isExtensionLoaded('patching')) {
+                this.extensionManager.removeExtension('patching');
+            }
         }
         const customExtensions = new Map();
         const wantedExtensions = new Set(extensionIDs);
