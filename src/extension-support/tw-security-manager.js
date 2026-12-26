@@ -33,7 +33,7 @@ class SecurityManager {
      * @param {string} extensionURL The URL of the custom extension.
      * @returns {'worker'|'iframe'|'unsandboxed'|Promise<'worker'|'iframe'|'unsandboxed'>}
      */
-    getSandboxMode (extensionURL) {
+    getSandboxMode (extensionURL, options) {
         // Default to worker for Scratch compatibility
         return Promise.resolve('worker');
     }
@@ -48,6 +48,10 @@ class SecurityManager {
     canLoadExtensionFromProject (extensionURL) {
         // Default to false for security
         return Promise.resolve(false);
+    }
+
+    canKeepExtension (extensionURL, options) {
+        return Promise.resolve(true);
     }
 
     canCreateUnsandboxedExtension () {

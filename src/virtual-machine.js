@@ -1070,15 +1070,22 @@ class VirtualMachine extends EventEmitter {
         if (wholeProject === true) {
             this._unloadOutdatedExtensions(extensionIDs, extensionURLs);
         }
+        const unloadedURLs = await this.extensionManager.unloadUnwelcomeExtensions(extensionIDs, checkOptions);
+        extensionIDs = new Set([...extensionIDs, ...(wholeProject === true ? [] : unloadedURLs.keys())]);
+        if (wholeProject === true && !extensionIDs.has('patching')) {
+            this.extensionManager.setProjectCodeAllowed(true);
+        }
         const customExtensions = new Map();
         const wantedExtensions = new Set(extensionIDs);
         for (const extensionID of wantedExtensions) {
             ensureActive();
-            if (
-                extensionID === 'patching' &&
-                !await this.securityManager.canLoadExtensionFromProject('builtin:patching', checkOptions)
-            ) {
-                continue;
+            if (extensionID === 'patching') {
+                const allowed = Boolean(
+                    await this.securityManager.canLoadExtensionFromProject('builtin:patching', checkOptions)
+                );
+                ensureActive();
+                this.extensionManager.setProjectCodeAllowed(allowed);
+                if (!allowed) continue;
             }
             ensureActive();
             if (this.extensionManager.isExtensionLoaded(extensionID)) {
@@ -1088,7 +1095,7 @@ class VirtualMachine extends EventEmitter {
                 this.extensionManager.loadExtensionIdSync(extensionID);
             } else {
                 // Custom extension
-                let url = extensionURLs.get(extensionID);
+                let url = extensionURLs.get(extensionID) || unloadedURLs.get(extensionID);
                 if (!url && Object.prototype.hasOwnProperty.call(defaultExtensionURLs, extensionID)) {
                     url = defaultExtensionURLs[extensionID];
                 }
@@ -2115,11 +2122,10 @@ class VirtualMachine extends EventEmitter {
             fromTarget.resolveVariableSharingConflictsWithTarget(copiedBlocks, target);
         }
 
-        // Create a unique set of extensionIds that are not yet loaded
         const extensionIDs = new Set(copiedBlocks
             .map(b => sb3.getExtensionIdForOpcode(b.opcode))
             .filter(id => !!id) // Remove ids that do not exist
-            .filter(id => !this.extensionManager.isExtensionLoaded(id)) // and remove loaded extensions
+            .filter(id => !optFromTargetId || !this.extensionManager.isExtensionLoaded(id))
             .filter(id => typeof this.extensionManager.isExtensionUnloaded !== 'function' ||
                 !this.extensionManager.isExtensionUnloaded(id))
         );
