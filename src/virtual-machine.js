@@ -1030,6 +1030,7 @@ class VirtualMachine extends EventEmitter {
     async _loadExtensions (extensionIDs, extensionURLs = new Map(), active = () => true, wholeProject = false) {
         const checkOptions = {wholeProject: wholeProject === true};
         const defaultExtensionURLs = require('./extension-support/tw-default-extension-urls');
+        const penguinMod = require('./extension-support/mw-penguinmod-extensions');
         const extensionPromises = [];
         const pendingLoads = new Map();
         const reportedURLs = new Set();
@@ -1069,8 +1070,9 @@ class VirtualMachine extends EventEmitter {
         if (wholeProject === true) {
             this._unloadOutdatedExtensions(extensionIDs, extensionURLs);
         }
-        const customExtensions = [];
-        for (const extensionID of extensionIDs) {
+        const customExtensions = new Map();
+        const wantedExtensions = new Set(extensionIDs);
+        for (const extensionID of wantedExtensions) {
             ensureActive();
             if (
                 extensionID === 'patching' &&
@@ -1090,13 +1092,21 @@ class VirtualMachine extends EventEmitter {
                 if (!url && Object.prototype.hasOwnProperty.call(defaultExtensionURLs, extensionID)) {
                     url = defaultExtensionURLs[extensionID];
                 }
+                const penguinModURL = penguinMod.getURL(extensionID);
+                url = url || penguinModURL;
+                if (url && url === penguinModURL) {
+                    penguinMod.getDependencies(extensionID).forEach(id => wantedExtensions.add(id));
+                }
                 if (!url) {
                     throw new Error(`Unknown extension: ${extensionID}`);
                 }
-                customExtensions.push([extensionID, url]);
+                customExtensions.set(extensionID, url);
             }
         }
-        await Promise.all(customExtensions.map(([extensionID, url]) => loadFromProject(extensionID, url)));
+        for (const group of penguinMod.getLoadOrder([...customExtensions.keys()])) {
+            await Promise.all(extensionPromises);
+            await Promise.all(group.map(id => loadFromProject(id, customExtensions.get(id))));
+        }
         return Promise.all(extensionPromises);
     }
 
