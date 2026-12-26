@@ -147,6 +147,34 @@ const loadedUnsandboxed = (vm, id, url) => {
     return instance;
 };
 
+test('undoing a sprite deletion keeps its JavaScript running', async () => {
+    const vm = makeVM(() => false);
+    const saved = project({});
+    saved.targets.push(target(false, 'Sprite', patching()));
+    vm.securityManager.canLoadExtensionFromProject = () => Promise.resolve(true);
+    await vm.loadProject(saved);
+    vm.securityManager.canLoadExtensionFromProject = () => Promise.resolve(false);
+    vm.exportSprite = () => Promise.resolve(JSON.stringify(target(false, 'Sprite', patching())));
+    const restore = vm.deleteSprite(vm.runtime.targets.find(item => !item.isStage).id);
+    assert.strictEqual(run(vm), 0);
+    await restore();
+    assert.strictEqual(run(vm), 1);
+    await vm.addSprite(JSON.stringify(target(false, 'Imported', patching())));
+    assert.strictEqual(run(vm), 0);
+    vm.quit();
+});
+
+test('checking incoming code drops full access without loading anything', async () => {
+    const vm = makeVM(() => false);
+    loadedUnsandboxed(vm, 'runner', 'https://example.com/runner.js');
+    await vm.extensionManager.loadExtensionURL('patching');
+    vm.securityManager.canKeepExtension = () => Promise.resolve(false);
+    await vm.checkIncomingCode(['runner', 'patching']);
+    assert.strictEqual(vm.extensionManager.projectCodeAllowed, false);
+    assert.strictEqual(vm.extensionManager.isExtensionUnloaded('runner'), true);
+    vm.quit();
+});
+
 test('an extension with full access is dropped when the next project may not use it', async () => {
     const url = 'https://example.com/runner.js';
     const vm = makeVM(() => false);

@@ -1117,6 +1117,10 @@ class VirtualMachine extends EventEmitter {
         return Promise.all(extensionPromises);
     }
 
+    checkIncomingCode (extensionIDs, extensionURLs = new Map()) {
+        return this._loadExtensions(new Set(extensionIDs), extensionURLs);
+    }
+
     /**
      * Unload custom extensions that the project being opened stores with different code, along with
      * every other extension registered by the same script, so the project runs its own version.
@@ -1282,7 +1286,7 @@ class VirtualMachine extends EventEmitter {
      * @param {string | object} input A json string, object, or ArrayBuffer representing the project to load.
      * @return {!Promise} Promise that resolves after targets are installed.
      */
-    addSprite (input) {
+    addSprite (input, {restoring = false} = {}) {
         const errorPrefix = 'Sprite Upload Error:';
         if (typeof input === 'object' && !(input instanceof ArrayBuffer) &&
           !ArrayBuffer.isView(input)) {
@@ -1313,7 +1317,7 @@ class VirtualMachine extends EventEmitter {
                     return this._addSprite2(validatedInput[0], validatedInput[1]);
                 }
                 if (projectVersion === 3) {
-                    return this._addSprite3(validatedInput[0], validatedInput[1]);
+                    return this._addSprite3(validatedInput[0], validatedInput[1], restoring);
                 }
                 // TODO: reject with an Error (possible breaking API change!)
                 // eslint-disable-next-line prefer-promise-reject-errors
@@ -1352,12 +1356,18 @@ class VirtualMachine extends EventEmitter {
      * @param {?ArrayBuffer} zip Optional zip of assets being referenced by target json
      * @returns {Promise} Promise that resolves after the sprite is added
      */
-    _addSprite3 (sprite, zip) {
+    _addSprite3 (sprite, zip, restoring = false) {
         // Validate & parse
         const sb3 = require('./serialization/sb3');
         return sb3
             .deserialize(sprite, this.runtime, zip, true)
-            .then(({targets, extensions, layerOrder}) => this.installTargets(targets, extensions, false, layerOrder));
+            .then(({targets, extensions, layerOrder}) => {
+                if (restoring) {
+                    extensions.extensionIDs = new Set(Array.from(extensions.extensionIDs)
+                        .filter(id => !this.extensionManager.isExtensionLoaded(id)));
+                }
+                return this.installTargets(targets, extensions, false, layerOrder);
+            });
     }
 
     /**
@@ -1885,7 +1895,9 @@ class VirtualMachine extends EventEmitter {
                 throw new Error('No sprite associated with this target.');
             }
             const spritePromise = this.exportSprite(targetId, 'uint8array');
-            const restoreSprite = () => spritePromise.then(spriteBuffer => this.addSprite(spriteBuffer));
+            const restoreSprite = () => spritePromise.then(
+                spriteBuffer => this.addSprite(spriteBuffer, {restoring: true})
+            );
             // Remove monitors from the runtime state and remove the
             // target-specific monitored blocks (e.g. local variables)
             target.deleteMonitors();
