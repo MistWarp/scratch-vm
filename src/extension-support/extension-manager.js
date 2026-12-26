@@ -6,6 +6,8 @@ const RuntimeEvents = require('../engine/runtime-events');
 const BlockType = require('./block-type');
 const {CORE_EXTENSION_IDS: coreExtensions} = require('./core-extensions');
 const SecurityManager = require('./tw-security-manager');
+const {usesOnlyOwnBlocks} = require('./sandboxed-block-xml');
+const {isRawSourceOpcode} = require('../compiler/raw-source-opcodes');
 const {CONSOLE_LEVELS, MAX_CONSOLE_TEXT, formatConsoleArgs, locateInStack} = require('./tw-console-capture');
 
 // These extensions are currently built into the VM repository but should not be loaded at startup.
@@ -895,10 +897,17 @@ class ExtensionManager {
      * @private
      */
     _prepareBlockInfo (serviceName, blockInfo, holder, extensionId) {
+        const sandboxed = dispatch._isRemoteService(serviceName);
         if (blockInfo.blockType === BlockType.XML) {
             blockInfo = Object.assign({}, blockInfo);
             blockInfo.xml = String(blockInfo.xml) || '';
+            if (sandboxed && !usesOnlyOwnBlocks(blockInfo.xml, extensionId)) {
+                throw new Error('A sandboxed extension can only show its own blocks');
+            }
             return blockInfo;
+        }
+        if (sandboxed && isRawSourceOpcode(`${extensionId}_${blockInfo.opcode}`)) {
+            throw new Error('A sandboxed extension can not define JavaScript blocks');
         }
 
         blockInfo = Object.assign({}, {
@@ -1087,7 +1096,7 @@ class ExtensionManager {
         this.runtime.emit(RuntimeEvents.PROJECT_CODE_ALLOWED, allowed);
     }
 
-    async unloadUnwelcomeExtensions (extensionIDs, options) {
+    async unloadUnwelcomeExtensions (extensionIDs, options, ensureActive = () => {}) {
         const loadedURLs = this.getExtensionURLs();
         const unwelcomeURLs = new Set();
         for (const id of extensionIDs) {
@@ -1095,6 +1104,7 @@ class ExtensionManager {
             if (!url || !this._loadedExtensions.has(id) || this.getExtensionMode(id) !== 'unsandboxed') continue;
             if (unwelcomeURLs.has(url)) continue;
             if (!await this.securityManager.canKeepExtension(url, options)) unwelcomeURLs.add(url);
+            ensureActive();
         }
         const unloaded = new Map();
         for (const [id, url] of Object.entries(loadedURLs)) {

@@ -247,3 +247,85 @@ test('a pinned copy that will not load does not give the live URL full access', 
     }
     vm.quit();
 });
+
+const hostedVM = () => {
+    const vm = makeVM(() => false);
+    vm.securityManager.canKeepExtension = () => Promise.resolve(false);
+    return vm;
+};
+
+test('a host can keep JavaScript off in projects that have none', async () => {
+    const vm = hostedVM();
+    await vm.loadProject(project({}));
+    assert.strictEqual(vm.extensionManager.projectCodeAllowed, false);
+    vm.extensionManager.setProjectCodeAllowed(true);
+    await vm.loadProject(project({}));
+    assert.strictEqual(vm.extensionManager.projectCodeAllowed, false);
+    vm.quit();
+});
+
+test('a project can not load a built-in extension under another name', async () => {
+    const vm = makeVM(() => true);
+    const errors = [];
+    vm.on('EXTENSION_LOAD_ERROR', ({extensionID}) => errors.push(extensionID));
+    await vm.loadProject(project({}, {foo: 'patching'}, ['foo']));
+    assert.strictEqual(vm.extensionManager.isExtensionLoaded('patching'), false);
+    assert.deepStrictEqual(errors, ['foo']);
+    vm.quit();
+});
+
+test('a sprite that is still being checked does not land in the next project', async () => {
+    const vm = hostedVM();
+    await vm.loadProject(project({}));
+    let answer;
+    vm.securityManager.canLoadExtensionFromProject = () => new Promise(resolve => {
+        answer = resolve;
+    });
+    const adding = vm.addSprite(JSON.stringify(target(false, 'Late', patching())));
+    while (!answer) await new Promise(resolve => setImmediate(resolve));
+    await vm.loadProject(project({}));
+    answer(true);
+    await assert.rejects(adding);
+    assert.deepStrictEqual(vm.runtime.targets.map(item => item.sprite.name), ['Stage']);
+    assert.strictEqual(vm.extensionManager.projectCodeAllowed, false);
+    vm.quit();
+});
+
+test('an older load can not turn JavaScript on for the project opened after it', async () => {
+    const vm = makeVM(() => false);
+    const answers = [];
+    vm.securityManager.canKeepExtension = () => new Promise(resolve => answers.push(resolve));
+    const older = vm.loadProject(project({}));
+    while (!answers.length) await new Promise(resolve => setImmediate(resolve));
+    await vm.loadProject(project(patching()));
+    answers[0](true);
+    await assert.rejects(older);
+    assert.strictEqual(vm.extensionManager.projectCodeAllowed, false);
+    assert.strictEqual(run(vm), 0);
+    vm.quit();
+});
+
+test('undoing a sprite deletion in another project checks its JavaScript again', async () => {
+    const vm = hostedVM();
+    const saved = project({});
+    saved.targets.push(target(false, 'Sprite', {}));
+    await vm.loadProject(saved);
+    vm.exportSprite = () => Promise.resolve(JSON.stringify(target(false, 'Sprite', patching())));
+    const restore = vm.deleteSprite(vm.runtime.targets.find(item => !item.isStage).id);
+    await vm.loadProject(project({}));
+    await vm.extensionManager.loadExtensionURL('patching');
+    vm.extensionManager.setProjectCodeAllowed(true);
+    await restore();
+    assert.strictEqual(vm.extensionManager.projectCodeAllowed, false);
+    assert.strictEqual(run(vm), 0);
+    vm.quit();
+});
+
+test('checking incoming code ignores block types that are not extensions', async () => {
+    const vm = makeVM(() => true);
+    await vm.loadProject(project({}));
+    await vm.checkIncomingCode(['math', 'colour', 'argument']);
+    await assert.doesNotReject(vm.checkIncomingCode(['pen']));
+    assert.strictEqual(vm.extensionManager.isExtensionLoaded('pen'), true);
+    vm.quit();
+});
