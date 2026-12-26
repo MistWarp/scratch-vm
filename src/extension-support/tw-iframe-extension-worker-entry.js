@@ -23,6 +23,11 @@ context.centralDispatchService = {
 
 require('./extension-worker');
 
+const receive = window.onmessage;
+window.onmessage = event => {
+    if (event.source === window.parent) receive(event);
+};
+
 window.parent.postMessage({
     vmIframeId: id,
     ready: true

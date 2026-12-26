@@ -1038,13 +1038,6 @@ class VirtualMachine extends EventEmitter {
             if (!active()) throw new Error('Project load cancelled');
         };
         const loadFromProject = async (extensionID, url) => {
-            ensureActive();
-            const allowed = await this.securityManager.canLoadExtensionFromProject(url, checkOptions);
-            ensureActive();
-            if (!allowed) {
-                this.extensionManager.recordUnloadedExtension(extensionID, url, {denied: true});
-                return;
-            }
             const failed = error => {
                 if (!active()) return;
                 this.extensionManager.recordUnloadedExtension(extensionID, url, {error});
@@ -1053,6 +1046,17 @@ class VirtualMachine extends EventEmitter {
                 log.error(`Could not load extension ${extensionID} from ${url}`, error);
                 this.emit(VirtualMachineEvents.EXTENSION_LOAD_ERROR, {extensionID, url, error});
             };
+            ensureActive();
+            if (this.extensionManager.isBuiltinExtension(url)) {
+                failed(new Error(`${url} is not the address of an extension`));
+                return;
+            }
+            const allowed = await this.securityManager.canLoadExtensionFromProject(url, checkOptions);
+            ensureActive();
+            if (!allowed) {
+                this.extensionManager.recordUnloadedExtension(extensionID, url, {denied: true});
+                return;
+            }
             let load = pendingLoads.get(url);
             if (!load) {
                 load = this.extensionManager.loadExtensionURL(url, extensionID);
@@ -1070,15 +1074,30 @@ class VirtualMachine extends EventEmitter {
         if (wholeProject === true) {
             this._unloadOutdatedExtensions(extensionIDs, extensionURLs);
         }
+        const unloadedURLs = await this.extensionManager.unloadUnwelcomeExtensions(
+            extensionIDs, checkOptions, ensureActive
+        );
+        ensureActive();
+        extensionIDs = new Set([...extensionIDs, ...(wholeProject === true ? [] : unloadedURLs.keys())]);
+        if (wholeProject === true && !extensionIDs.has('patching')) {
+            const allowed = Boolean(await this.securityManager.canKeepExtension('builtin:patching', checkOptions));
+            ensureActive();
+            this.extensionManager.setProjectCodeAllowed(allowed);
+            if (!allowed && this.extensionManager.isExtensionLoaded('patching')) {
+                this.extensionManager.removeExtension('patching');
+            }
+        }
         const customExtensions = new Map();
         const wantedExtensions = new Set(extensionIDs);
         for (const extensionID of wantedExtensions) {
             ensureActive();
-            if (
-                extensionID === 'patching' &&
-                !await this.securityManager.canLoadExtensionFromProject('builtin:patching', checkOptions)
-            ) {
-                continue;
+            if (extensionID === 'patching') {
+                const allowed = Boolean(
+                    await this.securityManager.canLoadExtensionFromProject('builtin:patching', checkOptions)
+                );
+                ensureActive();
+                this.extensionManager.setProjectCodeAllowed(allowed);
+                if (!allowed) continue;
             }
             ensureActive();
             if (this.extensionManager.isExtensionLoaded(extensionID)) {
@@ -1088,7 +1107,7 @@ class VirtualMachine extends EventEmitter {
                 this.extensionManager.loadExtensionIdSync(extensionID);
             } else {
                 // Custom extension
-                let url = extensionURLs.get(extensionID);
+                let url = extensionURLs.get(extensionID) || unloadedURLs.get(extensionID);
                 if (!url && Object.prototype.hasOwnProperty.call(defaultExtensionURLs, extensionID)) {
                     url = defaultExtensionURLs[extensionID];
                 }
@@ -1108,6 +1127,16 @@ class VirtualMachine extends EventEmitter {
             await Promise.all(group.map(id => loadFromProject(id, customExtensions.get(id))));
         }
         return Promise.all(extensionPromises);
+    }
+
+    checkIncomingCode (extensionIDs, extensionURLs = new Map()) {
+        const generation = this._projectLoadGeneration;
+        const known = id => extensionURLs.has(id) ||
+            this.extensionManager.isBuiltinExtension(id) || this.extensionManager.isExtensionLoaded(id);
+        return this._loadExtensions(
+            new Set(Array.from(extensionIDs).filter(known)), extensionURLs,
+            () => this._projectLoadGeneration === generation
+        );
     }
 
     /**
@@ -1275,8 +1304,10 @@ class VirtualMachine extends EventEmitter {
      * @param {string | object} input A json string, object, or ArrayBuffer representing the project to load.
      * @return {!Promise} Promise that resolves after targets are installed.
      */
-    addSprite (input) {
+    addSprite (input, {restoring = false} = {}) {
         const errorPrefix = 'Sprite Upload Error:';
+        const generation = this._projectLoadGeneration;
+        const active = () => this._projectLoadGeneration === generation;
         if (typeof input === 'object' && !(input instanceof ArrayBuffer) &&
           !ArrayBuffer.isView(input)) {
             // If the input is an object and not any ArrayBuffer
@@ -1303,10 +1334,10 @@ class VirtualMachine extends EventEmitter {
             .then(validatedInput => {
                 const projectVersion = validatedInput[0].projectVersion;
                 if (projectVersion === 2) {
-                    return this._addSprite2(validatedInput[0], validatedInput[1]);
+                    return this._addSprite2(validatedInput[0], validatedInput[1], active);
                 }
                 if (projectVersion === 3) {
-                    return this._addSprite3(validatedInput[0], validatedInput[1]);
+                    return this._addSprite3(validatedInput[0], validatedInput[1], restoring, active);
                 }
                 // TODO: reject with an Error (possible breaking API change!)
                 // eslint-disable-next-line prefer-promise-reject-errors
@@ -1330,13 +1361,13 @@ class VirtualMachine extends EventEmitter {
      * @param {?ArrayBuffer} zip Optional zip of assets being referenced by json
      * @returns {Promise} Promise that resolves after the sprite is added
      */
-    _addSprite2 (sprite, zip) {
+    _addSprite2 (sprite, zip, active) {
         // Validate & parse
 
         const sb2 = require('./serialization/sb2');
         return sb2.deserialize(sprite, this.runtime, true, zip)
             .then(({targets, extensions, layerOrder}) =>
-                this.installTargets(targets, extensions, false, layerOrder));
+                this.installTargets(targets, extensions, false, layerOrder, active));
     }
 
     /**
@@ -1345,12 +1376,18 @@ class VirtualMachine extends EventEmitter {
      * @param {?ArrayBuffer} zip Optional zip of assets being referenced by target json
      * @returns {Promise} Promise that resolves after the sprite is added
      */
-    _addSprite3 (sprite, zip) {
+    _addSprite3 (sprite, zip, restoring = false, active) {
         // Validate & parse
         const sb3 = require('./serialization/sb3');
         return sb3
             .deserialize(sprite, this.runtime, zip, true)
-            .then(({targets, extensions, layerOrder}) => this.installTargets(targets, extensions, false, layerOrder));
+            .then(({targets, extensions, layerOrder}) => {
+                if (restoring) {
+                    extensions.extensionIDs = new Set(Array.from(extensions.extensionIDs)
+                        .filter(id => !this.extensionManager.isExtensionLoaded(id)));
+                }
+                return this.installTargets(targets, extensions, false, layerOrder, active);
+            });
     }
 
     /**
@@ -1878,7 +1915,12 @@ class VirtualMachine extends EventEmitter {
                 throw new Error('No sprite associated with this target.');
             }
             const spritePromise = this.exportSprite(targetId, 'uint8array');
-            const restoreSprite = () => spritePromise.then(spriteBuffer => this.addSprite(spriteBuffer));
+            const generation = this._projectLoadGeneration;
+            const restoreSprite = () => spritePromise.then(
+                spriteBuffer => this.addSprite(spriteBuffer, {
+                    restoring: this._projectLoadGeneration === generation
+                })
+            );
             // Remove monitors from the runtime state and remove the
             // target-specific monitored blocks (e.g. local variables)
             target.deleteMonitors();
@@ -2106,6 +2148,8 @@ class VirtualMachine extends EventEmitter {
 
         const {blocks: copiedBlocks, frames, extensionURLs} = sb3.deserializeStandaloneBlocks(blocks);
         newBlockIds(copiedBlocks);
+        const generation = this._projectLoadGeneration;
+        const active = () => this._projectLoadGeneration === generation;
         const target = this.runtime.getTargetById(targetId);
 
         if (optFromTargetId) {
@@ -2115,17 +2159,18 @@ class VirtualMachine extends EventEmitter {
             fromTarget.resolveVariableSharingConflictsWithTarget(copiedBlocks, target);
         }
 
-        // Create a unique set of extensionIds that are not yet loaded
         const extensionIDs = new Set(copiedBlocks
             .map(b => sb3.getExtensionIdForOpcode(b.opcode))
             .filter(id => !!id) // Remove ids that do not exist
-            .filter(id => !this.extensionManager.isExtensionLoaded(id)) // and remove loaded extensions
+            .filter(id => !optFromTargetId || !this.extensionManager.isExtensionLoaded(id))
             .filter(id => typeof this.extensionManager.isExtensionUnloaded !== 'function' ||
                 !this.extensionManager.isExtensionUnloaded(id))
         );
 
-        return this._loadExtensions(extensionIDs, extensionURLs).then(() => {
-            if (this._editCommandActive && !this._editCommandActive()) throw new Error('Editing session ended');
+        return this._loadExtensions(extensionIDs, extensionURLs, active).then(() => {
+            if (!active() || (this._editCommandActive && !this._editCommandActive())) {
+                throw new Error('Editing session ended');
+            }
             copiedBlocks.forEach(block => {
                 target.blocks.createBlock(block);
             });

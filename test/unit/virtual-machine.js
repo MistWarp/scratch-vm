@@ -952,6 +952,7 @@ test('shareBlocksToTarget loads extensions that have not yet been loaded', async
         allAsyncExtensionsLoaded: () => Promise.resolve(),
         isBuiltinExtension: () => true,
         isExtensionLoaded: id => id === 'pen',
+        unloadUnwelcomeExtensions: () => Promise.resolve(new Map()),
         loadExtensionIdSync: id => new Promise(resolve => {
             loadedIds.push(id);
             resolve();

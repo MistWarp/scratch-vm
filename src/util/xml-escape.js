@@ -12,14 +12,10 @@ const UNSAFE_RE = /[<>&'"]/;
  */
 const xmlEscape = function (unsafe) {
     if (typeof unsafe !== 'string') {
-        if (Array.isArray(unsafe)) {
-            // This happens when we have hacked blocks from 2.0
-            // See #1030
-            unsafe = String(unsafe);
-        } else {
-            log.error('Unexpected input received in xmlEscape');
-            return unsafe;
-        }
+        // This happens when we have hacked blocks from 2.0
+        // See #1030
+        if (!Array.isArray(unsafe)) log.error('Unexpected input received in xmlEscape');
+        unsafe = String(unsafe);
     }
     // Most strings (block ids, opcodes, field names) contain nothing to escape.
     if (!UNSAFE_RE.test(unsafe)) {

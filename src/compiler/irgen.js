@@ -15,6 +15,7 @@ const {
     IntermediateRepresentation
 } = require('./intermediate');
 const oldCompilerCompatiblity = require('./old-compiler-compatibility.js');
+const {RAW_SOURCE_COMMANDS, RAW_SOURCE_REPORTERS, isRawSourceOpcode} = require('./raw-source-opcodes.js');
 const {WHOLE_NUMBER, storeKeyOf, argumentKeyOf, namesReachingLookups} = require('./name-flow');
 
 /**
@@ -25,25 +26,6 @@ const {WHOLE_NUMBER, storeKeyOf, argumentKeyOf, namesReachingLookups} = require(
 
 const SCALAR_TYPE = '';
 const LIST_TYPE = 'list';
-const RAW_SOURCE_COMMANDS = new Set([
-    'mistsutils_patchcommand',
-    'mistsutils_patchcommand2',
-    'mistsutils_patchcommand3',
-    'patching_jscommand',
-    'patching_jscommand2',
-    'patching_jscommand3'
-]);
-const RAW_SOURCE_REPORTERS = new Map([
-    ['mistsutils_patchreporter', InputType.ANY],
-    ['mistsutils_patchreporter2', InputType.ANY],
-    ['mistsutils_patchreporter3', InputType.ANY],
-    ['mistsutils_patchboolean', InputType.BOOLEAN],
-    ['patching_jsreporter', InputType.ANY],
-    ['patching_jsreporter2', InputType.ANY],
-    ['patching_jsreporter3', InputType.ANY],
-    ['patching_jsboolean', InputType.BOOLEAN]
-]);
-
 const isWholeNumberName = asset => WHOLE_NUMBER.test(asset.name);
 
 const rawSourceYields = fragments => fragments.some(fragment => fragment.yields || (
@@ -53,6 +35,7 @@ const rawSourceYields = fragments => fragments.some(fragment => fragment.yields 
 const rawSourceAllowed = (runtime, opcode) => {
     const manager = runtime.extensionManager;
     if (!manager) return true;
+    if (manager.projectCodeAllowed === false) return false;
     const extensionId = opcode.slice(0, opcode.indexOf('_'));
     if (!manager.isExtensionLoaded(extensionId)) return false;
     if (manager.isBuiltinExtension(extensionId)) return true;
@@ -282,7 +265,7 @@ class ScriptTreeGenerator {
             return this.descendCompilerExtensionInput(block, compilerExtension);
         }
 
-        if (this.oldCompilerStub) {
+        if (this.oldCompilerStub && !isRawSourceOpcode(block.opcode)) {
             const oldCompilerResult = this.oldCompilerStub.descendInputFromNewCompiler(block);
             if (oldCompilerResult) {
                 return oldCompilerResult;
@@ -733,7 +716,7 @@ class ScriptTreeGenerator {
             });
         }
 
-        if (this.oldCompilerStub) {
+        if (this.oldCompilerStub && !isRawSourceOpcode(block.opcode)) {
             const oldCompilerResult = this.oldCompilerStub.descendStackedBlockFromNewCompiler(block);
             if (oldCompilerResult) {
                 return oldCompilerResult;

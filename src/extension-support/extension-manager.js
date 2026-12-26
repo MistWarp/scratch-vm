@@ -6,6 +6,8 @@ const RuntimeEvents = require('../engine/runtime-events');
 const BlockType = require('./block-type');
 const {CORE_EXTENSION_IDS: coreExtensions} = require('./core-extensions');
 const SecurityManager = require('./tw-security-manager');
+const {keepOwnBlocks} = require('./sandboxed-block-xml');
+const {isRawSourceOpcode} = require('../compiler/raw-source-opcodes');
 const {CONSOLE_LEVELS, MAX_CONSOLE_TEXT, formatConsoleArgs, locateInStack} = require('./tw-console-capture');
 
 // These extensions are currently built into the VM repository but should not be loaded at startup.
@@ -234,6 +236,8 @@ class ExtensionManager {
 
         this._unsandboxedAllowances = new Map();
 
+        this.projectCodeAllowed = true;
+
         /**
          * Responsible for determining security policies related to custom extensions.
          */
@@ -369,6 +373,25 @@ class ExtensionManager {
         }
     }
 
+    async _loadWithoutSandbox (extensionURL, pinnedURL) {
+        const {load} = require('./tw-unsandboxed-extension-runner');
+        try {
+            const extensionObjects = await load(pinnedURL, this.vm);
+            return {sandboxMode: 'unsandboxed', loadedURL: pinnedURL, extensionObjects};
+        } catch (error) {
+            if (pinnedURL === extensionURL) this._failedLoadingExtensionScript(error);
+            log.warn(`Falling back to original extension URL after rewrite failed: ${extensionURL}`, error);
+        }
+        try {
+            const sandboxMode = await this.securityManager.getSandboxMode(extensionURL, {pinned: false});
+            this._urlModes.set(extensionURL, sandboxMode);
+            const extensionObjects = sandboxMode === 'unsandboxed' ? await load(extensionURL, this.vm) : null;
+            return {sandboxMode, loadedURL: extensionURL, extensionObjects};
+        } catch (error) {
+            return this._failedLoadingExtensionScript(error);
+        }
+    }
+
     async _loadExtensionURL (extensionURL) {
         if (this.isBuiltinExtension(extensionURL)) {
             this.loadExtensionIdSync(extensionURL);
@@ -380,14 +403,14 @@ class ExtensionManager {
             return;
         }
 
-        const sandboxMode = await this.securityManager.getSandboxMode(extensionURL);
-        this._urlModes.set(extensionURL, sandboxMode);
-        const rewritten = this._resolveExtensionURL(await this.securityManager.rewriteExtensionURL(extensionURL));
+        const requestedMode = await this.securityManager.getSandboxMode(extensionURL);
+        this._urlModes.set(extensionURL, requestedMode);
+        const pinnedURL = this._resolveExtensionURL(await this.securityManager.rewriteExtensionURL(extensionURL));
 
         // A host may map a stable project-local extension reference to a URL that it
         // controls. Validate the URL that will actually be loaded, not the reference
         // stored in the project.
-        if (!this._isValidExtensionURL(rewritten)) {
+        if (!this._isValidExtensionURL(pinnedURL)) {
             throw new Error(`Invalid extension URL: ${extensionURL}`);
         }
 
@@ -395,28 +418,11 @@ class ExtensionManager {
 
         this.loadingAsyncExtensions++;
 
-        if (sandboxMode === 'unsandboxed') {
-            const {load} = require('./tw-unsandboxed-extension-runner');
-            let extensionObjects;
-            let loadedURL = rewritten;
-            try {
-                extensionObjects = await load(rewritten, this.vm);
-            } catch (rewrittenError) {
-                if (rewritten === extensionURL) {
-                    this._failedLoadingExtensionScript(rewrittenError);
-                }
-                // The rewritten URL is a pinned server copy that may not exist (for example,
-                // an extension from an imported sprite that was never saved with this project).
-                // Fall back to the original URL instead of failing the load.
-                log.warn(`Falling back to original extension URL after rewrite failed: ${extensionURL}`,
-                    rewrittenError);
-                loadedURL = extensionURL;
-                try {
-                    extensionObjects = await load(extensionURL, this.vm);
-                } catch (originalError) {
-                    this._failedLoadingExtensionScript(originalError);
-                }
-            }
+        const {sandboxMode, loadedURL, extensionObjects} = requestedMode === 'unsandboxed' ?
+            await this._loadWithoutSandbox(extensionURL, pinnedURL) :
+            {sandboxMode: requestedMode, loadedURL: pinnedURL, extensionObjects: null};
+
+        if (extensionObjects) {
             const fakeWorkerId = this.nextExtensionWorker++;
             this.workerURLs[fakeWorkerId] = extensionURL;
             this._workerLoadedURLs[fakeWorkerId] = loadedURL;
@@ -475,10 +481,10 @@ class ExtensionManager {
         });
 
         try {
-            await loadSandboxedOnce(rewritten);
+            await loadSandboxedOnce(loadedURL);
             this._finishedLoadingExtensionScript();
         } catch (rewrittenError) {
-            if (rewritten === extensionURL || NEVER_REGISTERED.test(String(rewrittenError && rewrittenError.message))) {
+            if (loadedURL === extensionURL || NEVER_REGISTERED.test(String(rewrittenError && rewrittenError.message))) {
                 return this._failedLoadingExtensionScript(rewrittenError);
             }
             log.warn(`Falling back to original extension URL after rewrite failed: ${extensionURL}`,
@@ -596,8 +602,11 @@ class ExtensionManager {
      * @returns {Promise} resolved once all the extensions have been reinitialized
      */
     refreshBlocks (optExtensionId) {
-        const refresh = serviceName => dispatch.call(serviceName, 'getInfo')
+        const refresh = ([extensionId, serviceName]) => dispatch.call(serviceName, 'getInfo')
             .then(info => {
+                if (!info || info.id !== extensionId) {
+                    throw new Error(`${extensionId} may not change its id to ${info && info.id}.`);
+                }
                 info = this._prepareExtensionInfo(serviceName, info);
                 dispatch.call('runtime', '_refreshExtensionPrimitives', info);
             })
@@ -608,9 +617,9 @@ class ExtensionManager {
             if (!this._loadedExtensions.has(optExtensionId)) {
                 return Promise.reject(new Error(`Unknown extension: ${optExtensionId}`));
             }
-            return refresh(this._loadedExtensions.get(optExtensionId));
+            return refresh([optExtensionId, this._loadedExtensions.get(optExtensionId)]);
         }
-        const allPromises = Array.from(this._loadedExtensions.values()).map(refresh);
+        const allPromises = Array.from(this._loadedExtensions.entries()).map(refresh);
         return Promise.all(allPromises);
     }
 
@@ -888,10 +897,18 @@ class ExtensionManager {
      * @private
      */
     _prepareBlockInfo (serviceName, blockInfo, holder, extensionId) {
+        const sandboxed = dispatch._isRemoteService(serviceName);
         if (blockInfo.blockType === BlockType.XML) {
             blockInfo = Object.assign({}, blockInfo);
             blockInfo.xml = String(blockInfo.xml) || '';
+            if (sandboxed) {
+                blockInfo.xml = keepOwnBlocks(blockInfo.xml, extensionId);
+                if (blockInfo.xml === null) throw new Error('A sandboxed extension can only show its own blocks');
+            }
             return blockInfo;
+        }
+        if (sandboxed && isRawSourceOpcode(`${extensionId}_${blockInfo.opcode}`)) {
+            throw new Error('A sandboxed extension can not define JavaScript blocks');
         }
 
         blockInfo = Object.assign({}, {
@@ -1071,6 +1088,32 @@ class ExtensionManager {
         this._urlModes.clear();
         this.runtime._userSuppliedExtensionIds.clear();
         this._belongingExtensions = new Set(extensionIDs);
+    }
+
+    setProjectCodeAllowed (allowed) {
+        if (this.projectCodeAllowed === allowed) return;
+        this.projectCodeAllowed = allowed;
+        this.runtime.resetAllCaches();
+        this.runtime.emit(RuntimeEvents.PROJECT_CODE_ALLOWED, allowed);
+    }
+
+    async unloadUnwelcomeExtensions (extensionIDs, options, ensureActive = () => {}) {
+        const loadedURLs = this.getExtensionURLs();
+        const unwelcomeURLs = new Set();
+        for (const id of extensionIDs) {
+            const url = loadedURLs[id];
+            if (!url || !this._loadedExtensions.has(id) || this.getExtensionMode(id) !== 'unsandboxed') continue;
+            if (unwelcomeURLs.has(url)) continue;
+            if (!await this.securityManager.canKeepExtension(url, options)) unwelcomeURLs.add(url);
+            ensureActive();
+        }
+        const unloaded = new Map();
+        for (const [id, url] of Object.entries(loadedURLs)) {
+            if (!unwelcomeURLs.has(url) || !this._loadedExtensions.has(id)) continue;
+            this.removeExtension(id);
+            unloaded.set(id, url);
+        }
+        return unloaded;
     }
 
     getBelongingExtensionIds () {

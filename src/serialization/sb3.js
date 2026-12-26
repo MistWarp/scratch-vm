@@ -675,6 +675,18 @@ const serializeBlocks = function (blocks) {
     return [obj, Array.from(extensionIDs)];
 };
 
+const convertMistPatchingBlock = block => {
+    if (!Object.prototype.hasOwnProperty.call(MIST_PATCHING_OPCODES, block.opcode)) return;
+    const [opcode, itemCount] = MIST_PATCHING_OPCODES[block.opcode];
+    block.opcode = opcode;
+    block.inputs = Object.fromEntries(Object.entries(block.inputs).map(([name, input]) => {
+        const newName = /^[ABC]$/.test(name) ? `ARG${name.charCodeAt(0) - 64}` : name;
+        if (input && !Array.isArray(input)) input.name = newName;
+        return [newName, input];
+    }));
+    block.mutation = {tagName: 'mutation', children: [], itemcount: String(itemCount)};
+};
+
 /**
  * @param {unknown} payload Output of serializeStandaloneBlocks
  * @returns {{blocks: Block[], frames: object[], extensionURLs: Map<string, string>}}
@@ -682,6 +694,7 @@ const serializeBlocks = function (blocks) {
 const deserializeStandaloneBlocks = payload => {
     // deep clone to ensure it's safe to modify later
     payload = JSON.parse(JSON.stringify(payload));
+    for (const block of Array.isArray(payload) ? payload : payload.blocks) convertMistPatchingBlock(block);
 
     // Vanilla Scratch format is just a list of block objects
     if (Array.isArray(payload)) {
@@ -1387,16 +1400,7 @@ const deserializeBlocks = function (blocks, primitiveIds) {
             deserializeInputDesc(block, null, false, blocks, primitiveIds ? blockId : null);
             continue;
         }
-        const patching = MIST_PATCHING_OPCODES[block.opcode];
-        if (patching) {
-            block.opcode = patching[0];
-            block.inputs = Object.fromEntries(Object.entries(block.inputs).map(([name, input]) => {
-                const newName = /^[ABC]$/.test(name) ? `ARG${name.charCodeAt(0) - 64}` : name;
-                if (input && !Array.isArray(input)) input.name = newName;
-                return [newName, input];
-            }));
-            block.mutation = {tagName: 'mutation', children: [], itemcount: String(patching[1])};
-        }
+        convertMistPatchingBlock(block);
         block.id = blockId; // add id back to block since it wasn't serialized
         block.inputs = deserializeInputs(block.inputs, blockId, blocks, primitiveIds);
         block.fields = deserializeFields(block.fields);
