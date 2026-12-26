@@ -371,3 +371,27 @@ test('whenMotionGreaterThan returns true if local motion meets target', async ()
     }, fakeBlockUtility);
     assert.ok(!over80, `not enough motion in drawable bounds to reach reference of 80`);
 });
+
+test('reuses frame memory without changing results', () => {
+    const frame = offset => {
+        const data = new Uint32Array(480 * 360);
+        for (let i = 0; i < data.length; i++) data[i] = ((i + offset) % 480) & 0xff;
+        return new Uint8ClampedArray(data.buffer);
+    };
+    const reused = new VideoMotion();
+    for (const offset of [0, 3, 6, 9]) reused.addFrame(frame(offset));
+    const oldest = reused.prev;
+    const source = frame(12);
+    reused.addFrame(source);
+    source.fill(0);
+    const fresh = new VideoMotion();
+    fresh.addFrame(frame(9));
+    fresh.addFrame(frame(12));
+    reused.analyzeFrame();
+    fresh.analyzeFrame();
+    assert.strictEqual(reused.curr, oldest);
+    assert.deepStrictEqual(reused.curr, fresh.curr);
+    assert.deepStrictEqual(reused.prev, fresh.prev);
+    assert.strictEqual(reused.motionAmount, fresh.motionAmount);
+    assert.strictEqual(reused.motionDirection, fresh.motionDirection);
+});

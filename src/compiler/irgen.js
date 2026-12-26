@@ -44,6 +44,8 @@ const RAW_SOURCE_REPORTERS = new Map([
     ['patching_jsboolean', InputType.BOOLEAN]
 ]);
 
+const isWholeNumberName = asset => WHOLE_NUMBER.test(asset.name);
+
 const rawSourceYields = fragments => fragments.some(fragment => fragment.yields || (
     fragment.opcode === InputOpcode.CONSTANT && /\byield\b/.test(`${fragment.inputs.value}`)
 ));
@@ -117,21 +119,11 @@ class ScriptTreeGenerator {
 
         this.usesTimer = false;
 
-        this.namesOfCostumesAndSounds = new Set();
-        let hasWholeNumberName = false;
-        for (const target of this.runtime.targets) {
-            if (target.isOriginal) {
-                const sprite = target.sprite;
-                for (const costume of sprite.costumes) {
-                    this.namesOfCostumesAndSounds.add(costume.name);
-                    hasWholeNumberName = hasWholeNumberName || WHOLE_NUMBER.test(costume.name);
-                }
-                for (const sound of sprite.sounds) {
-                    this.namesOfCostumesAndSounds.add(sound.name);
-                    hasWholeNumberName = hasWholeNumberName || WHOLE_NUMBER.test(sound.name);
-                }
-            }
-        }
+        this._namesOfCostumesAndSounds = null;
+
+        const hasWholeNumberName = this.runtime.targets.some(target => target.isOriginal && (
+            target.sprite.costumes.some(isWholeNumberName) || target.sprite.sounds.some(isWholeNumberName)
+        ));
         this.namesReachingLookups = hasWholeNumberName ? namesReachingLookups(this.runtime) : null;
 
         this.oldCompilerStub = (
@@ -139,6 +131,19 @@ class ScriptTreeGenerator {
                 new oldCompilerCompatiblity.ScriptTreeGeneratorStub(this) :
                 null
         );
+    }
+
+    get namesOfCostumesAndSounds () {
+        if (this._namesOfCostumesAndSounds === null) {
+            const names = new Set();
+            for (const target of this.runtime.targets) {
+                if (!target.isOriginal) continue;
+                for (const costume of target.sprite.costumes) names.add(costume.name);
+                for (const sound of target.sprite.sounds) names.add(sound.name);
+            }
+            this._namesOfCostumesAndSounds = names;
+        }
+        return this._namesOfCostumesAndSounds;
     }
 
     setProcedureVariant (procedureVariant) {
@@ -187,7 +192,7 @@ class ScriptTreeGenerator {
 
         constant += '';
         const numConstant = +constant;
-        const preserve = preserveStrings && this.namesOfCostumesAndSounds.has(constant) && !(
+        const preserve = () => preserveStrings && this.namesOfCostumesAndSounds.has(constant) && !(
             typeof preserveStrings === 'string' &&
             this.namesReachingLookups &&
             !this.namesReachingLookups.has(preserveStrings) &&
@@ -195,18 +200,14 @@ class ScriptTreeGenerator {
         );
 
         if (!Number.isNaN(numConstant) && (constant.trim() !== '' || constant.includes('\t'))) {
-            if (!preserve && numConstant.toString() === constant) {
+            if (numConstant.toString() === constant && !preserve()) {
                 return new IntermediateInput(InputOpcode.CONSTANT, IntermediateInput.getNumberInputType(numConstant), {value: numConstant});
             }
             return new IntermediateInput(InputOpcode.CONSTANT, InputType.STRING_NUM, {value: constant});
         }
 
-        if (!preserve) {
-            if (constant === 'true') {
-                return new IntermediateInput(InputOpcode.CONSTANT, InputType.STRING_BOOLEAN, {value: constant});
-            } else if (constant === 'false') {
-                return new IntermediateInput(InputOpcode.CONSTANT, InputType.STRING_BOOLEAN, {value: constant});
-            }
+        if ((constant === 'true' || constant === 'false') && !preserve()) {
+            return new IntermediateInput(InputOpcode.CONSTANT, InputType.STRING_BOOLEAN, {value: constant});
         }
 
         return new IntermediateInput(InputOpcode.CONSTANT, InputType.STRING_NAN, {value: constant});
