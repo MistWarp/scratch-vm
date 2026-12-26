@@ -185,7 +185,7 @@ test('an extension with full access is dropped when the next project may not use
         return Promise.resolve(false);
     };
     await vm.loadProject(project(script('runner_go'), {}, ['runner']));
-    assert.deepStrictEqual(asked, [[url, {wholeProject: true}]]);
+    assert.deepStrictEqual(asked, [[url, {wholeProject: true}], ['builtin:patching', {wholeProject: true}]]);
     assert.strictEqual(vm.extensionManager.isExtensionLoaded('runner'), false);
     assert.strictEqual(vm.extensionManager.isExtensionUnloaded('runner'), true);
     assert.strictEqual(run(vm), 0);
