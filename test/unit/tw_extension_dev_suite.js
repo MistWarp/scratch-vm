@@ -859,3 +859,18 @@ test('collaboration cannot load the patching extension without permission', asyn
     assert.strictEqual(await vm.editingCommands.allowExtension('loadExtensionURL', ['pen']), true);
     vm.quit();
 });
+
+test('reloading with a new address saves the project with that address', async () => {
+    const vm = makeVM();
+    await vm.loadProject(stageProject(setResultToValue(), {hot: toDataURL(extensionSource())}));
+    const manager = vm.extensionManager;
+    const url = 'https://example.com/hot/2.js';
+    await manager.reloadExtension('hot', extensionSource({value: 2}), {url});
+    assert.strictEqual(manager.getExtensionURLs().hot, url);
+    assert.strictEqual(manager.getExtensionEntries().find(entry => entry.id === 'hot').kind, 'url');
+    assert.strictEqual(JSON.parse(vm.toJSON()).extensionURLs.hot, url);
+    assert.strictEqual(await manager.getExtensionSource('hot'), extensionSource({value: 2}));
+    await assert.rejects(manager.reloadExtension('hot', 'throw new Error("broken")', {url: 'https://example.com/3.js'}));
+    assert.strictEqual(manager.getExtensionURLs().hot, url, 'a version that does not load is not saved');
+    vm.quit();
+});
