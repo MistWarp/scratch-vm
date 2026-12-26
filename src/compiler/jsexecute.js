@@ -22,7 +22,7 @@ const globalState = {
     thread: null
 };
 
-let baseRuntime = '';
+const baseFunctions = {};
 const runtimeFunctions = {};
 
 /**
@@ -30,7 +30,7 @@ const runtimeFunctions = {};
  * This implements similar functionality to the warp timer found in Scratch.
  * @returns {boolean} true if the current tick is likely stuck.
  */
-baseRuntime += `let stuckCounter = 0;
+baseFunctions.isStuck = `let stuckCounter = 0;
 const isStuck = () => {
     // The real time is not checked on every call for performance.
     stuckCounter++;
@@ -348,7 +348,7 @@ runtimeFunctions.limitPrecision = `const limitPrecision = value => {
  * @param {*} val A value that evaluates to 0 in JS string-to-number conversation such as empty string, 0, or tab.
  * @returns {boolean} True if the value should not be treated as the number zero.
  */
-baseRuntime += `const isNotActuallyZero = val => {
+baseFunctions.isNotActuallyZero = `const isNotActuallyZero = val => {
     if (typeof val !== 'string') return false;
     for (let i = 0; i < val.length; i++) {
         const code = val.charCodeAt(i);
@@ -365,7 +365,7 @@ baseRuntime += `const isNotActuallyZero = val => {
  * @param {*} v2 Second value
  * @returns {boolean} true if v1 is equal to v2
  */
-baseRuntime += `const compareEqualSlow = (v1, v2) => {
+baseFunctions.compareEqual = `const compareEqualSlow = (v1, v2) => {
     const n1 = +v1;
     if (n1 !== n1 || (n1 === 0 && isNotActuallyZero(v1))) return ('' + v1).toLowerCase() === ('' + v2).toLowerCase();
     const n2 = +v2;
@@ -490,7 +490,7 @@ runtimeFunctions.distance = `const distance = menu => {
  * @param {number} length Length of the list.
  * @returns {number} 0 based list index, or -1 if invalid.
  */
-baseRuntime += `const listIndexSlow = (index, length) => {
+baseFunctions.listIndex = `const listIndexSlow = (index, length) => {
     if (index === 'last') {
         return length - 1;
     } else if (index === 'random' || index === 'any') {
@@ -844,14 +844,20 @@ const restoreGlobalState = () => {
 };
 
 const insertRuntime = source => {
-    let result = baseRuntime;
+    let result = '';
     for (const functionName of Object.keys(runtimeFunctions)) {
         if (source.includes(functionName)) {
             result += `${runtimeFunctions[functionName]};`;
         }
     }
-    result += `return ${source}`;
-    return result;
+    let referencing = result + source;
+    for (const functionName of Object.keys(baseFunctions).reverse()) {
+        if (referencing.includes(functionName)) {
+            result = baseFunctions[functionName] + result;
+            referencing = baseFunctions[functionName] + referencing;
+        }
+    }
+    return `${result}return ${source}`;
 };
 
 /**

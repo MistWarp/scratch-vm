@@ -9,6 +9,7 @@ const EditingCommands = require('./editing/commands');
 const JSZip = require('@turbowarp/jszip');
 const normalizeAssetData = require('./util/normalize-asset-data');
 const isUncompressedWav = require('./util/is-uncompressed-wav');
+const reuseCompressedAsset = require('./serialization/compressed-asset-cache');
 
 const Buffer = require('buffer').Buffer;
 const centralDispatch = require('./dispatch/central-dispatch');
@@ -754,6 +755,7 @@ class VirtualMachine extends EventEmitter {
                 }
             } else if (COMPRESSABLE_FORMATS.some(ext => file.name.endsWith(ext))) {
                 file.options.compression = 'DEFLATE';
+                reuseCompressedAsset(file, fileContents.get(file.name));
             } else {
                 file.options.compression = 'STORE';
             }
@@ -2234,8 +2236,11 @@ class VirtualMachine extends EventEmitter {
                     messageIds.add(varId);
                 }
             }
+            const scannedBlocks = new Set();
             for (let i = 0; i < this.runtime.targets.length; i++) {
                 const currBlocks = this.runtime.targets[i].blocks._blocks;
+                if (scannedBlocks.has(currBlocks)) continue;
+                scannedBlocks.add(currBlocks);
                 for (const blockId in currBlocks) {
                     if (currBlocks[blockId].fields.BROADCAST_OPTION) {
                         messageIds.delete(currBlocks[blockId].fields.BROADCAST_OPTION.id);

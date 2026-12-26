@@ -1146,3 +1146,21 @@ test('loadProject says an empty or detached project buffer is empty', async () =
         await assert.rejects(vm.loadProject(input), {message: 'The project file is empty.'});
     }
 });
+
+test('emitWorkspaceUpdate keeps used broadcasts and drops unused ones when clones share blocks', () => {
+    const vm = new VirtualMachine();
+    const spr = new Sprite(null, vm.runtime);
+    const stage = spr.createClone();
+    stage.isStage = true;
+    stage.variables = {
+        used: new Variable('used', 'used', Variable.BROADCAST_MESSAGE_TYPE, false),
+        unused: new Variable('unused', 'unused', Variable.BROADCAST_MESSAGE_TYPE, false)
+    };
+    spr.blocks.createBlock({id: 'menu', opcode: 'event_broadcast_menu', inputs: {},
+        fields: {BROADCAST_OPTION: {name: 'BROADCAST_OPTION', id: 'used', value: 'used'}}, topLevel: true});
+    vm.runtime.targets = [stage, spr.createClone(), spr.createClone()];
+    vm.editingTarget = stage;
+    vm._broadcastCleanupNeeded = true;
+    vm.emitWorkspaceUpdate();
+    assert.deepStrictEqual(Object.keys(stage.variables), ['used']);
+});

@@ -135,7 +135,8 @@ const compress = projectData => {
             if (block.comment) {
                 pool.addReference(block.comment);
             }
-            for (const input of Object.values(block.inputs)) {
+            for (const inputName in block.inputs) {
+                const input = block.inputs[inputName];
                 for (let i = 1; i < input.length; i++) {
                     const inputValue = input[i];
                     if (typeof inputValue === 'string') {
@@ -195,7 +196,8 @@ const compress = projectData => {
             if (block.comment) {
                 block.comment = pool.getNewId(block.comment);
             }
-            for (const input of Object.values(block.inputs)) {
+            for (const inputName in block.inputs) {
+                const input = block.inputs[inputName];
                 for (let i = 1; i < input.length; i++) {
                     const inputValue = input[i];
                     if (typeof inputValue === 'string') {
@@ -205,14 +207,21 @@ const compress = projectData => {
             }
         }
 
-        const blockIds = {};
-        for (const blockId of Object.keys(target.blocks)) {
-            blockIds[blockId] = pool.getNewId(blockId);
-        }
-        const commentIds = {};
-        for (const commentId of Object.keys(target.comments)) {
-            commentIds[commentId] = pool.getNewId(commentId);
-        }
+        let mapIdTables = null;
+        const getMapIdTables = () => {
+            if (!mapIdTables) {
+                const blockIds = {};
+                for (const blockId of Object.keys(target.blocks)) {
+                    blockIds[blockId] = pool.getNewId(blockId);
+                }
+                const commentIds = {};
+                for (const commentId of Object.keys(target.comments)) {
+                    commentIds[commentId] = pool.getNewId(commentId);
+                }
+                mapIdTables = [blockIds, commentIds];
+            }
+            return mapIdTables;
+        };
 
         for (const commentId of Object.keys(target.comments)) {
             const comment = target.comments[commentId];
@@ -221,7 +230,7 @@ const compress = projectData => {
                 comment.blockId = pool.getNewId(comment.blockId);
             }
             if (isMapComment(comment)) {
-                setCommentText(comment, remapMapCommentText(fullCommentText(comment), blockIds, commentIds));
+                setCommentText(comment, remapMapCommentText(fullCommentText(comment), ...getMapIdTables()));
             }
         }
 

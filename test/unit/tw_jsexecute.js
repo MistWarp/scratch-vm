@@ -18,6 +18,16 @@ test('all runtimeFunctions can be used together', () => {
     jsexecute.scopedEval(script);
 });
 
+test('shared helpers are included when only another runtime function uses them', t => {
+    jsexecute.runtimeFunctions.addedByExtension = `const addedByExtension = () => [
+        listIndex(1, 1), compareEqual('a', 'A'), typeof isStuck, isNotActuallyZero('')
+    ]`;
+    t.after(() => delete jsexecute.runtimeFunctions.addedByExtension);
+    assert.deepStrictEqual(evaluateRuntimeFunction('addedByExtension')(), [0, true, 'function', true]);
+    assert.strictEqual(evaluateRuntimeFunction('compareGreaterThan')('b', 'a'), true);
+    assert.strictEqual(evaluateRuntimeFunction('listGet')(['x'], '1'), 'x');
+});
+
 const VALUES = [
     0,
     -0,
