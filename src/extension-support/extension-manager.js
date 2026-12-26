@@ -1496,7 +1496,7 @@ class ExtensionManager {
         return {results, removedOpcodes, metadataChanged, details};
     }
 
-    async reloadExtension (id, source, {keepURL = false, confirm = null, mode: requestedMode = null} = {}) {
+    async reloadExtension (id, source, {keepURL = false, url = null, confirm = null, mode: requestedMode = null} = {}) {
         if (typeof source !== 'string') {
             throw diagnosticError('load', new Error('The extension source must be a string.'));
         }
@@ -1569,10 +1569,10 @@ class ExtensionManager {
             if (isNewest()) this._restoreCompilerEntries(oldIds, compilerSnapshot);
             throw error.diagnostics ? error : diagnosticError('load', error);
         }
-        return this._commitReload(stage, source, keepURL, compilerSnapshot, stagedCompilers, currentMode);
+        return this._commitReload(stage, source, {keepURL, url}, compilerSnapshot, stagedCompilers, currentMode);
     }
 
-    _commitReload (stage, source, keepURL, compilerSnapshot, capturedCompilers, oldMode) {
+    _commitReload (stage, source, {keepURL, url}, compilerSnapshot, capturedCompilers, oldMode) {
         const ids = stage.entries.map(entry => entry.info.id);
         const oldWorkerId = this._workerIdFor(ids[0]);
         const oldURL = this.workerURLs[oldWorkerId];
@@ -1612,7 +1612,8 @@ class ExtensionManager {
                     if (instance) this.runtime.compilerRegisterExtension(info.id, instance, info);
                 }
             }
-            this._recordStagedWorker(stage, keepURL && oldURL ? oldURL : toDataURL(source), source, keepURL && oldURL);
+            const keptURL = url || (keepURL && oldURL);
+            this._recordStagedWorker(stage, keptURL || toDataURL(source), source, Boolean(keptURL));
         } catch (error) {
             this._restoreCommitBackup(backup, stage, compilerSnapshot);
             throw diagnosticError('load', error);
