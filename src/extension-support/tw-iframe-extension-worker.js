@@ -44,7 +44,7 @@ class IframeExtensionWorker {
         this.iframe.dataset.id = this.id;
         this.iframe.style.display = 'none';
         this.iframe.setAttribute('aria-hidden', 'true');
-        this.iframe.sandbox = 'allow-scripts';
+        this.iframe.sandbox = 'allow-scripts allow-modals';
         this.iframe.allow = generateAllow();
         document.body.appendChild(this.iframe);
 

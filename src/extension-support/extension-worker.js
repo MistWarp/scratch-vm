@@ -18,16 +18,48 @@ const alertsWhileLoading = [];
 
 const REGISTER_AFTER_ALERT_MS = 1000;
 
-const keepAlertsWhileLoading = () => {
+// An alert while loading usually says why the extension won't register, and the editor reports it as the
+// load error. It is held back so that people don't see it twice, and shown if the extension does load.
+let holdingAlerts = true;
+
+const holdAlertsWhileLoading = () => {
     if (isWorker || typeof self.alert !== 'function') return;
     const showAlert = self.alert;
     self.alert = function (...args) {
-        alertsWhileLoading.push(String(args[0]));
-        return showAlert.apply(this, args);
+        if (!holdingAlerts) return showAlert.apply(self, args);
+        alertsWhileLoading.push(args.length ? String(args[0]) : '');
     };
 };
 
-keepAlertsWhileLoading();
+const stopHoldingAlerts = loaded => {
+    holdingAlerts = false;
+    const held = alertsWhileLoading.splice(0);
+    if (loaded) held.forEach(message => self.alert(message));
+};
+
+// The time someone takes to answer a dialog doesn't count towards the load timeout.
+let restartLoadTimer = null;
+
+const pauseLoadTimerForDialogs = () => {
+    if (isWorker) return;
+    ['confirm', 'prompt'].forEach(name => {
+        const showDialog = self[name];
+        if (typeof showDialog !== 'function') return;
+        self[name] = function (...args) {
+            const answer = showDialog.apply(self, args);
+            if (restartLoadTimer) restartLoadTimer();
+            return answer;
+        };
+    });
+};
+
+const withHeldAlert = message => {
+    const alerted = alertsWhileLoading[0];
+    return !alerted || message.includes(alerted) ? message : `${alerted} (${message.replace(/^(Error: )+/, '')})`;
+};
+
+holdAlertsWhileLoading();
+pauseLoadTimerForDialogs();
 
 const readEmbeddedSource = url => {
     if (!url.startsWith('data:') || typeof fetch !== 'function' || typeof Blob !== 'function') {
@@ -75,11 +107,16 @@ class ExtensionWorker {
                 let alertTimer;
                 let onError;
                 let scriptLoaded = false;
+                let loaded = false;
                 const failed = new Promise((resolve, reject) => {
-                    timer = setTimeout(() => reject(new Error(scriptLoaded ?
-                        `Extension did not finish registering within 30 seconds: ${extension}` :
-                        `Extension did not finish loading within 30 seconds: ${extension}`
-                    )), 30000);
+                    restartLoadTimer = () => {
+                        clearTimeout(timer);
+                        timer = setTimeout(() => reject(new Error(scriptLoaded ?
+                            `Extension did not finish registering within 30 seconds: ${extension}` :
+                            `Extension did not finish loading within 30 seconds: ${extension}`
+                        )), 30000);
+                    };
+                    restartLoadTimer();
                     onError = event => {
                         const error = new Error(event.message || `Extension failed to start: ${extension}`);
                         if (scriptNames.includes(event.filename)) {
@@ -107,16 +144,19 @@ class ExtensionWorker {
 
                     await Promise.race([Promise.all(initialRegistrations), failed]);
                     await dispatch.call('extensions', 'onWorkerInit', id);
+                    loaded = true;
                 } catch (e) {
                     log.error(e);
                     this.failed = true;
                     const location = e && e.line ? {line: e.line, column: e.column} : null;
-                    await dispatch.call('extensions', 'onWorkerInit', id, `${e}`, location);
+                    await dispatch.call('extensions', 'onWorkerInit', id, withHeldAlert(`${e}`), location);
                 } finally {
+                    restartLoadTimer = null;
                     clearTimeout(timer);
                     clearTimeout(alertTimer);
                     if (typeof self.removeEventListener === 'function') self.removeEventListener('error', onError);
                 }
+                stopHoldingAlerts(loaded);
             });
         });
 
