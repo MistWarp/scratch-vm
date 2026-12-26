@@ -8,6 +8,7 @@ const startWorker = behavior => {
     let finish;
     const timers = [];
     const errors = new Map();
+    const shown = [];
     const result = new Promise(resolve => { finish = resolve; });
     const context = {
         module: {exports: {}},
@@ -19,7 +20,8 @@ const startWorker = behavior => {
             if (timers[handle - 1]) timers[handle - 1].cleared = true;
         },
         self: {
-            alert: () => {},
+            alert: message => { shown.push(message); },
+            prompt: () => 'typed',
             addEventListener: (type, callback) => errors.set(type, callback),
             removeEventListener: type => errors.delete(type)
         },
@@ -68,7 +70,7 @@ const startWorker = behavior => {
         const timer = timers.find(candidate => candidate.ms === ms);
         if (timer && !timer.cleared) timer.callback();
     };
-    return {result, errors, fire};
+    return {result, errors, fire, shown, context, timers};
 };
 
 test('a script which loads without registering fails instead of hanging', async () => {
@@ -131,4 +133,79 @@ test('an extension that alerts and registers a moment later still loads', async 
     });
     const [, error] = await worker.result;
     assert.strictEqual(error, undefined);
+});
+
+const settle = async () => {
+    for (let i = 0; i < 5; i++) await new Promise(setImmediate);
+};
+
+test('alerts from an extension that loads are shown once it has loaded', async () => {
+    let savedAlert;
+    const worker = startWorker(({script, alert, register}) => {
+        savedAlert = worker.context.self.alert;
+        alert('Welcome');
+        assert.deepStrictEqual(worker.shown, []);
+        register({});
+        script.onload();
+    });
+    await worker.result;
+    await settle();
+    assert.deepStrictEqual(worker.shown, ['Welcome']);
+    worker.context.self.alert('From a block');
+    savedAlert('From a saved reference');
+    assert.deepStrictEqual(worker.shown, ['Welcome', 'From a block', 'From a saved reference']);
+});
+
+test('an alert reported as the load error is not shown a second time', async () => {
+    const worker = startWorker(({script, alert}) => {
+        alert('Tile Grids must run unsandboxed');
+        script.onload();
+    });
+    await worker.fire(1000);
+    await worker.result;
+    await settle();
+    assert.deepStrictEqual(worker.shown, []);
+});
+
+test('an extension that alerts and then crashes reports both', async () => {
+    const worker = startWorker(({script, alert, crash}) => {
+        alert('Turn off the sandbox first');
+        crash();
+        script.onload();
+    });
+    const [, error] = await worker.result;
+    assert.strictEqual(error, 'Turn off the sandbox first (Extension requires VM access)');
+    assert.deepStrictEqual(worker.shown, []);
+});
+
+test('blocks can still alert when another extension in the same script failed', async () => {
+    const behavior = ({script, alert, register}) => {
+        alert('Welcome');
+        register({});
+        script.onload();
+    };
+    behavior.registrationError = true;
+    const worker = startWorker(behavior);
+    await worker.result;
+    await settle();
+    worker.context.self.alert('From a block');
+    assert.deepStrictEqual(worker.shown, ['From a block']);
+});
+
+test('answering a dialog while loading restarts the load timeout', async () => {
+    let answer;
+    const worker = startWorker(({script, register}) => {
+        answer = worker.context.self.prompt('Server?');
+        const loadTimers = worker.timers.filter(timer => timer.ms === 30000);
+        assert.deepStrictEqual(loadTimers.map(timer => timer.cleared), [true, false]);
+        register({});
+        script.onload();
+    });
+    const [, error] = await worker.result;
+    await settle();
+    assert.strictEqual(error, undefined);
+    assert.strictEqual(answer, 'typed');
+    assert.ok(worker.timers.every(timer => timer.cleared));
+    worker.context.self.prompt('Later?');
+    assert.ok(worker.timers.every(timer => timer.cleared));
 });
