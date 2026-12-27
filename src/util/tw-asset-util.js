@@ -1,3 +1,4 @@
+const {readZipEntryOnce} = require('../serialization/read-zip-entry');
 const StringUtil = require('./string-util');
 
 class AssetUtil {
@@ -25,7 +26,7 @@ class AssetUtil {
             }
 
             if (file) {
-                return runtime.wrapAssetRequest(() => file.async('uint8array').then(data => runtime.storage.createAsset(
+                return runtime.wrapAssetRequest(() => readZipEntryOnce(file).then(data => runtime.storage.createAsset(
                     assetType,
                     ext,
                     data,
