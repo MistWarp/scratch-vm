@@ -115,8 +115,24 @@ const getLoadOrder = extensionIDs => {
     return groups;
 };
 
+const getSavedCanvases = projectJSON => (projectJSON.targets || [])
+    .flatMap(target => (Array.isArray(target.customVars) ? target.customVars : []))
+    .map(variable => {
+        if (Array.isArray(variable)) return variable[0] === 'canvas' ? variable.slice(1) : null;
+        return variable && variable.type === 'canvas' && Array.isArray(variable.info) ? variable.info : null;
+    })
+    .filter(canvas => canvas && typeof canvas[0] === 'string' && typeof canvas[1] === 'string');
+
+const getExtensionStorage = projectJSON => {
+    const storage = projectJSON.extensionStorage;
+    if (storage && Object.prototype.hasOwnProperty.call(storage, 'newCanvas')) return storage;
+    const canvases = getSavedCanvases(projectJSON);
+    return canvases.length ? {...storage, newCanvas: {canvases}} : storage;
+};
+
 module.exports = {
     getDependencies,
+    getExtensionStorage,
     getLoadOrder,
     getURL,
     portIDs: Object.keys(ports)

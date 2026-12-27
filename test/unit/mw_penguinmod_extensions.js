@@ -1,7 +1,7 @@
 const {test} = require('node:test');
 const assert = require('node:assert');
 const VM = require('../../src/virtual-machine');
-const {getDependencies, getLoadOrder, getURL, portIDs} = require(
+const {getDependencies, getExtensionStorage, getLoadOrder, getURL, portIDs} = require(
     '../../src/extension-support/mw-penguinmod-extensions');
 
 const PORTS_URL = 'https://extensions.mistium.com/files/penguinmod/';
@@ -89,4 +89,35 @@ test('load order keeps unrelated extensions together', () => {
     assert.deepStrictEqual(getLoadOrder([]), []);
     assert.deepStrictEqual(getLoadOrder(['b', 'a']), [['b', 'a']]);
     assert.deepStrictEqual(getLoadOrder(['jwTargets', 'a', 'jwArray']), [['a', 'jwArray'], ['jwTargets']]);
+});
+
+test('canvases saved by PenguinMod reach the canvas port', () => {
+    const targets = [
+        {customVars: [{type: 'canvas', id: 'a', info: ['a', 'one', 'data:,1']}, {type: 'other', id: 'b', info: ['b', 'two']}]},
+        {customVars: [['canvas', 'c', 'three', 'data:,3'], null, {type: 'canvas'}]},
+        {}
+    ];
+    const canvases = [['a', 'one', 'data:,1'], ['c', 'three', 'data:,3']];
+    assert.deepStrictEqual(getExtensionStorage({targets}), {newCanvas: {canvases}});
+    assert.deepStrictEqual(getExtensionStorage({targets, extensionStorage: {x: 1}}), {x: 1, newCanvas: {canvases}});
+});
+
+test('canvases already saved by the port are kept, and other projects are left alone', () => {
+    const saved = {newCanvas: {canvases: []}};
+    const targets = [{customVars: [['canvas', 'c', 'three', 'data:,3']]}];
+    assert.strictEqual(getExtensionStorage({targets, extensionStorage: saved}), saved);
+    assert.strictEqual(getExtensionStorage({targets: [{customVars: []}]}), undefined);
+});
+
+test('opening a PenguinMod project keeps its canvases', async () => {
+    const vm = new VM();
+    const stage = {
+        isStage: true, name: 'Stage', variables: {}, lists: {}, broadcasts: {}, blocks: {}, comments: {},
+        currentCostume: 0, sounds: [], volume: 100, layerOrder: 0,
+        customVars: [{type: 'canvas', id: 'a', info: ['a', 'one', 'data:,1']}],
+        costumes: [{name: 'c', dataFormat: 'svg', assetId: 'cd21514d0531fdffb22204e0ec5ed84a',
+            md5ext: 'cd21514d0531fdffb22204e0ec5ed84a.svg', rotationCenterX: 0, rotationCenterY: 0}]
+    };
+    await vm.loadProject({targets: [stage], monitors: [], extensions: [], meta: {semver: '3.0.0'}});
+    assert.deepStrictEqual(vm.runtime.extensionStorage.newCanvas, {canvases: [['a', 'one', 'data:,1']]});
 });
