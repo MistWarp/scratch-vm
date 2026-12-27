@@ -24,6 +24,7 @@ const {loadSound} = require('../import/load-sound.js');
 const {deserializeCostume, deserializeSound} = require('./deserialize-assets.js');
 const ProjectAssetLoad = require('./project-asset-load');
 const {CORE_OPCODE_PREFIXES} = require('../extension-support/core-extensions');
+const {getExtensionStorage} = require('../extension-support/mw-penguinmod-extensions');
 
 const hasOwnProperty = Object.prototype.hasOwnProperty;
 
@@ -2067,9 +2068,8 @@ const deserialize = async function (json, runtime, zip, isSingleSprite) {
         .then(targets => replaceUnsafeCharsInVariableIds(targets))
         .then(targets => {
             monitorObjects.map(monitorDesc => deserializeMonitor(monitorDesc, runtime, targets, extensions));
-            if (Object.prototype.hasOwnProperty.call(json, 'extensionStorage')) {
-                runtime.extensionStorage = json.extensionStorage;
-            }
+            const extensionStorage = getExtensionStorage(json);
+            if (extensionStorage) runtime.extensionStorage = extensionStorage;
             return targets;
         })
         .then(targets => ({
