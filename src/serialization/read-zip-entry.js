@@ -18,10 +18,6 @@ const readZipEntry = function (entry, maxBytes) {
         });
         stream.on('error', reject);
         stream.on('end', () => {
-            if (chunks.length === 1) {
-                resolve(chunks[0]);
-                return;
-            }
             const bytes = new Uint8Array(size);
             let offset = 0;
             for (const chunk of chunks) {

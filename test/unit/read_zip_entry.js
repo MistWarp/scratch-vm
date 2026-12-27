@@ -7,10 +7,10 @@ const {deserializeCostume} = require('../../src/serialization/deserialize-assets
 
 const CENTRAL_FILE = [0x50, 0x4b, 1, 2];
 
-const zipWith = async files => {
+const zipWith = async (files, compression = 'DEFLATE') => {
     const zip = new JSZip();
     for (const [name, data] of Object.entries(files)) zip.file(name, data);
-    return zip.generateAsync({type: 'uint8array', compression: 'DEFLATE'});
+    return zip.generateAsync({type: 'uint8array', compression});
 };
 
 const stateSize = (bytes, name, size) => {
@@ -30,6 +30,15 @@ test('an entry gives the bytes that were zipped', async () => {
     for (const contents of [data, new Uint8Array(0)]) {
         const zip = await JSZip.loadAsync(await zipWith({a: contents}));
         assert.deepStrictEqual(await readZipEntry(zip.file('a')), contents);
+    }
+});
+
+test('an entry has a buffer of its own, for decoders that ignore where a view starts', async () => {
+    const data = new Uint8Array(500).map((_, index) => index);
+    for (const compression of ['STORE', 'DEFLATE']) {
+        const zip = await JSZip.loadAsync(await zipWith({before: 'text', a: data, after: 'text'}, compression));
+        const bytes = await readZipEntry(zip.file('a'));
+        assert.deepStrictEqual(new Uint8Array(bytes.buffer), data);
     }
 });
 
