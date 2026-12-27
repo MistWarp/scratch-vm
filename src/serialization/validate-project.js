@@ -1,5 +1,6 @@
 const JSZip = require('@turbowarp/jszip');
 const log = require('../util/log');
+const {readZipEntry} = require('./read-zip-entry');
 const unpack = require('scratch-parser/lib/unpack');
 const parse = require('scratch-parser/lib/parse');
 // Loaded only for scsf projects.
@@ -159,27 +160,35 @@ const unpackJson = function (input, isSprite, callback) {
  */
 const DEFLATE_MAGIC = '\x08\x00';
 
+const UNSTATED_JSON_BYTES = 256 * 1024 * 1024;
+
 /**
  * Read a zip entry as text, using JSZip's own inflate and UTF-8 decode.
  * @param {object} entry A JSZip entry.
  * @returns {Promise<string>} The entry's text.
  */
 const readEntryTextViaJSZip = function (entry) {
+    const stated = (entry._data && entry._data.uncompressedSize) || 0;
     // JSZip's UTF-8 decoder is a hand-written loop in the browser (there is no
     // Buffer to delegate to), and on a multi-megabyte project.json it costs far
     // more than the inflate does. TextDecoder is the platform's, and is not.
-    return entry.async('uint8array')
+    return readZipEntry(entry, Math.max(stated, UNSTATED_JSON_BYTES))
         .then(bytes => new TextDecoder().decode(bytes));
 };
 
 // Reads a stream into one buffer. (Response would do it, but loads all of Node's fetch implementation.)
 const readAll = async (stream, size) => {
     const reader = stream.getReader();
+    const limit = Math.max(size, UNSTATED_JSON_BYTES);
     let buffer = new Uint8Array(size || 65536);
     let length = 0;
     for (;;) {
         const {done, value} = await reader.read();
         if (done) break;
+        if (length + value.length > limit) {
+            reader.cancel().catch(() => {});
+            throw new Error('Corrupted zip: the project is larger than it should be');
+        }
         if (length + value.length > buffer.length) {
             const bigger = new Uint8Array(Math.max(buffer.length * 2, length + value.length));
             bigger.set(buffer.subarray(0, length));

@@ -1,5 +1,6 @@
 const JSZip = require('@turbowarp/jszip');
 const log = require('../util/log');
+const {readZipEntryOnce} = require('./read-zip-entry');
 
 // A single asset can be referenced by several sprites. JSZip otherwise
 // inflates it, hashes it, and creates the same storage asset once per reference.
@@ -23,7 +24,7 @@ const createAssetOnce = function (file, storage, assetType, dataFormat, assetId,
     const key = `${assetTypeName}\0${dataFormat}\0${assetId || ''}\0${generateId ? '1' : '0'}`;
     let promise = byType.get(key);
     if (!promise) {
-        promise = file.async('uint8array')
+        promise = readZipEntryOnce(file)
             .then(data => storage.createAsset(assetType, dataFormat, data, assetId, generateId));
         byType.set(key, promise);
         promise.catch(() => {
