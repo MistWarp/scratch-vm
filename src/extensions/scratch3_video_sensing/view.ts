@@ -1,4 +1,10 @@
-const {motionVector} = require('./math');
+import math = require('./math');
+import type VideoMotion = require('./library');
+const {motionVector} = math;
+type Visit = (address: number, x: number, y: number) => void;
+type EachAddress = (visit: (address: number) => void) => void;
+type Cell = (eachAddress: EachAddress, left: number, top: number, right: number, bottom: number) => void;
+type Output = typeof OUTPUT[keyof typeof OUTPUT];
 
 const WIDTH = 480;
 const HEIGHT = 360;
@@ -129,7 +135,7 @@ const OUTPUT = {
      * @type {number}
      */
     UV_CELL: 11
-};
+} as const;
 
 /**
  * Temporary storage structure for returning values in
@@ -152,7 +158,13 @@ const _videoMotionViewComponentsTmp = {
  * @constructor
  */
 class VideoMotionView {
-    constructor (motion, output = OUTPUT.XYT) {
+    motion: VideoMotion;
+    canvas: HTMLCanvasElement;
+    context: CanvasRenderingContext2D | null;
+    output: Output;
+    buffer: Uint32Array<ArrayBuffer>;
+
+    constructor (motion: VideoMotion, output: Output = OUTPUT.XYT) {
         /**
          * VideoMotion instance to visualize.
          * @type {VideoMotion}
@@ -202,7 +214,7 @@ class VideoMotionView {
      * @param {number} yStop - location to stop at on the y axis
      * @param {function} fn - handle to call with each iterated address
      */
-    _eachAddress (xStart, yStart, xStop, yStop, fn) {
+    _eachAddress (xStart: number, yStart: number, xStop: number, yStop: number, fn: Visit) {
         for (let i = yStart; i < yStop; i++) {
             for (let j = xStart; j < xStop; j++) {
                 const address = (i * WIDTH) + j;
@@ -222,7 +234,8 @@ class VideoMotionView {
      * @param {number} yStep - height of the cells
      * @param {function} fn - function to call with a bound handle to _eachAddress
      */
-    _eachCell (xStart, yStart, xStop, yStop, xStep, yStep, fn) {
+    _eachCell (xStart: number, yStart: number, xStop: number, yStop: number,
+        xStep: number, yStep: number, fn: Cell) {
         const xStep2 = (xStep / 2) | 0;
         const yStep2 = (yStep / 2) | 0;
         for (let i = yStart; i < yStop; i += yStep) {
@@ -243,8 +256,9 @@ class VideoMotionView {
      * @param {number} address - address to build values for
      * @returns {object} a object with a gradX, grady, and gradT value
      */
-    _grads (address) {
+    _grads (address: number) {
         const {curr, prev} = this.motion;
+        if (!curr || !prev) throw new TypeError('Missing video frames');
         const gradX = (curr[address - 1] & 0xff) - (curr[address + 1] & 0xff);
         const gradY = (curr[address - WIDTH] & 0xff) - (curr[address + WIDTH] & 0xff);
         const gradT = (prev[address] & 0xff) - (curr[address] & 0xff);
@@ -258,7 +272,7 @@ class VideoMotionView {
      *   component values for
      * @returns {object} a object with a A2, A1B2, B1, C2, C1 value
      */
-    _components (eachAddress) {
+    _components (eachAddress: EachAddress) {
         let A2 = 0;
         let A1B2 = 0;
         let B1 = 0;
@@ -502,8 +516,9 @@ class VideoMotionView {
         }
 
         const data = new ImageData(new Uint8ClampedArray(this.buffer.buffer), WIDTH, HEIGHT);
+        if (!this.context) throw new TypeError('Missing canvas context');
         this.context.putImageData(data, 0, 0);
     }
 }
 
-module.exports = VideoMotionView;
+export = VideoMotionView;

@@ -1,13 +1,26 @@
-const Runtime = require('../../engine/runtime');
+import type RenderedTarget = require('../../sprites/rendered-target');
+import RuntimeEvents = require('../../engine/runtime-events');
+declare function require (name: 'format-message'): (descriptor: {
+    id: string; default: string; description?: string;
+}) => string;
+interface Runtime {
+    targets: RenderedTarget[];
+    getTargetForStage (): RenderedTarget | null;
+    ioDevices: {video: Video};
+    currentStepTime: number;
+    privacyRestrictionsActive: boolean;
+    renderer: {_allDrawables: Record<string, Parameters<VideoMotion['getLocalMotion']>[0]>};
+    on (event: string, listener: () => void): void;
+}
+type Utility = {target: RenderedTarget};
 
-const ArgumentType = require('../../extension-support/argument-type');
-const BlockType = require('../../extension-support/block-type');
-const Clone = require('../../util/clone');
-const Cast = require('../../util/cast');
+import ArgumentType = require('../../extension-support/argument-type');
+import BlockType = require('../../extension-support/block-type');
+import Cast = require('../../util/cast');
 const formatMessage = require('format-message');
-const Video = require('../../io/video');
+import Video = require('../../io/video');
 
-const VideoMotion = require('./library');
+import VideoMotion = require('./library');
 
 /**
  * Icon svg to be displayed in the blocks category menu, encoded as a data URI.
@@ -71,7 +84,13 @@ const VideoState = {
  * @constructor
  */
 class Scratch3VideoSensingBlocks {
-    constructor (runtime) {
+    runtime: Runtime;
+    detect: VideoMotion;
+    firstInstall: boolean;
+    _lastUpdate: number | null;
+    _loopInterval?: ReturnType<typeof setTimeout>;
+
+    constructor (runtime: Runtime) {
         /**
          * The runtime instantiating this block package.
          * @type {Runtime}
@@ -101,10 +120,10 @@ class Scratch3VideoSensingBlocks {
 
         if (this.runtime.ioDevices) {
             // Configure the video device with values from globally stored locations.
-            this.runtime.on(Runtime.PROJECT_LOADED, this.updateVideoDisplay.bind(this));
+            this.runtime.on(RuntimeEvents.PROJECT_LOADED, this.updateVideoDisplay.bind(this));
 
             // Clear target motion state values when the project starts.
-            this.runtime.on(Runtime.PROJECT_RUN_START, this.reset.bind(this));
+            this.runtime.on(RuntimeEvents.PROJECT_RUN_START, this.reset.bind(this));
 
             // Kick off looping the analysis logic.
             this._loop();
@@ -125,7 +144,7 @@ class Scratch3VideoSensingBlocks {
      * sample canvas.
      * @type {Array.<number>}
      */
-    static get DIMENSIONS () {
+    static get DIMENSIONS (): [number, number] {
         return [480, 360];
     }
 
@@ -133,7 +152,7 @@ class Scratch3VideoSensingBlocks {
      * The key to load & store a target's motion-related state.
      * @type {string}
      */
-    static get STATE_KEY () {
+    static get STATE_KEY (): 'Scratch.videoSensing' {
         return 'Scratch.videoSensing';
     }
 
@@ -162,7 +181,7 @@ class Scratch3VideoSensingBlocks {
         return 50;
     }
 
-    set globalVideoTransparency (transparency) {
+    set globalVideoTransparency (transparency: number) {
         const stage = this.runtime.getTargetForStage();
         if (stage) {
             stage.videoTransparency = transparency;
@@ -185,7 +204,7 @@ class Scratch3VideoSensingBlocks {
         return VideoState.OFF;
     }
 
-    set globalVideoState (state) {
+    set globalVideoState (state: string) {
         const stage = this.runtime.getTargetForStage();
         if (stage) {
             stage.videoState = state;
@@ -266,12 +285,9 @@ class Scratch3VideoSensingBlocks {
      * @return {array} - An array of objects with text and value properties.
      * @private
      */
-    _buildMenu (info) {
+    _buildMenu (info: {name: string; value?: string}[]) {
         return info.map((entry, index) => {
-            const obj = {};
-            obj.text = entry.name;
-            obj.value = entry.value || String(index + 1);
-            return obj;
+            return {text: entry.name, value: entry.value || String(index + 1)};
         });
     }
 
@@ -281,10 +297,10 @@ class Scratch3VideoSensingBlocks {
      *   target. This will be created if necessary.
      * @private
      */
-    _getMotionState (target) {
+    _getMotionState (target: RenderedTarget) {
         let motionState = target.getCustomState(Scratch3VideoSensingBlocks.STATE_KEY);
         if (!motionState) {
-            motionState = Clone.simple(Scratch3VideoSensingBlocks.DEFAULT_MOTION_STATE);
+            motionState = Scratch3VideoSensingBlocks.DEFAULT_MOTION_STATE;
             target.setCustomState(Scratch3VideoSensingBlocks.STATE_KEY, motionState);
         }
         return motionState;
@@ -515,8 +531,8 @@ class Scratch3VideoSensingBlocks {
      * @param {Target} target - a target to determine where to analyze
      * @returns {MotionState} the motion state for the given target
      */
-    _analyzeLocalMotion (target) {
-        const drawable = this.runtime.renderer._allDrawables[target.drawableID];
+    _analyzeLocalMotion (target: RenderedTarget) {
+        const drawable = this.runtime.renderer._allDrawables[String(target.drawableID)];
         const state = this._getMotionState(target);
         this.detect.getLocalMotion(drawable, state);
         return state;
@@ -530,14 +546,14 @@ class Scratch3VideoSensingBlocks {
      * @param {BlockUtility} util - the block utility
      * @returns {number} the motion amount or direction of the stage or sprite
      */
-    videoOn (args, util) {
+    videoOn (args: {SUBJECT: unknown; ATTRIBUTE: unknown}, util: Utility) {
         if (this.runtime.privacyRestrictionsActive) {
             return -1;
         }
 
         this.detect.analyzeFrame();
 
-        let state = this.detect;
+        let state: Pick<VideoMotion, 'motionAmount' | 'motionDirection'> = this.detect;
         if (args.SUBJECT === SensingSubject.SPRITE) {
             state = this._analyzeLocalMotion(util.target);
         }
@@ -557,7 +573,7 @@ class Scratch3VideoSensingBlocks {
      * @returns {boolean} true if the sprite overlaps more motion than the
      *   reference
      */
-    whenMotionGreaterThan (args, util) {
+    whenMotionGreaterThan (args: {REFERENCE: unknown}, util: Utility) {
         if (this.runtime.privacyRestrictionsActive) {
             return false;
         }
@@ -573,7 +589,7 @@ class Scratch3VideoSensingBlocks {
      * @param {object} args - the block arguments
      * @param {VideoState} args.VIDEO_STATE - the video state to set the device to
      */
-    videoToggle (args) {
+    videoToggle (args: {VIDEO_STATE: string}) {
         const state = args.VIDEO_STATE;
         this.globalVideoState = state;
         if (state === VideoState.OFF) {
@@ -592,11 +608,11 @@ class Scratch3VideoSensingBlocks {
      * @param {number} args.TRANSPARENCY - the transparency to set the video
      *   preview to
      */
-    setVideoTransparency (args) {
+    setVideoTransparency (args: {TRANSPARENCY: unknown}) {
         const transparency = Cast.toNumber(args.TRANSPARENCY);
         this.globalVideoTransparency = transparency;
         this.runtime.ioDevices.video.setPreviewGhost(transparency);
     }
 }
 
-module.exports = Scratch3VideoSensingBlocks;
+export = Scratch3VideoSensingBlocks;

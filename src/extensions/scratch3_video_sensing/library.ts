@@ -7,7 +7,18 @@
  * Video motion sensing primitives.
  */
 
-const {motionVector, scratchAtan2} = require('./math');
+import math = require('./math');
+const {motionVector, scratchAtan2} = math;
+interface Drawable {
+    updateCPURenderAttributes (): void;
+    getFastBounds (): {left: number; right: number; top: number; bottom: number};
+    isTouching (position: [number, number, number]): boolean;
+}
+interface MotionState {
+    motionAmount: number;
+    motionDirection: number;
+    motionFrameNumber: number;
+}
 
 /**
  * The width of the intended resolution to analyze for motion.
@@ -78,6 +89,16 @@ const LOCAL_THRESHOLD = THRESHOLD / 3;
  * @constructor
  */
 class VideoMotion {
+    frameNumber: number;
+    lastAnalyzedFrame: number;
+    motionAmount: number;
+    motionDirection: number;
+    curr: Uint32Array | null;
+    prev: Uint32Array | null;
+    _arrays: ArrayBuffer;
+    _curr: Uint8ClampedArray;
+    _prev: Uint8ClampedArray;
+
     constructor () {
         /**
          * The number of frames that have been added from a source.
@@ -155,7 +176,7 @@ class VideoMotion {
      * each index in the RGBA format.
      * @param {Uint32Array} source - a source frame of pixels to copy
      */
-    addFrame (source) {
+    addFrame (source: Uint8ClampedArray | Uint32Array | Uint8Array) {
         this.frameNumber++;
 
         const recycled = this.prev;
@@ -279,7 +300,7 @@ class VideoMotion {
      * @param {Drawable} drawable - touchable and bounded drawable to build motion for
      * @param {MotionState} state - state to store built values to
      */
-    getLocalMotion (drawable, state) {
+    getLocalMotion (drawable: Drawable, state: MotionState) {
         if (!this.curr || !this.prev) {
             state.motionAmount = state.motionDirection = -1;
             // Don't have two frames to analyze yet
@@ -315,7 +336,7 @@ class VideoMotion {
             let C2 = 0;
             let scaleFactor = 0;
 
-            const position = [0, 0, 0];
+            const position: [number, number, number] = [0, 0, 0];
 
             // This is a performance critical math region.
             for (let i = ymin; i < ymax; i++) {
@@ -385,4 +406,4 @@ class VideoMotion {
     }
 }
 
-module.exports = VideoMotion;
+export = VideoMotion;

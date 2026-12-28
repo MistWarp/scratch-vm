@@ -30,6 +30,7 @@ interface Events {
 }
 declare namespace Target {
     interface CustomStates {
+        'Scratch.videoSensing': {motionFrameNumber: number; motionAmount: number; motionDirection: number};
         'Scratch.sound': {effects: {pitch: number; pan: number; [effect: string]: number}};
         'Scratch.looks': {
             drawableId: number | null;
