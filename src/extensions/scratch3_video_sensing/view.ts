@@ -160,6 +160,7 @@ const _videoMotionViewComponentsTmp = {
 class VideoMotionView {
     motion: VideoMotion;
     canvas: HTMLCanvasElement;
+    active?: boolean;
     context: CanvasRenderingContext2D | null;
     output: Output;
     buffer: Uint32Array<ArrayBuffer>;

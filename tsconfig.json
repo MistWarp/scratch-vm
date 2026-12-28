@@ -3,6 +3,7 @@
     "target": "ES2020",
     "lib": ["ES2022", "DOM"],
     "module": "Node16",
+    "moduleDetection": "legacy",
     "types": [],
     "strict": true,
     "noEmitOnError": true,

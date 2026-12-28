@@ -1,5 +1,32 @@
+interface Window {
+    upload (input: HTMLInputElement): void;
+    download (anchor: HTMLAnchorElement): void;
+}
+type Timing = {projectId: number; warmUpTime: number; recordingTime: number};
+type Stat = {name: string; executions: number; totalTime: number};
+type Measurements = {frames: (Stat | null)[]; opcodes: Record<string, Stat>};
+type BenchMessage = {type: Exclude<typeof BENCH_MESSAGE_TYPE[keyof typeof BENCH_MESSAGE_TYPE],
+    'BENCH_MESSAGE_COMPLETE'>} | ({type: 'BENCH_MESSAGE_COMPLETE'} & Measurements);
+type Status = typeof BENCH_STATUS[keyof typeof BENCH_STATUS];
+type BenchReport = {fixture: Timing; status: Status; frames: Measurements['frames'] | null;
+    opcodes: Measurements['opcodes'] | null};
+type Results = (BenchResult | Results)[];
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+const isArray = (value: unknown): value is unknown[] => Array.isArray(value);
+const isStat = (value: unknown): value is Stat => isObject(value) && typeof value.name === 'string' &&
+    typeof value.executions === 'number' && typeof value.totalTime === 'number';
+const measured = (value: Record<string, unknown>): value is Record<string, unknown> & Measurements =>
+    isArray(value.frames) && value.frames.every(frame => frame === null || isStat(frame)) &&
+    isObject(value.opcodes) && Object.values(value.opcodes).every(isStat);
+const isMessage = (value: unknown): value is BenchMessage => isObject(value) &&
+    Object.values(BENCH_MESSAGE_TYPE).some(type => type === value.type) &&
+    (value.type !== BENCH_MESSAGE_TYPE.COMPLETE || measured(value));
+const isReport = (value: unknown): value is BenchReport => isObject(value) && isObject(value.fixture) &&
+    typeof value.fixture.projectId === 'number' && typeof value.fixture.warmUpTime === 'number' &&
+    typeof value.fixture.recordingTime === 'number' && value.status === BENCH_STATUS.COMPLETE && measured(value);
+
 const soon = (() => {
-    let _soon;
+    let _soon: Promise<void> | null;
     return () => {
         if (!_soon) {
             _soon = Promise.resolve()
@@ -11,66 +38,53 @@ const soon = (() => {
     };
 })();
 
-class Emitter {
+type Listener<T> = (event: T) => void;
+class Emitter<Name extends string, T> {
+    declare _listeners: Partial<Record<Name, {listener: Listener<T>; context?: object}[]>>;
     constructor () {
         Object.defineProperty(this, '_listeners', {
             value: {},
             enumerable: false
         });
     }
-    on (name, listener, context) {
-        if (!this._listeners[name]) {
-            this._listeners[name] = [];
-        }
-
-        this._listeners[name].push(listener, context);
+    on (name: Name, listener: Listener<T>, context?: object) {
+        const entries = this._listeners[name] || (this._listeners[name] = []);
+        entries.push({listener, context});
     }
-    off (name, listener, context) {
-        if (this._listeners[name]) {
-            if (listener) {
-                for (let i = 0; i < this._listeners[name].length; i += 2) {
-                    if (
-                        this._listeners[name][i] === listener &&
-                        this._listeners[name][i + 1] === context) {
-                        this._listeners[name].splice(i, 2);
-                        i -= 2;
-                    }
-                }
-            } else {
-                for (let i = 0; i < this._listeners[name].length; i += 2) {
-                    if (this._listeners[name][i + 1] === context) {
-                        this._listeners[name].splice(i, 2);
-                        i -= 2;
-                    }
-                }
+    off (name: Name, listener: Listener<T> | null, context?: object) {
+        const entries = this._listeners[name];
+        if (!entries) return;
+        for (let i = entries.length - 1; i >= 0; i--) {
+            if ((!listener || entries[i].listener === listener) && entries[i].context === context) {
+                entries.splice(i, 1);
             }
         }
     }
-    emit (name, ...args) {
-        if (this._listeners[name]) {
-            for (let i = 0; i < this._listeners[name].length; i += 2) {
-                this._listeners[name][i].call(this._listeners[name][i + 1] || this, ...args);
-            }
-        }
+    emit (name: Name, event: T) {
+        const entries = this._listeners[name];
+        if (!entries) return;
+        for (const {listener, context} of entries) listener.call(context || this, event);
     }
 }
 
-class BenchFrameStream extends Emitter {
-    constructor (frame) {
+class BenchFrameStream extends Emitter<'message', BenchMessage> {
+    frame: HTMLIFrameElement & {send?: (message: BenchMessage) => void};
+    constructor (frame: HTMLIFrameElement) {
         super();
 
         this.frame = frame;
-        window.addEventListener('message', message => {
-            this.emit('message', message.data);
+        window.addEventListener('message', (message: MessageEvent<unknown>) => {
+            if (isMessage(message.data)) this.emit('message', message.data);
         });
     }
 
-    send (message) {
+    send (message: BenchMessage) {
+        if (!this.frame.send) throw new TypeError('Missing frame transport');
         this.frame.send(message);
     }
 }
 
-const benchmarkUrlArgs = args => (
+const benchmarkUrlArgs = (args: Timing) => (
     [
         args.projectId,
         args.warmUpTime,
@@ -85,19 +99,23 @@ const BENCH_MESSAGE_TYPE = {
     WARMING_UP: 'BENCH_MESSAGE_WARMING_UP',
     ACTIVE: 'BENCH_MESSAGE_ACTIVE',
     COMPLETE: 'BENCH_MESSAGE_COMPLETE'
-};
+} as const;
 
 class BenchUtil {
-    constructor (frame) {
+    frame: HTMLIFrameElement;
+    benchStream: BenchFrameStream;
+    benchArgs?: Timing;
+    constructor (frame: HTMLIFrameElement) {
         this.frame = frame;
         this.benchStream = new BenchFrameStream(frame);
     }
 
-    setFrameLocation (url) {
+    setFrameLocation (url: string) {
+        if (!this.frame.contentWindow) throw new TypeError('Missing benchmark window');
         this.frame.contentWindow.location.assign(url);
     }
 
-    startBench (args) {
+    startBench (args: Timing) {
         this.benchArgs = args;
         this.setFrameLocation(`index.html#${benchmarkUrlArgs(args)}`);
     }
@@ -112,10 +130,11 @@ class BenchUtil {
     }
 
     resumeBench () {
+        if (!this.benchArgs) throw new TypeError('Missing benchmark arguments');
         this.startBench(this.benchArgs);
     }
 
-    renderResults (results) {
+    renderResults (results: BenchReport) {
         this.setFrameLocation(
             `index.html#view/${btoa(JSON.stringify(results))}`
         );
@@ -130,10 +149,14 @@ const BENCH_STATUS = {
     WARMING_UP: 'BENCH_STATUS_WARMING_UP',
     ACTIVE: 'BENCH_STATUS_ACTIVE',
     COMPLETE: 'BENCH_STATUS_COMPLETE'
-};
+} as const;
 
 class BenchResult {
-    constructor ({fixture, status = BENCH_STATUS.INACTIVE, frames = null, opcodes = null}) {
+    fixture: BenchFixture;
+    status: Status;
+    frames: BenchReport['frames'];
+    opcodes: BenchReport['opcodes'];
+    constructor ({fixture, status = BENCH_STATUS.INACTIVE, frames = null, opcodes = null}: Partial<BenchReport> & {fixture: BenchFixture}) {
         this.fixture = fixture;
         this.status = status;
         this.frames = frames;
@@ -141,12 +164,15 @@ class BenchResult {
     }
 }
 
-class BenchFixture extends Emitter {
+class BenchFixture extends Emitter<'result', BenchResult> {
+    projectId: number;
+    warmUpTime: number;
+    recordingTime: number;
     constructor ({
         projectId,
         warmUpTime = 4000,
         recordingTime = 6000
-    }) {
+    }: Partial<Timing> & {projectId: number}) {
         super();
 
         this.projectId = projectId;
@@ -158,10 +184,10 @@ class BenchFixture extends Emitter {
         return `${this.projectId}-${this.warmUpTime}-${this.recordingTime}`;
     }
 
-    run (util) {
-        return new Promise(resolve => {
+    run (util: BenchUtil) {
+        return new Promise<BenchResult>(resolve => {
             util.benchStream.on('message', message => {
-                const result = {
+                const result: BenchReport & {fixture: BenchFixture} = {
                     fixture: this,
                     status: BENCH_STATUS.STARTING,
                     frames: null,
@@ -189,8 +215,10 @@ class BenchFixture extends Emitter {
     }
 }
 
-class BenchSuiteResult extends Emitter {
-    constructor ({suite, results = []}) {
+class BenchSuiteResult extends Emitter<'add', BenchSuiteResult> {
+    suite: BenchSuite;
+    results: Results;
+    constructor ({suite, results = []}: {suite: BenchSuite; results?: Results}) {
         super();
 
         this.suite = suite;
@@ -207,22 +235,23 @@ class BenchSuiteResult extends Emitter {
     }
 }
 
-class BenchSuite extends Emitter {
-    constructor (fixtures = []) {
+class BenchSuite extends Emitter<'result', BenchResult> {
+    fixtures: BenchFixture[];
+    constructor (fixtures: BenchFixture[] = []) {
         super();
 
         this.fixtures = fixtures;
     }
 
-    add (fixture) {
+    add (fixture: BenchFixture) {
         this.fixtures.push(fixture);
     }
 
-    run (util) {
-        return new Promise(resolve => {
+    run (util: BenchUtil) {
+        return new Promise<BenchSuiteResult>(resolve => {
             const fixtures = this.fixtures.slice();
-            const results = [];
-            const push = result => {
+            const results: Results = [];
+            const push = (result: BenchResult) => {
                 result.fixture.off('result', null, this);
                 results.push(result);
             };
@@ -243,8 +272,11 @@ class BenchSuite extends Emitter {
     }
 }
 
-class BenchRunner extends Emitter {
-    constructor ({frame, suite}) {
+class BenchRunner extends Emitter<'result', BenchResult> {
+    frame: HTMLIFrameElement;
+    suite: BenchSuite;
+    util: BenchUtil;
+    constructor ({frame, suite}: {frame: HTMLIFrameElement; suite: BenchSuite}) {
         super();
 
         this.frame = frame;
@@ -268,14 +300,18 @@ const viewNames = {
 };
 
 class BenchResultView {
-    constructor ({result, benchUtil}) {
+    result: BenchReport;
+    compare: BenchReport | null;
+    benchUtil: BenchUtil;
+    dom: HTMLDivElement;
+    constructor ({result, benchUtil}: {result: BenchReport; benchUtil: BenchUtil}) {
         this.result = result;
         this.compare = null;
         this.benchUtil = benchUtil;
         this.dom = document.createElement('div');
     }
 
-    update (result) {
+    update (result: BenchReport) {
         soon().then(() => this.render(result));
     }
 
@@ -283,40 +319,40 @@ class BenchResultView {
         this.benchUtil.resumeBench();
     }
 
-    setFrameLocation (loc) {
+    setFrameLocation (loc: string) {
         this.benchUtil.pauseBench();
         this.benchUtil.setFrameLocation(loc);
     }
 
-    act (ev) {
+    act (ev: MouseEvent) {
         if (
             ev.type === 'click' &&
             ev.button === 0 &&
             !(ev.altKey || ev.ctrlKey || ev.shiftKey || ev.metaKey)
         ) {
-            let target = ev.target;
+            let target = ev.target instanceof Element ? ev.target : null;
             while (target && target.tagName.toLowerCase() !== 'a') {
                 target = target.parentElement;
             }
-            if (target && target.tagName.toLowerCase() === 'a') {
+            if (target instanceof HTMLAnchorElement) {
                 if (target.href) {
                     this.setFrameLocation(target.href);
                     ev.preventDefault();
                 }
-            } else if (ev.currentTarget.classList.contains('resume')) {
+            } else if (ev.currentTarget instanceof Element && ev.currentTarget.classList.contains('resume')) {
                 this.resume();
             }
         }
     }
 
     render (newResult = this.result, compareResult = this.compare) {
-        const newResultFrames = (newResult.frames ? newResult.frames : []).filter(i => i);
+        const newResultFrames = (newResult.frames ? newResult.frames : []).filter(i => i !== null);
         const blockFunctionFrame = newResultFrames
             .find(frame => frame.name === 'blockFunction');
         const stepThreadsInnerFrame = newResultFrames
             .find(frame => frame.name === 'Sequencer.stepThreads#inner');
 
-        const blocksPerSecond = blockFunctionFrame ?
+        const blocksPerSecond = blockFunctionFrame && stepThreadsInnerFrame ?
             (blockFunctionFrame.executions /
                 (stepThreadsInnerFrame.totalTime / 1000)) | 0 :
             0;
@@ -327,7 +363,7 @@ class BenchResultView {
 
         const compareResultFrames = (
             compareResult && compareResult.frames ?
-                compareResult.frames :
+                compareResult.frames.filter(i => i !== null) :
                 []
         );
         const blockFunctionCompareFrame = compareResultFrames
@@ -335,7 +371,7 @@ class BenchResultView {
         const stepThreadsInnerCompareFrame = compareResultFrames
             .find(frame => frame.name === 'Sequencer.stepThreads#inner');
 
-        const compareBlocksPerSecond = blockFunctionCompareFrame ?
+        const compareBlocksPerSecond = blockFunctionCompareFrame && stepThreadsInnerCompareFrame ?
             (blockFunctionCompareFrame.executions /
                 (stepThreadsInnerCompareFrame.totalTime / 1000)) | 0 :
             0;
@@ -396,7 +432,11 @@ class BenchResultView {
 }
 
 class BenchSuiteResultView {
-    constructor ({runner}) {
+    runner: BenchRunner;
+    suite: BenchSuite;
+    views: Record<string, BenchResultView>;
+    dom: HTMLDivElement;
+    constructor ({runner}: {runner: BenchRunner}) {
         const {suite, util} = runner;
 
         this.runner = runner;
@@ -451,19 +491,22 @@ class BenchSuiteResultView {
     }
 }
 
-let suite;
-let suiteView;
+let suite: BenchSuite;
+let suiteView: BenchSuiteResultView;
 
 window.upload = function (_this) {
-    if (!_this.files.length) {
+    if (!_this.files?.length) {
         return;
     }
     const reader = new FileReader();
     reader.onload = function () {
-        const report = JSON.parse(reader.result);
+        if (typeof reader.result !== 'string') return;
+        const report: unknown = JSON.parse(reader.result);
+        if (!isObject(report) || !isArray(report.results)) return;
+        const reports = report.results.filter(isReport);
         Object.values(suiteView.views)
             .forEach(view => {
-                const sameFixture = report.results.find(result => (
+                const sameFixture = reports.find(result => (
                     result.fixture.projectId ===
                         view.result.fixture.projectId &&
                     result.fixture.warmUpTime ===
@@ -505,7 +548,7 @@ window.download = function (_this) {
 window.onload = function () {
     suite = new BenchSuite();
 
-    const add = (projectId, warmUp = 0, recording = 5000) => {
+    const add = (projectId: number, warmUp = 0, recording = 5000) => {
         suite.add(new BenchFixture({
             projectId,
             warmUpTime: warmUp,
@@ -513,7 +556,7 @@ window.onload = function () {
         }));
     };
 
-    const standard = projectId => {
+    const standard = (projectId: number) => {
         add(projectId, 0, 5000);
         add(projectId, 5000, 5000);
     };

@@ -1,4 +1,18 @@
+interface Window {
+    Scratch3VideoSensingDebug: typeof import('../extensions/scratch3_video_sensing/debug');
+}
+interface Navigator {
+    getUserMedia (constraints: MediaStreamConstraints, success: (stream: MediaStream) => void,
+        failure: (error: DOMException) => void): void;
+}
+
 (function () {
+    const legacyURL = (api: unknown): {createObjectURL (stream: MediaStream): string} => {
+        if (!supportsStream(api)) throw new TypeError('Missing media URL support');
+        return api;
+    };
+    const supportsStream = (api: unknown): api is {createObjectURL (stream: MediaStream): string} =>
+        typeof api === 'function' && 'createObjectURL' in api && typeof api.createObjectURL === 'function';
     const BENCHMARK_THROTTLE = 250;
     const INTERVAL = 33;
 
@@ -11,7 +25,7 @@
         }
     }, stream => {
         video.autoplay = true;
-        video.src = window.URL.createObjectURL(stream);
+        video.src = legacyURL(window.URL).createObjectURL(stream);
         // Get the track to hint to the browser the stream needs to be running
         // even though we don't add the video tag to the DOM.
         stream.getTracks();
@@ -39,7 +53,7 @@
         .map(output => new VideoMotionView(motion, output));
     const view = views[0];
 
-    const defaultViews = [OUTPUT.INPUT, OUTPUT.XY_CELL, OUTPUT.T_CELL, OUTPUT.UV_CELL];
+    const defaultViews: typeof outputValues = [OUTPUT.INPUT, OUTPUT.XY_CELL, OUTPUT.T_CELL, OUTPUT.UV_CELL];
 
     // Add activation toggles for each debug view.
     const activators = document.createElement('div');
@@ -96,6 +110,7 @@
 
         try {
             // Get the bitmap data for the video frame
+            if (!ctx) throw new TypeError('Missing canvas context');
             ctx.scale(-1, 1);
             ctx.drawImage(
                 video,
@@ -124,7 +139,7 @@
             views.forEach(_view => _view.active && _view.draw());
         } catch (error) {
             // eslint-disable-next-line no-console
-            console.error(error.stack || error);
+            console.error((error instanceof Error && error.stack) || error);
             clearTimeout(timeoutId);
         }
     };
