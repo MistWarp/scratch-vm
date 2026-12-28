@@ -103,7 +103,7 @@ interface Definition {
     nextStatement?: null;
     checkboxInFlyout?: boolean;
     [key: `message${number}`]: string;
-    [key: `args${number}`]: Input[];
+    [key: `args${number | "undefined"}`]: Input[];
     [key: `lastDummyAlign${number}`]: string;
 }
 type Converted = {info: Block; json: Definition; xml: string} |
@@ -291,23 +291,23 @@ function fillExtensionCategory (runtime: Runtime, categoryInfo: Header, extensio
         try {
             const convertedBlock = runtime._convertForScratchBlocks(blockInfo, categoryInfo);
             categoryInfo.blocks.push(convertedBlock);
-            if (convertedBlock.json && blockInfo !== '---' && blockInfo.blockType !== BlockType.LABEL &&
-                blockInfo.blockType !== BlockType.BUTTON && blockInfo.blockType !== BlockType.XML) {
+            if (convertedBlock.json) {
+                const type = blockInfo === '---' ? undefined : blockInfo.blockType;
                 const opcode = convertedBlock.json.type;
-                if (blockInfo.blockType !== BlockType.EVENT) {
+                if (type !== BlockType.EVENT) {
                     runtime._primitives[opcode] = convertedBlock.info.func;
                 }
-                if (blockInfo.blockType === BlockType.EVENT || blockInfo.blockType === BlockType.HAT) {
+                if (blockInfo !== '---' && (blockInfo.blockType === BlockType.EVENT || blockInfo.blockType === BlockType.HAT)) {
                     runtime._hats[opcode] = {
                         edgeActivated: blockInfo.isEdgeActivated,
                         restartExistingThreads: blockInfo.shouldRestartExistingThreads
                     };
-                } else if (blockInfo.blockType === BlockType.CONDITIONAL) {
+                } else if (type === BlockType.CONDITIONAL) {
                     runtime._flowing[opcode] = {
                         conditional: true,
                         loop: false
                     };
-                } else if (blockInfo.blockType === BlockType.LOOP) {
+                } else if (type === BlockType.LOOP) {
                     runtime._flowing[opcode] = {
                         conditional: false,
                         loop: true
@@ -763,7 +763,6 @@ const convertPlaceholders = function (runtime: Runtime, context: Context, match:
         }
     }
 
-    if (context.outLineNum === undefined) throw new TypeError('Missing block line');
     const argsName = `args${context.outLineNum}` as const;
     const blockArgs = (context.blockJSON[argsName] = context.blockJSON[argsName] || []);
     if (argJSON) blockArgs.push(argJSON);
