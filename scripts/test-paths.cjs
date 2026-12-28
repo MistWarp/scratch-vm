@@ -7,8 +7,9 @@ const output = pathToFileURL(path.resolve(__dirname, '../dist/src') + path.sep).
 
 registerHooks({
     resolve (specifier, context, nextResolve) {
-        if (context.parentURL && specifier.startsWith('.')) {
-            const url = new URL(specifier, context.parentURL).href;
+        const absolute = path.isAbsolute(specifier);
+        if (absolute || (context.parentURL && specifier.startsWith('.'))) {
+            const url = absolute ? pathToFileURL(specifier).href : new URL(specifier, context.parentURL).href;
             if (url.startsWith(source)) return nextResolve(fileURLToPath(output + url.slice(source.length)));
         }
         return nextResolve(specifier);
