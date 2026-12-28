@@ -1,5 +1,23 @@
-const StringUtil = require('../util/string-util');
-const log = require('../util/log');
+import type Sprite = require('../sprites/sprite');
+import type ProjectAssetLoad = require('../serialization/project-asset-load');
+type Sound = Sprite.Sound;
+type Asset = NonNullable<Sound['asset']>;
+type Bank = Pick<Sprite.Bank, 'addSoundPlayer'> | null;
+type Cache = Pick<ProjectAssetLoad<Asset, AudioBuffer, unknown>, 'cacheSoundBuffer'>;
+interface Playback {
+    audioEngine?: Sprite.AudioEngine | null;
+    isPackaged?: boolean;
+}
+interface Runtime extends Playback {
+    storage?: {
+        defaultAssetId: {Sound: string};
+        AssetType: {Sound: Asset['assetType']};
+        get (id: string): Asset;
+        load (kind: Asset['assetType'], id: string, extension: string): Promise<Asset | null>;
+    } | null;
+}
+import StringUtil = require('../util/string-util');
+import log = require('../util/log');
 
 /**
  * Initialize a sound from an asset asynchronously.
@@ -12,7 +30,9 @@ const log = require('../util/log');
  * @param {ProjectAssetLoad} [assetLoad] - project-scoped decode cache
  * @returns {!Promise} - a promise which will resolve to the sound when ready.
  */
-const loadSoundFromAsset = function (sound, soundAsset, runtime, soundBank, assetLoad) {
+const loadSoundFromAsset = function (sound: Sound, soundAsset: Sound['asset'], runtime: Playback,
+    soundBank: Bank, assetLoad?: Cache) {
+    if (!soundAsset) throw new TypeError('Missing sound asset');
     sound.assetId = soundAsset.assetId;
     if (!runtime.audioEngine) {
         log.warn(`No audio engine present; cannot load sound asset: ${sound.md5}`);
@@ -23,14 +43,20 @@ const loadSoundFromAsset = function (sound, soundAsset, runtime, soundBank, asse
         sound,
         {data: soundAsset.data}
     );
-    let soundPlayerPromise;
+    let soundPlayerPromise: Promise<Sprite.SoundPlayer>;
     if (assetLoad && runtime.audioEngine.decodeSoundBuffer && runtime.audioEngine.createSoundPlayer) {
         soundPlayerPromise = assetLoad.cacheSoundBuffer(
             soundAsset.assetType,
             soundAsset.assetId,
             soundAsset.dataFormat,
-            () => runtime.audioEngine.decodeSoundBuffer(soundData)
-        ).then(buffer => runtime.audioEngine.createSoundPlayer(buffer));
+            () => {
+                if (!runtime.audioEngine?.decodeSoundBuffer) throw new TypeError('Missing audio decoder');
+                return runtime.audioEngine.decodeSoundBuffer(soundData);
+            }
+        ).then(buffer => {
+            if (!runtime.audioEngine?.createSoundPlayer) throw new TypeError('Missing sound player factory');
+            return runtime.audioEngine.createSoundPlayer(buffer);
+        });
     } else {
         soundPlayerPromise = runtime.audioEngine.decodeSoundPlayer(soundData);
     }
@@ -58,7 +84,8 @@ const loadSoundFromAsset = function (sound, soundAsset, runtime, soundBank, asse
 // Handle sound loading errors by replacing the runtime sound with the
 // default sound from storage, but keeping track of the original sound metadata
 // in a `broken` field
-const handleSoundLoadError = function (sound, runtime, soundBank, assetLoad) {
+const handleSoundLoadError = function (sound: Sound, runtime: Runtime, soundBank: Bank, assetLoad?: Cache) {
+    if (!runtime.storage) throw new TypeError('Missing sound storage');
     // Keep track of the old asset information until we're done loading the default sound
     const oldAsset = sound.asset; // could be null
     const oldAssetId = sound.assetId;
@@ -100,13 +127,15 @@ const handleSoundLoadError = function (sound, runtime, soundBank, assetLoad) {
  * @param {ProjectAssetLoad} [assetLoad] - project-scoped decode cache
  * @returns {!Promise} - a promise which will resolve to the sound when ready.
  */
-const loadSound = function (sound, runtime, soundBank, assetPromise, assetLoad) {
+const loadSound = function (sound: Sound & {md5: string}, runtime: Runtime, soundBank: Bank,
+    assetPromise?: Promise<Asset | null> | null, assetLoad?: Cache) {
     if (!runtime.storage) {
         log.warn('No storage module present; cannot load sound asset: ', sound.md5);
         return Promise.resolve(sound);
     }
     const idParts = StringUtil.splitFirst(sound.md5, '.');
     const md5 = idParts[0];
+    if (idParts[1] === null) throw new TypeError('Missing sound file extension');
     const ext = idParts[1].toLowerCase();
     sound.dataFormat = ext;
     const resolvedAsset = assetPromise ||
@@ -125,13 +154,13 @@ const loadSound = function (sound, runtime, soundBank, assetPromise, assetLoad) 
 
             return loadSoundFromAsset(sound, soundAsset, runtime, soundBank, assetLoad);
         })
-        .catch(e => {
+        .catch((e: unknown) => {
             log.warn(`Failed to load sound: ${sound.md5} with error: ${e}`);
             return handleSoundLoadError(sound, runtime, soundBank, assetLoad);
         });
 };
 
-module.exports = {
+export = {
     loadSound,
     loadSoundFromAsset
 };

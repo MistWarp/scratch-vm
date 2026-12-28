@@ -16,12 +16,25 @@ declare namespace Sprite {
         rotationCenterY?: number;
     }
     interface Sound extends Media {
+        asset?: (NonNullable<Media['asset']> & {assetType: {name: string}}) | null;
+        broken?: Partial<Omit<Sound, 'broken'>>;
         soundId?: string;
         rate?: number;
         sampleCount?: number;
         format?: string;
     }
+    interface SoundPlayer {
+        id: string;
+        buffer: AudioBuffer;
+    }
+    interface AudioEngine {
+        createBank (): Bank;
+        decodeSoundBuffer? (sound: Sound & {data: Uint8Array}): Promise<AudioBuffer>;
+        createSoundPlayer? (buffer: AudioBuffer): SoundPlayer;
+        decodeSoundPlayer (sound: Sound & {data: Uint8Array}): Promise<SoundPlayer>;
+    }
     interface Bank {
+        addSoundPlayer (player: SoundPlayer): void;
         soundPlayers: Record<string, {dispose (): void}>;
         playerTargets: Map<string, RenderedTarget>;
         soundEffects: Map<string, {dispose (): void}>;
@@ -41,17 +54,14 @@ declare namespace Sprite {
 }
 type Runtime = RenderedTarget.Runtime;
 declare function require (name: '../engine/blocks'): new (runtime: Runtime) => Sprite.BlockStore;
-declare function require (name: '../import/load-sound'): {
-    loadSoundFromAsset (sound: Sprite.Sound, asset: Sprite.Sound['asset'], runtime: Runtime,
-        bank: Sprite.Bank | null): Promise<unknown>;
-};
 declare function require (name: '../import/load-costume'): {
     loadCostumeFromAsset (costume: Sprite.Costume, runtime: Runtime): Promise<unknown>;
 };
 
 import RenderedTarget = require('./rendered-target');
 const Blocks = require('../engine/blocks');
-const {loadSoundFromAsset} = require('../import/load-sound');
+import soundLoader = require('../import/load-sound');
+const {loadSoundFromAsset} = soundLoader;
 const {loadCostumeFromAsset} = require('../import/load-costume');
 import newBlockIds = require('../util/new-block-ids');
 import ArrayUtil = require('../util/array-util');

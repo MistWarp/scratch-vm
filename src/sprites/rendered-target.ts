@@ -30,7 +30,8 @@ interface Renderer {
 declare namespace RenderedTarget {
     interface Runtime extends Target.Runtime {
         renderer?: Renderer | null;
-        audioEngine?: {createBank (): Sprite.Bank} | null;
+        audioEngine?: Sprite.AudioEngine | null;
+        isPackaged?: boolean;
         targets: RenderedTarget[];
         executableTargets: RenderedTarget[];
         stageWidth: number;

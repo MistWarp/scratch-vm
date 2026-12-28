@@ -5,6 +5,8 @@ type AssetType = Asset['assetType'];
 type Input = string | number | boolean;
 type Util = {target: Target};
 interface Runtime {
+    audioEngine?: Sprite.AudioEngine | null;
+    isPackaged?: boolean;
     assetManager: AssetManager;
     storage: {
         AssetType: {ImageVector: AssetType; ImageBitmap: AssetType; Sound: AssetType};
@@ -15,15 +17,13 @@ interface Runtime {
 declare function require (path: '../import/load-costume'): {
     loadCostumeFromAsset (costume: Sprite.Costume, runtime: Runtime): Promise<unknown>;
 };
-declare function require (path: '../import/load-sound'): {
-    loadSoundFromAsset (sound: Sprite.Sound, asset: Asset, runtime: Runtime, bank: Sprite.Bank | null): Promise<unknown>;
-};
 
 import Cast = require('../util/cast');
 import Base64Util = require('../util/base64-util');
 import staticFetch = require('../util/tw-static-fetch');
 const {loadCostumeFromAsset} = require('../import/load-costume');
-const {loadSoundFromAsset} = require('../import/load-sound');
+import soundLoader = require('../import/load-sound');
+const {loadSoundFromAsset} = soundLoader;
 import AssetManager = require('../engine/mw-asset-manager');
 const {getContentType, getFolder} = AssetManager;
 import log = require('../util/log');
