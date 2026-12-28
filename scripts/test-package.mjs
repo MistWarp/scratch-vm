@@ -27,10 +27,28 @@ try {
         if (!key.includes('*')) require.resolve('scratch-vm' + key.slice(1));
     }
     fs.writeFileSync(path.join(cwd, 'check.ts'), [
+        "import WorkerDispatch = require('scratch-vm/src/dispatch/worker-dispatch');",
+        "import MonitorState = require('scratch-vm/monitor-state');",
+        "import MonitorRecord = require('scratch-vm/monitor-record');",
+        "import BlockType = require('scratch-vm/block-type');",
+        "import Manifest = require('scratch-vm/music-manifest');",
+        "import {getFractchContext} from 'scratch-vm/fractch-context';",
         "import ArgumentType = require('scratch-vm/argument-type');",
         "import {CORE_OPCODE_PREFIXES} from 'scratch-vm/core-extensions';",
         "const angle: 'angle' = ArgumentType.ANGLE;",
-        'const prefixes: string[] = CORE_OPCODE_PREFIXES;'
+        'const prefixes: string[] = CORE_OPCODE_PREFIXES;',
+        "const boolean: 'Boolean' = BlockType.BOOLEAN;",
+        "const snare: string = Manifest['drums/1-snare.mp3'];",
+        "const monitor: MonitorRecord | undefined = new MonitorState().get('example');",
+        "type Assert<T extends true> = T;",
+        "type Typed<T> = 0 extends (1 & T) ? false : true;",
+        "type Receiver = Assert<Parameters<typeof WorkerDispatch._onMessage>['length'] extends 1 ? true : false>;",
+        "type Monitor = Assert<Typed<ReturnType<MonitorState['get']>>>;",
+        "type Context = Assert<Typed<ReturnType<typeof getFractchContext>['targets'][number]>>;",
+        "type Asset = Assert<Typed<typeof Manifest['drums/1-snare.mp3']>>;",
+        "type Block = Assert<Typed<typeof BlockType.BOOLEAN>>;",
+        "type Angle = Assert<Typed<typeof ArgumentType.ANGLE>>;",
+        "type Prefix = Assert<Typed<typeof CORE_OPCODE_PREFIXES[number]>>;"
     ].join('\n'));
     execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '--ignoreConfig', '--strict', '--noEmit',
         '--module', 'node16', 'check.ts'], {cwd, stdio: 'inherit'});

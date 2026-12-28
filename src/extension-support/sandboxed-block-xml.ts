@@ -1,5 +1,13 @@
+declare function require (name: 'htmlparser2'): {
+    Parser: new (handlers: {
+        onopentag (name: string, attributes: Record<string, string>): void;
+        ontext (text: string): void;
+        onclosetag (name: string): void;
+    }, options: {xmlMode: boolean; decodeEntities: boolean}) => {write (xml: string): void; end (): void};
+};
+
 const html = require('htmlparser2');
-const xmlEscape = require('../util/xml-escape');
+import xmlEscape = require('../util/xml-escape');
 
 const TAGS = new Set([
     'arg', 'block', 'button', 'comment', 'data', 'field', 'label', 'mutation', 'next', 'sep', 'shadow', 'statement',
@@ -14,8 +22,8 @@ const SHADOWS = new Set([
 
 const ATTRIBUTE = /^[A-Za-z_][\w-]*$/;
 
-const keepOwnBlocks = (xml, extensionId) => {
-    const written = [];
+const keepOwnBlocks = (xml: string, extensionId: string) => {
+    const written: string[] = [];
     let allowed = !/<[!?]/.test(xml);
     const parser = new html.Parser({
         onopentag: (name, attributes) => {
@@ -35,4 +43,4 @@ const keepOwnBlocks = (xml, extensionId) => {
     return allowed ? written.join('') : null;
 };
 
-module.exports = {keepOwnBlocks};
+export = {keepOwnBlocks};

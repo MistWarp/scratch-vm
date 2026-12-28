@@ -1,4 +1,33 @@
-const log = require('../util/log');
+import type context = require('../extension-support/tw-extension-worker-context');
+
+declare namespace SharedDispatch {
+    type TransferList = NonNullable<Parameters<typeof context.centralDispatchService.postMessage>[1]>;
+    interface Port {
+        postMessage (data: unknown, transfer?: TransferList): void;
+    }
+    interface Call {
+        error?: never;
+        result?: never;
+        service: string;
+        method: string;
+        responseId?: number;
+        args: unknown[];
+    }
+    interface Response {
+        responseId: number;
+        service?: never;
+        args?: unknown[];
+        error?: unknown;
+        result?: unknown;
+    }
+    type Event = {data: Call | Response};
+    type Method = (...args: unknown[]) => unknown;
+    type Resolve = (value: unknown) => void;
+    type Reject = (error: unknown) => void;
+    type Provider = {provider: Port; isRemote: true} | {provider: object; isRemote: false};
+}
+
+import log = require('../util/log');
 
 /**
  * @typedef {object} DispatchCallMessage - a message to the dispatch system representing a service method call
@@ -25,6 +54,10 @@ const log = require('../util/log');
  * {@link CentralDispatch} and {@link WorkerDispatch}.
  */
 class SharedDispatch {
+    callbacks: [SharedDispatch.Resolve, SharedDispatch.Reject, SharedDispatch.Port][];
+    nextResponseId: number;
+
+
     constructor () {
         /**
          * List of callback registrations for promises waiting for a response from a call to a service on another
@@ -55,7 +88,7 @@ class SharedDispatch {
      * @param {*} [args] - the arguments to be copied to the method, if any.
      * @returns {Promise} - a promise for the return value of the service method.
      */
-    call (service, method, ...args) {
+    call (service: string, method: string, ...args: unknown[]): Promise<unknown> {
         return this.transferCall(service, method, null, ...args);
     }
 
@@ -74,7 +107,7 @@ class SharedDispatch {
      * @param {*} [args] - the arguments to be copied to the method, if any.
      * @returns {Promise} - a promise for the return value of the service method.
      */
-    transferCall (service, method, transfer, ...args) {
+    transferCall (service: string, method: string, transfer: SharedDispatch.TransferList | null, ...args: unknown[]): Promise<unknown> {
         try {
             const {provider, isRemote} = this._getServiceProvider(service);
             if (provider) {
@@ -82,14 +115,14 @@ class SharedDispatch {
                     return this._remoteTransferCall(provider, service, method, transfer, ...args);
                 }
 
-                const fn = provider[method];
+                const fn = (provider as Record<string, unknown>)[method];
                 if (typeof fn !== 'function') {
                     return Promise.reject(new Error(`Method not found on service '${service}': ${String(method)}`));
                 }
 
                 // TODO: verify correct `this` after switching from apply to spread
                 // eslint-disable-next-line prefer-spread
-                const result = fn.apply(provider, args);
+                const result: unknown = fn.apply(provider, args);
                 return Promise.resolve(result);
             }
             return Promise.reject(new Error(`Service not found: ${service}`));
@@ -104,7 +137,7 @@ class SharedDispatch {
      * @returns {boolean} - true if the service is remote (calls must cross a Worker boundary), false otherwise.
      * @private
      */
-    _isRemoteService (service) {
+    _isRemoteService (service: string) {
         return this._getServiceProvider(service).isRemote;
     }
 
@@ -116,7 +149,7 @@ class SharedDispatch {
      * @param {*} [args] - the arguments to be copied to the method, if any.
      * @returns {Promise} - a promise for the return value of the service method.
      */
-    _remoteCall (provider, service, method, ...args) {
+    _remoteCall (provider: SharedDispatch.Port, service: string, method: string, ...args: unknown[]) {
         return this._remoteTransferCall(provider, service, method, null, ...args);
     }
 
@@ -129,7 +162,8 @@ class SharedDispatch {
      * @param {*} [args] - the arguments to be copied to the method, if any.
      * @returns {Promise} - a promise for the return value of the service method.
      */
-    _remoteTransferCall (provider, service, method, transfer, ...args) {
+    _remoteTransferCall (provider: SharedDispatch.Port, service: string, method: string,
+        transfer: SharedDispatch.TransferList | null, ...args: unknown[]) {
         return new Promise((resolve, reject) => {
             const responseId = this._storeCallbacks(resolve, reject, provider);
 
@@ -139,7 +173,7 @@ class SharedDispatch {
             // We only want to send args. The others will throw errors when they try to be cloned
             // The last argument can be null (a worker reporting an error with no location).
             const last = args[args.length - 1];
-            if (last && typeof last.func === 'function') {
+            if (last && typeof (last as {func?: unknown}).func === 'function') {
                 args.pop();
                 args.pop();
             }
@@ -160,7 +194,7 @@ class SharedDispatch {
      * @returns {*} - a unique response ID for this set of callbacks. See {@link _deliverResponse}.
      * @protected
      */
-    _storeCallbacks (resolve, reject, provider) {
+    _storeCallbacks (resolve: SharedDispatch.Resolve, reject: SharedDispatch.Reject, provider: SharedDispatch.Port) {
         const responseId = this.nextResponseId++;
         this.callbacks[responseId] = [resolve, reject, provider];
         return responseId;
@@ -172,7 +206,7 @@ class SharedDispatch {
      * @param {DispatchResponseMessage} message - the message containing the response value(s).
      * @protected
      */
-    _deliverResponse (responseId, message) {
+    _deliverResponse (responseId: number, message: Pick<SharedDispatch.Response, 'error' | 'result'>, ..._source: [worker?: SharedDispatch.Port]) {
         try {
             const [resolve, reject] = this.callbacks[responseId];
             delete this.callbacks[responseId];
@@ -192,11 +226,11 @@ class SharedDispatch {
      * @param {MessageEvent} event - the message event to be handled.
      * @protected
      */
-    _onMessage (worker, event) {
+    _handleMessage (worker: SharedDispatch.Port, event: SharedDispatch.Event) {
         /** @type {DispatchMessage} */
         const message = event.data;
         message.args = message.args || [];
-        let promise;
+        let promise: Promise<unknown> | void = undefined;
         if (message.service) {
             if (message.service === 'dispatch') {
                 promise = this._onDispatchMessage(worker, message);
@@ -214,13 +248,13 @@ class SharedDispatch {
             } else {
                 promise.then(
                     result => worker.postMessage({responseId: message.responseId, result}),
-                    error => worker.postMessage({responseId: message.responseId, error: `${error}`})
+                    (error: unknown) => worker.postMessage({responseId: message.responseId, error: `${error}`})
                 );
             }
         }
     }
 
-    _onWorkerCall (worker, message) {
+    _onWorkerCall (worker: SharedDispatch.Port, message: SharedDispatch.Call) {
         return this.call(message.service, message.method, ...message.args);
     }
 
@@ -231,7 +265,7 @@ class SharedDispatch {
      * @returns {{provider:(object|Worker), isRemote:boolean}} - the means to contact the service, if found
      * @protected
      */
-    _getServiceProvider (service) {
+    _getServiceProvider (service: string): SharedDispatch.Provider {
         throw new Error(`Could not get provider for ${service}: _getServiceProvider not implemented`);
     }
 
@@ -243,9 +277,9 @@ class SharedDispatch {
      * @returns {Promise|undefined} - a promise for the results of this operation, if appropriate
      * @private
      */
-    _onDispatchMessage (worker, message) {
+    _onDispatchMessage (worker: SharedDispatch.Port, message: SharedDispatch.Call): Promise<unknown> | void {
         throw new Error(`Unimplemented dispatch message handler cannot handle ${message.method} method`);
     }
 }
 
-module.exports = SharedDispatch;
+export = SharedDispatch;

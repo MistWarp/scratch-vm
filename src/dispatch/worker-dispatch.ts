@@ -1,7 +1,13 @@
-const SharedDispatch = require('./shared-dispatch');
+declare const self: {
+    onmessage: (event: SharedDispatch.Event) => void;
+    close (): void;
+};
 
-const log = require('../util/log');
-const {centralDispatchService} = require('../extension-support/tw-extension-worker-context');
+import SharedDispatch = require('./shared-dispatch');
+
+import log = require('../util/log');
+import context = require('../extension-support/tw-extension-worker-context');
+const {centralDispatchService} = context;
 
 /**
  * This class provides a Worker with the means to participate in the message dispatch system managed by CentralDispatch.
@@ -11,6 +17,12 @@ const {centralDispatchService} = require('../extension-support/tw-extension-work
  * @see {CentralDispatch}
  */
 class WorkerDispatch extends SharedDispatch {
+    _connectionPromise: Promise<void>;
+    _onConnect!: () => void;
+    services: Record<string, object>;
+    _onMessage: (event: SharedDispatch.Event) => void;
+
+
     constructor () {
         super();
 
@@ -33,7 +45,7 @@ class WorkerDispatch extends SharedDispatch {
          */
         this.services = {};
 
-        this._onMessage = this._onMessage.bind(this, centralDispatchService);
+        this._onMessage = this._handleMessage.bind(this, centralDispatchService);
         if (typeof self !== 'undefined') {
             self.onmessage = this._onMessage;
         }
@@ -58,7 +70,7 @@ class WorkerDispatch extends SharedDispatch {
      * @param {object} provider - a local object which provides this service.
      * @returns {Promise} - a promise which will resolve once the service is registered.
      */
-    setService (service, provider) {
+    setService (service: string, provider: object) {
         if (Object.prototype.hasOwnProperty.call(this.services, service)) {
             log.warn(`Worker dispatch replacing existing service provider for ${service}`);
         }
@@ -75,13 +87,10 @@ class WorkerDispatch extends SharedDispatch {
      * @returns {{provider:(object|Worker), isRemote:boolean}} - the means to contact the service, if found
      * @protected
      */
-    _getServiceProvider (service) {
+    _getServiceProvider (service: string): SharedDispatch.Provider {
         // if we don't have a local service by this name, contact central dispatch by calling `postMessage` on self
         const provider = this.services[service];
-        return {
-            provider: provider || centralDispatchService,
-            isRemote: !provider
-        };
+        return provider ? {provider, isRemote: false} : {provider: centralDispatchService, isRemote: true};
     }
 
     /**
@@ -92,8 +101,8 @@ class WorkerDispatch extends SharedDispatch {
      * @returns {Promise|undefined} - a promise for the results of this operation, if appropriate
      * @protected
      */
-    _onDispatchMessage (worker, message) {
-        let promise;
+    _onDispatchMessage (worker: SharedDispatch.Port, message: SharedDispatch.Call) {
+        let promise: Promise<void> | void = undefined;
         switch (message.method) {
         case 'handshake':
             promise = this._onConnect();
@@ -110,4 +119,4 @@ class WorkerDispatch extends SharedDispatch {
     }
 }
 
-module.exports = new WorkerDispatch();
+export = new WorkerDispatch();

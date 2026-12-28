@@ -1,9 +1,17 @@
+interface External {
+    importModule (url: string): Promise<unknown>;
+    fetch (url: string): Promise<Response>;
+    dataURL (url: string): Promise<string>;
+    blob (url: string): Promise<Blob>;
+    evalAndReturn (url: string, returnExpression: string): Promise<unknown>;
+}
+
 /**
  * @param {string} url
  * @returns {void} if URL is supported
  * @throws if URL is unsupported
  */
-const checkURL = url => {
+const checkURL = (url: string) => {
     // URL might be a very long data: URL, so try to avoid fully parsing it if we can.
     // The notable requirement here is that the URL must be an absolute URL, not something
     // relative to where the extension is loaded from or where the extension is running.
@@ -19,25 +27,26 @@ const checkURL = url => {
     }
 };
 
-const external = {};
+
 
 /**
  * @param {string} url
  * @template T
  * @returns {Promise<T>}
  */
-external.importModule = url => {
+const importModule = (url: string): Promise<unknown> => {
     checkURL(url);
     // Need to specify webpackIgnore so that webpack compiles this directly to a call to import()
     // instead of trying making it try to use the webpack import system.
-    return import(/* webpackIgnore: true */ url);
+    const module: Promise<unknown> = import(/* webpackIgnore: true */ url);
+    return module;
 };
 
 /**
  * @param {string} url
  * @returns {Promise<Response>}
  */
-external.fetch = async url => {
+const fetchResource = async (url: string) => {
     checkURL(url);
     const res = await fetch(url);
     if (!res.ok) {
@@ -50,12 +59,15 @@ external.fetch = async url => {
  * @param {string} url
  * @returns {Promise<string>}
  */
-external.dataURL = async url => {
+const dataURL = async (url: string) => {
     const res = await external.fetch(url);
     const blob = await res.blob();
-    return new Promise((resolve, reject) => {
+    return new Promise<string>((resolve, reject) => {
         const fr = new FileReader();
-        fr.onload = () => resolve(fr.result);
+        fr.onload = () => {
+            if (typeof fr.result === 'string') resolve(fr.result);
+            else reject(new Error('Expected a data URL'));
+        };
         fr.onerror = () => reject(fr.error);
         fr.readAsDataURL(blob);
     });
@@ -65,7 +77,7 @@ external.dataURL = async url => {
  * @param {string} url
  * @returns {Promise<Blob>}
  */
-external.blob = async url => {
+const blob = async (url: string) => {
     const res = await external.fetch(url);
     return res.blob();
 };
@@ -76,12 +88,14 @@ external.blob = async url => {
  * @template T
  * @returns {Promise<T>}
  */
-external.evalAndReturn = async (url, returnExpression) => {
+const evalAndReturn = async (url: string, returnExpression: string) => {
     const res = await external.fetch(url);
     const text = await res.text();
     const js = `${text}\nreturn ${returnExpression};`;
     const fn = new Function(js);
-    return fn();
+    const result: unknown = fn();
+    return result;
 };
 
-module.exports = external;
+const external: External = {importModule, fetch: fetchResource, dataURL, blob, evalAndReturn};
+export = external;

@@ -10,7 +10,7 @@
     "outDir": "dist/src",
     "declaration": true,
     "newLine": "lf",
-    "removeComments": true
+    "removeComments": false
   },
   "include": ["src/**/*.ts"]
 }

@@ -1,3 +1,14 @@
+interface AjaxOptions {
+    url?: string;
+    data?: Record<string, string>;
+    dataType?: string;
+    headers?: HeadersInit;
+    jsonp?: string;
+    success? (result: unknown): void;
+    error? (error: unknown): void;
+}
+declare const global: Record<string, (value: unknown) => void>;
+
 /**
  * @fileoverview
  * Many ScratchX extensions require jQuery to do things like loading scripts and making requests.
@@ -6,13 +17,13 @@
  * It's just supposed to be enough to make existing ScratchX extensions work, nothing more.
  */
 
-const log = require('../util/log');
+import log = require('../util/log');
 
 const jQuery = () => {
     throw new Error('Not implemented');
 };
 
-jQuery.getScript = (src, callback) => {
+jQuery.getScript = (src: string, callback?: () => void) => {
     const script = document.createElement('script');
     script.src = src;
     if (callback) {
@@ -22,11 +33,7 @@ jQuery.getScript = (src, callback) => {
     document.body.appendChild(script);
 };
 
-/**
- * @param {Record<string, any>|undefined} obj
- * @returns {URLSearchParams}
- */
-const objectToQueryString = obj => {
+const objectToQueryString = (obj?: Record<string, string>) => {
     const params = new URLSearchParams();
     if (obj) {
         for (const key of Object.keys(obj)) {
@@ -38,20 +45,20 @@ const objectToQueryString = obj => {
 
 let jsonpCallback = 0;
 
-jQuery.ajax = async (arg1, arg2) => {
-    let options = {};
+jQuery.ajax = async (arg1: string | AjaxOptions, arg2?: AjaxOptions) => {
+    let options: AjaxOptions = {};
 
-    if (arg1 && arg2) {
+    if (typeof arg1 === 'string' && arg1 && arg2) {
         options = arg2;
         options.url = arg1;
-    } else if (arg1) {
+    } else if (arg1 && typeof arg1 === 'object') {
         options = arg1;
     }
 
     const urlParameters = objectToQueryString(options.data);
     const getFinalURL = () => {
         const query = urlParameters.toString();
-        let url = options.url;
+        let url = options.url!;
         if (query) {
             url += `?${query}`;
         }
@@ -63,12 +70,12 @@ jQuery.ajax = async (arg1, arg2) => {
         return url;
     };
 
-    const successCallback = result => {
+    const successCallback = (result?: unknown) => {
         if (options.success) {
             options.success(result);
         }
     };
-    const errorCallback = error => {
+    const errorCallback = (error: unknown) => {
         log.error(error);
         if (options.error) {
             // The error object we provide here might not match what jQuery provides but it's enough to
@@ -103,10 +110,11 @@ jQuery.ajax = async (arg1, arg2) => {
         // dataType defaults to "Intelligent Guess (xml, json, script, or html)"
         // It happens that all the ScratchX extensions we care about either set dataType to "json" or
         // leave it blank and implicitly request JSON, so this works good enough for now.
-        successCallback(await res.json());
+        const result: unknown = await res.json();
+        successCallback(result);
     } catch (e) {
         errorCallback(e);
     }
 };
 
-module.exports = jQuery;
+export = jQuery;

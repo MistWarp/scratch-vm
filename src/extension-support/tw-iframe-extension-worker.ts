@@ -1,4 +1,12 @@
-const uid = require('../util/uid');
+declare function require (name: './tw-load-script-as-plain-text!./tw-iframe-extension-worker-entry'): string;
+import type SharedDispatch = require('../dispatch/shared-dispatch');
+interface FrameMessage {
+    vmIframeId: string;
+    ready?: boolean;
+    message?: unknown;
+}
+
+import uid = require('../util/uid');
 const frameSource = require('./tw-load-script-as-plain-text!./tw-iframe-extension-worker-entry');
 
 const none = "'none'";
@@ -33,6 +41,14 @@ const generateAllow = () => Object.entries(featurePolicy)
     .join('; ');
 
 class IframeExtensionWorker {
+    id: string;
+    isRemote: boolean;
+    ready: boolean;
+    queuedMessages: {data: unknown; transfer?: SharedDispatch.TransferList}[];
+    iframe: HTMLIFrameElement;
+    terminated?: boolean;
+
+
     constructor () {
         this.id = uid();
         this.isRemote = true;
@@ -44,7 +60,7 @@ class IframeExtensionWorker {
         this.iframe.dataset.id = this.id;
         this.iframe.style.display = 'none';
         this.iframe.setAttribute('aria-hidden', 'true');
-        this.iframe.sandbox = 'allow-scripts allow-modals';
+        this.iframe.setAttribute('sandbox', 'allow-scripts allow-modals');
         this.iframe.allow = generateAllow();
         document.body.appendChild(this.iframe);
 
@@ -68,7 +84,7 @@ class IframeExtensionWorker {
         this.queuedMessages.length = 0;
     }
 
-    _onWindowMessage (e) {
+    _onWindowMessage (e: MessageEvent<FrameMessage>) {
         if (e.source !== this.iframe.contentWindow || !e.data || e.data.vmIframeId !== this.id) {
             return;
         }
@@ -86,17 +102,17 @@ class IframeExtensionWorker {
         }
     }
 
-    onmessage () {
+    onmessage (..._args: [event: {data: unknown}]) {
         // Should be overridden
     }
 
-    postMessage (data, transfer) {
+    postMessage (data: unknown, transfer?: SharedDispatch.TransferList) {
         if (this.terminated) return;
         if (this.ready) {
             if (transfer) {
-                this.iframe.contentWindow.postMessage(data, '*', transfer);
+                this.iframe.contentWindow!.postMessage(data, '*', transfer);
             } else {
-                this.iframe.contentWindow.postMessage(data, '*');
+                this.iframe.contentWindow!.postMessage(data, '*');
             }
         } else {
             this.queuedMessages.push({data, transfer});
@@ -104,4 +120,4 @@ class IframeExtensionWorker {
     }
 }
 
-module.exports = IframeExtensionWorker;
+export = IframeExtensionWorker;

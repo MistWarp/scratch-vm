@@ -1,13 +1,35 @@
+type Translations = Record<string, Record<string, string>>;
+interface Message {
+    default: string;
+    id?: string;
+    description?: string;
+}
+interface LocaleSource {
+    getLocale (): string;
+    on (event: 'LOCALE_CHANGED', handler: () => void): void;
+}
+declare function require (name: 'format-message'): {
+    namespace (): {
+        (message: Message, args?: Record<string, unknown>): string;
+        setup (options: {
+            locale: string;
+            missingTranslation: 'ignore';
+            generateId (message: string): string;
+            translations: Translations;
+        }): void;
+    };
+};
+
 const formatMessage = require('format-message');
 
 /**
  * @param {VM|null} vm
  * @returns {object}
  */
-const createTranslate = vm => {
+const createTranslate = (vm: LocaleSource | null) => {
     const namespace = formatMessage.namespace();
 
-    const translate = (message, args) => {
+    const translate = (message: Message | string, args?: Record<string, unknown>) => {
         if (message && typeof message === 'object') {
             // already in the expected format
         } else if (typeof message === 'string') {
@@ -20,7 +42,7 @@ const createTranslate = vm => {
         return namespace(message, args);
     };
 
-    const generateId = defaultMessage => `_${defaultMessage}`;
+    const generateId = (defaultMessage: string) => `_${defaultMessage}`;
 
     const getLocale = () => {
         if (vm) return vm.getLocale();
@@ -28,8 +50,8 @@ const createTranslate = vm => {
         return 'en';
     };
 
-    let storedTranslations = {};
-    translate.setup = newTranslations => {
+    let storedTranslations: Translations = {};
+    translate.setup = (newTranslations: Translations | null) => {
         if (newTranslations) {
             storedTranslations = newTranslations;
         }
@@ -55,7 +77,7 @@ const createTranslate = vm => {
         });
     }
 
-    return translate;
+    return translate as typeof translate & {readonly language: string};
 };
 
-module.exports = createTranslate;
+export = createTranslate;

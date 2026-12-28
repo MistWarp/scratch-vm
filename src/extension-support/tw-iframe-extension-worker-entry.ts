@@ -1,6 +1,10 @@
-const context = require('./tw-extension-worker-context');
+declare const global: {$: typeof jQuery; jQuery: typeof jQuery};
+declare const window: Omit<Window, 'onmessage'> & {__WRAPPED_IFRAME_ID__: string; onmessage: (event: MessageEvent<unknown>) => void};
+declare function require (name: './extension-worker'): void;
 
-const jQuery = require('./tw-jquery-shim');
+import context = require('./tw-extension-worker-context');
+
+import jQuery = require('./tw-jquery-shim');
 global.$ = jQuery;
 global.jQuery = jQuery;
 

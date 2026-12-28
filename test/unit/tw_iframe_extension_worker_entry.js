@@ -10,7 +10,7 @@ const source = fs.readFileSync(
 test('a sandboxed extension only takes messages from the page that made it', () => {
     const received = [];
     const parent = {postMessage: () => {}};
-    const context = {__WRAPPED_IFRAME_ID__: 'frame', parent};
+    const context = {exports: {}, __WRAPPED_IFRAME_ID__: 'frame', parent};
     context.window = context;
     context.global = context;
     context.require = name => {
