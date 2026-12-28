@@ -12,6 +12,7 @@ const startWorker = behavior => {
     const result = new Promise(resolve => { finish = resolve; });
     const context = {
         module: {exports: {}},
+        exports: {},
         setTimeout: (callback, ms) => {
             timers.push({callback, ms, cleared: false});
             return timers.length;

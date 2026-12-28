@@ -202,3 +202,16 @@ test('create with empty field', () => {
     assert.ok(Array.isArray(result));
     assert.strictEqual(result.length, 3);
 });
+
+test('serialize the Blockly subtree once per event', () => {
+    let reads = 0;
+    const xml = {
+        get outerHTML () {
+            reads++;
+            return '<block type="motion_movesteps" id="step"></block>';
+        }
+    };
+    assert.strictEqual(adapter({xml})[0].id, 'step');
+    assert.strictEqual(reads, 1);
+    assert.deepStrictEqual(adapter({xml: {}}), []);
+});

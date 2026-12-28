@@ -155,3 +155,23 @@ test('category order is stored in the project and survives other settings change
     const comment = newVM.runtime.findProjectOptionsComment();
     assert.ok(!comment.text.includes('categoryOrder'));
 });
+
+test('mixed project settings keep unrelated entries through a settings rewrite', async () => {
+    const vm = makeVM();
+    await vm.loadProject(readFileToBuffer(path.resolve(__dirname, '../fixtures/tw-stored-settings/no-comment.sb3')));
+    const products = [{id: 'vip'}, null];
+    const items = [false, {id: 'badge'}];
+    const testEntitlements = {vip: ['alice'], old: null};
+    vm.setRuntimeOptions({fencing: false, maxClones: '500'});
+    vm.storeProjectOptions({products, items, testEntitlements});
+    const next = makeVM();
+    await next.loadProject(vm.toJSON());
+    assert.strictEqual(next.ownsProduct('vip', 'alice'), true);
+    assert.strictEqual(next.runtime.runtimeOptions.fencing, false);
+    next.runtime.setCategoryOrder(['looks']);
+    const restored = makeVM();
+    await restored.loadProject(next.toJSON());
+    assert.deepStrictEqual(restored.getProducts(), products);
+    assert.deepStrictEqual(restored.getItems(), items);
+    assert.deepStrictEqual(restored.getTestEntitlements(), testEntitlements);
+});

@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "lib": ["ES2022", "DOM"],
+    "module": "Node16",
+    "moduleDetection": "legacy",
+    "types": [],
+    "strict": true,
+    "noEmitOnError": true,
+    "rootDir": "src",
+    "outDir": "dist/src",
+    "declaration": true,
+    "newLine": "lf",
+    "removeComments": false
+  },
+  "include": ["src/**/*.ts"]
+}

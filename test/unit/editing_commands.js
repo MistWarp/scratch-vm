@@ -338,3 +338,19 @@ test('a command for an item that no longer exists reports it without a rejected 
     assert.strictEqual(errors.length, 8);
     assert.strictEqual(sprite(host).getSounds().length, 1);
 });
+
+test('a non-finite sprite size survives the JSON boundary without interrupting later changes', async () => {
+    const {host, guest, transfer} = await makePair();
+    const before = host.editingCommands.snapshot(false);
+    sprite(host).size = Infinity;
+    sprite(host).visible = false;
+    const result = host.editingCommands.commit(before, false, null, new Set());
+    assert.strictEqual(result.patches[0].props.size, null);
+    let received;
+    sprite(guest).setSize = size => {
+        received = size;
+    };
+    await transfer(result);
+    assert.strictEqual(received, null);
+    assert.strictEqual(sprite(guest).visible, false);
+});

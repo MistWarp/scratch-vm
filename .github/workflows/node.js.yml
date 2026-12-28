@@ -18,8 +18,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run typecheck
       - run: npm run lint
       - run: node scripts/check-conventions.mjs --base=origin/${{ github.base_ref }}
         if: github.event_name == 'pull_request'
       - run: npm run build
       - run: npm run test:node
+      - run: node test/snapshot
+      - run: node scripts/test-package.mjs
