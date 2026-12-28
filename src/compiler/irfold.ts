@@ -8,8 +8,17 @@ interface Helpers {
     repeatString (string: string, count: number): string;
     replaceString (substring: string, string: string, replacement: string): string;
 }
-declare function require (path: './jsexecute'): {scopedEval (source: string): Helpers};
-const jsexecute = require('./jsexecute');
+import jsexecute = require('./jsexecute');
+const hasHelpers = (value: unknown): value is Helpers =>
+    typeof value === 'object' && value !== null &&
+    'compareEqual' in value && typeof value.compareEqual === 'function' &&
+    'compareGreaterThan' in value && typeof value.compareGreaterThan === 'function' &&
+    'compareLessThan' in value && typeof value.compareLessThan === 'function' &&
+    'mod' in value && typeof value.mod === 'function' &&
+    'tan' in value && typeof value.tan === 'function' &&
+    'roundTrig' in value && typeof value.roundTrig === 'function' &&
+    'repeatString' in value && typeof value.repeatString === 'function' &&
+    'replaceString' in value && typeof value.replaceString === 'function';
 import enums = require('./enums.js');
 import ir = require('./intermediate');
 const {StackOpcode, InputOpcode, InputType} = enums;
@@ -32,9 +41,11 @@ type Literal<T> = Input & {opcode: typeof InputOpcode.CONSTANT, inputs: {value: 
 /**
  * The helpers the generated scripts call, so folded values match runtime values bit for bit.
  */
-const helpers = jsexecute.scopedEval(
+const evaluated = jsexecute.scopedEval(
     '({compareEqual, compareGreaterThan, compareLessThan, mod, tan, roundTrig, repeatString, replaceString})'
 );
+if (!hasHelpers(evaluated)) throw new TypeError('Invalid runtime folding helpers');
+const helpers = evaluated;
 
 /**
  * Folding a repeat could otherwise embed an enormous literal in the generated script.

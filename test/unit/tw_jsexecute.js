@@ -156,3 +156,36 @@ test('listReplace is equivalent to listIndexSlow', () => {
         }
     }
 });
+
+test('compiled functions and generators restore the outer thread after nested execution', () => {
+    const state = jsexecute.scopedEval('globalState');
+    const initial = state.thread;
+    const inner = {
+        generator: (function * () {
+            assert.strictEqual(state.thread, inner);
+            throw jsexecute.RETIRE_MAGIC;
+        }())
+    };
+    const outer = {
+        compiledFunction () {
+            jsexecute.saveGlobalState();
+            try {
+                jsexecute(inner);
+            } finally {
+                jsexecute.restoreGlobalState();
+            }
+            assert.strictEqual(state.thread, outer);
+        }
+    };
+    jsexecute.saveGlobalState();
+    try {
+        jsexecute(outer);
+        const failure = new Error('unexpected failure');
+        assert.throws(() => jsexecute({compiledFunction () {
+            throw failure;
+        }}), error => error === failure);
+    } finally {
+        jsexecute.restoreGlobalState();
+    }
+    assert.strictEqual(state.thread, initial);
+});
