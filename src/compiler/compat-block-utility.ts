@@ -37,6 +37,7 @@ class CompatibilityLayerBlockUtility extends BlockUtility {
 
     init (thread: BlockUtility.Thread, fakeBlockId: string, stackFrame: BlockUtility.Context | null) {
         this.thread = thread;
+        if (!thread.target) throw new TypeError('Missing compiled thread target');
         this.sequencer = thread.target.runtime.sequencer;
         this._startedBranch = null;
         thread.stack[0] = fakeBlockId;

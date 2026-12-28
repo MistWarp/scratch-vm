@@ -8,7 +8,9 @@ type CompilerThread = Parameters<typeof compile>[0];
 type Result = ReturnType<typeof compile>;
 type Procedures = Parameters<Result['startingFunction']>[1];
 type Cached = {success: true; value: Result} | {success: false};
-type Blocks = CompilerThread['blockContainer'] & {
+import type execute = require('./execute');
+import type Sequencer = require('./sequencer');
+type Blocks = CompilerThread['blockContainer'] & execute.Blocks & {
     forceNoGlow?: boolean;
     _cache: {compiledScripts: Record<string, object>};
     getBranch (id: string | null, branch: number): string | null;
@@ -21,6 +23,7 @@ type Blocks = CompilerThread['blockContainer'] & {
 type Target = CompilerThread['target'] & {
     blocks: Blocks;
     runtime: {
+        sequencer: Sequencer;
         nameFlowStale: boolean;
         flyoutBlocks: Blocks;
         scriptHasBreakpoint (blocks: Blocks, id: string): boolean;

@@ -2,7 +2,8 @@ import ThreadStatus = require('./thread-status');
 import Timer = require('../util/timer');
 
 import type Target = require('../sprites/rendered-target');
-
+import type VMThread = require('./thread');
+import type VMSequencer = require('./sequencer');
 declare namespace BlockUtility {
     type Input = string | number | boolean;
     interface Context {
@@ -10,28 +11,8 @@ declare namespace BlockUtility {
         duration?: number;
         [name: string]: unknown;
     }
-    interface Thread {
-        status: number;
-        target: Target & {runtime: {sequencer: Sequencer}};
-        stack: (string | null)[];
-        compatibilityStackFrame?: Context | null;
-        peekStackFrame (): {executionContext: Context | null} | null;
-        stopThisScript (): void;
-        initParams (): void;
-        pushParam (name: string, value: unknown): void;
-        getParam (name: string): unknown;
-    }
-    interface Sequencer {
-        runtime: {
-            currentMSecs: number;
-            stopAll (): void;
-            stopForTarget (target: Target, thread: Thread): void;
-            startHats (opcode: string, match?: Record<string, string> | null, target?: Target | null): Thread[];
-            ioDevices: Record<string, object>;
-        };
-        stepToBranch (thread: Thread, branch: number, loop: boolean): void;
-        stepToProcedure (thread: Thread, procedure: string): void;
-    }
+    type Thread = VMThread;
+    type Sequencer = VMSequencer;
 }
 
 const active = <T>(value: T | null): T => {
@@ -77,15 +58,15 @@ class BlockUtility {
      * The target the primitive is working on.
      * @type {Target}
      */
-    get target () {
-        return active(this.thread).target;
+    get target (): NonNullable<VMThread['target']> {
+        return active(active(this.thread).target);
     }
 
     /**
      * The runtime the block primitive is running in.
      * @type {Runtime}
      */
-    get runtime () {
+    get runtime (): VMSequencer['runtime'] {
         return active(this.sequencer).runtime;
     }
 
@@ -181,7 +162,7 @@ class BlockUtility {
      * executed block.
      */
     stopOtherTargetThreads () {
-        active(this.sequencer).runtime.stopForTarget(active(this.thread).target, active(this.thread));
+        active(this.sequencer).runtime.stopForTarget(this.target, active(this.thread));
     }
 
     /**
@@ -205,7 +186,7 @@ class BlockUtility {
      * @return {Array.<string>} List of param names for a procedure.
      */
     getProcedureParamNamesAndIds (procedureCode: string) {
-        return active(this.thread).target.blocks.getProcedureParamNamesAndIds(procedureCode);
+        return this.target.blocks.getProcedureParamNamesAndIds(procedureCode);
     }
 
     /**
@@ -214,7 +195,7 @@ class BlockUtility {
      * @return {Array.<string>} List of param names for a procedure.
      */
     getProcedureParamNamesIdsAndDefaults (procedureCode: string) {
-        return active(this.thread).target.blocks.getProcedureParamNamesIdsAndDefaults(procedureCode);
+        return this.target.blocks.getProcedureParamNamesIdsAndDefaults(procedureCode);
     }
 
     /**

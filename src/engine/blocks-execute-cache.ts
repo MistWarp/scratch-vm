@@ -1,7 +1,7 @@
 interface BlockInfo {
     id: string;
     opcode: string;
-    fields: Record<string, {value: unknown}>;
+    fields: Record<string, {id?: string | null; value: unknown}>;
     inputs: Record<string, {block: string | null; shadow?: string | null}>;
     mutation?: Record<string, unknown> | null;
 }

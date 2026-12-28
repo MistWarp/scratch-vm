@@ -1,8 +1,39 @@
-const BlockUtility = require('./block-utility');
-const BlocksExecuteCache = require('./blocks-execute-cache');
-const log = require('../util/log');
-const Thread = require('./thread');
-const cast = require('../util/cast');
+import BlockUtility = require('./block-utility');
+import BlocksExecuteCache = require('./blocks-execute-cache');
+import log = require('../util/log');
+import Thread = require('./thread');
+import cast = require('../util/cast');
+import type Sequencer = require('./sequencer');
+import type Profiler = require('./profiler');
+type Cache = typeof BlocksExecuteCache.getCached<Info, BlockCached>;
+type Info = ConstructorParameters<NonNullable<Parameters<typeof BlocksExecuteCache.getCached>[2]>>[1];
+type Container = Parameters<Cache>[0];
+type Arguments = Record<string, unknown> & {BROADCAST_OPTION?: {id?: string | null; name: unknown}};
+type Primitive = (args: Arguments, utility: BlockUtility) => unknown;
+type Target = NonNullable<Thread['target']>;
+declare namespace execute {
+    type Blocks = Container & {forceNoGlow?: boolean};
+    interface Runtime {
+        getIsHat (opcode: string): boolean;
+        getIsEdgeActivatedHat (opcode: string): boolean;
+        getOpcodeFunction (opcode: string): Primitive | undefined;
+        getFlowInfo (opcode: string): {conditional?: boolean; loop?: boolean} | null;
+        getTargetById (id: string): Target | undefined;
+        monitorBlocks: {getBlock (id: string): {targetId?: string | null} | undefined};
+        visualReport (target: Target, id: string, value: unknown): void;
+        requestUpdateMonitor (update: {id: string; spriteName: string | null; value: unknown}): void;
+        flyoutBlocks: Blocks;
+    }
+}
+const required = <T>(value: T | undefined | null): T => {
+    if (value == null) throw new TypeError('Missing block execution state');
+    return value;
+};
+const cachedOperation = (blocks: Container, id: string): BlockCached | null => {
+    const cached = BlocksExecuteCache.getCached<Info, BlockCached>(blocks, id, BlockCached);
+    if (cached && !('_ops' in cached)) throw new TypeError('Expected executable block');
+    return cached;
+};
 
 /**
  * Single BlockUtility instance reused by execute for every pritimive ran.
@@ -27,11 +58,11 @@ let blockFunctionProfilerId = -1;
  * @param {*} value Value to check for a Promise.
  * @return {boolean} True if the value appears to be a Promise.
  */
-const isPromise = function (value) {
+const isPromise = function (value: unknown): value is PromiseLike<unknown> {
     return (
         value !== null &&
         typeof value === 'object' &&
-        typeof value.then === 'function'
+        'then' in value && typeof value.then === 'function'
     );
 };
 
@@ -49,7 +80,7 @@ const isPromise = function (value) {
  */
 // @todo move this to callback attached to the thread when we have performance
 // metrics (dd)
-const handleReport = function (resolvedValue, sequencer, thread, blockCached, lastOperation) {
+const handleReport = function (resolvedValue: unknown, sequencer: Sequencer, thread: Thread, blockCached: BlockCached, lastOperation: boolean) {
     const currentBlockId = blockCached.id;
     const opcode = blockCached.opcode;
     const isHat = blockCached._isHat;
@@ -65,8 +96,8 @@ const handleReport = function (resolvedValue, sequencer, thread, blockCached, la
             // If this is an edge-activated hat, only proceed if the value is
             // true and used to be false, or the stack was activated explicitly
             // via stack click
-            const hasOldEdgeValue = thread.target.hasEdgeActivatedValue(currentBlockId);
-            const oldEdgeValue = thread.target.updateEdgeActivatedValue(
+            const hasOldEdgeValue = required(thread.target).hasEdgeActivatedValue(currentBlockId);
+            const oldEdgeValue = required(thread.target).updateEdgeActivatedValue(
                 currentBlockId,
                 resolvedValue
             );
@@ -91,17 +122,17 @@ const handleReport = function (resolvedValue, sequencer, thread, blockCached, la
         // at the top of the thread stack.
         if (lastOperation && typeof resolvedValue !== 'undefined' && thread.atStackTop()) {
             if (thread.stackClick) {
-                sequencer.runtime.visualReport(thread.target, currentBlockId, resolvedValue);
+                sequencer.runtime.visualReport(required(thread.target), currentBlockId, resolvedValue);
             }
             if (thread.updateMonitor) {
-                const targetId = sequencer.runtime.monitorBlocks.getBlock(currentBlockId).targetId;
+                const targetId = required(sequencer.runtime.monitorBlocks.getBlock(currentBlockId)).targetId;
                 if (targetId && !sequencer.runtime.getTargetById(targetId)) {
                     // Target no longer exists
                     return;
                 }
                 sequencer.runtime.requestUpdateMonitor({
                     id: currentBlockId,
-                    spriteName: targetId ? sequencer.runtime.getTargetById(targetId).getName() : null,
+                    spriteName: targetId ? required(sequencer.runtime.getTargetById(targetId)).getName() : null,
                     value: resolvedValue
                 });
             }
@@ -111,14 +142,14 @@ const handleReport = function (resolvedValue, sequencer, thread, blockCached, la
     }
 };
 
-const handlePromiseResolution = (resolvedValue, sequencer, thread, blockCached, lastOperation) => {
+const handlePromiseResolution = (resolvedValue: unknown, sequencer: Sequencer, thread: Thread, blockCached: BlockCached, lastOperation: boolean) => {
     handleReport(resolvedValue, sequencer, thread, blockCached, lastOperation);
     // If it's a command block or a top level reporter in a stackClick.
     // TW: Don't mangle the stack when we just finished executing a hat block.
     // Hat block is always the top and first block of the script. There are no loops to find.
     if (lastOperation && (!blockCached._isHat || thread.stackClick)) {
-        let stackFrame;
-        let nextBlockId;
+        let stackFrame: ReturnType<Thread['peekStackFrame']>;
+        let nextBlockId: string | null;
         do {
             // In the case that the promise is the last block in the current thread stack
             // We need to pop out repeatedly until we find the next block.
@@ -126,7 +157,7 @@ const handlePromiseResolution = (resolvedValue, sequencer, thread, blockCached, 
             if (popped === null) {
                 return;
             }
-            nextBlockId = thread.target.blocks.getNextBlock(popped);
+            nextBlockId = required(thread.target).blocks.getNextBlock(popped ?? null);
             if (nextBlockId !== null) {
                 // A next block exists so break out this loop
                 break;
@@ -140,7 +171,7 @@ const handlePromiseResolution = (resolvedValue, sequencer, thread, blockCached, 
     }
 };
 
-const handlePromise = (primitiveReportedValue, sequencer, thread, blockCached, lastOperation) => {
+const handlePromise = (primitiveReportedValue: PromiseLike<unknown>, sequencer: Sequencer, thread: Thread, blockCached: BlockCached, lastOperation: boolean) => {
     if (thread.status === Thread.STATUS_RUNNING) {
         // Primitive returned a promise; automatically yield thread.
         thread.status = Thread.STATUS_PROMISE_WAIT;
@@ -148,7 +179,7 @@ const handlePromise = (primitiveReportedValue, sequencer, thread, blockCached, l
     // Promise handlers
     primitiveReportedValue.then(resolvedValue => {
         handlePromiseResolution(resolvedValue, sequencer, thread, blockCached, lastOperation);
-    }, rejectionReason => {
+    }, (rejectionReason: unknown) => {
         // Promise rejected: the primitive had some error.
         log.warn('Primitive rejected promise: ', rejectionReason);
         handlePromiseResolution(`${rejectionReason}`, sequencer, thread, blockCached, lastOperation);
@@ -171,7 +202,29 @@ const handlePromise = (primitiveReportedValue, sequencer, thread, blockCached, l
  * @param {object} cached default set of cached values
  */
 class BlockCached {
-    constructor (blockContainer, cached) {
+    id: string;
+    opcode: string;
+    fields: Info['fields'];
+    inputs: Info['inputs'];
+    mutation: Info['mutation'];
+    _profiler: Profiler | null;
+    _profilerFrame: ReturnType<Profiler['frame']> | null;
+    _isHat: boolean;
+    _isConditional: boolean;
+    _isLoop: boolean;
+    _blockFunction: Primitive | null | undefined;
+    _definedBlockFunction: boolean;
+    _isShadowBlock: boolean;
+    _shadowValue: unknown;
+    _fields: Info['fields'];
+    _inputs: Info['inputs'];
+    _argValues: Arguments;
+    _parentKey: string | null;
+    _parentValues: Arguments | null;
+    _ops: BlockCached[];
+    _opsIndexMap: Map<string, number> | null;
+
+    constructor (blockContainer: Container, cached: Info) {
         /**
          * Block id in its parent set of blocks.
          * @type {string}
@@ -290,7 +343,7 @@ class BlockCached {
 
         this._opsIndexMap = null;
 
-        const {runtime} = blockUtility.sequencer;
+        const {runtime} = required(blockUtility.sequencer);
 
         const {opcode, fields, inputs} = this;
 
@@ -345,7 +398,7 @@ class BlockCached {
             if (broadcastInput.block === broadcastInput.shadow) {
                 // Shadow dropdown menu is being used.
                 // Get the appropriate information out of it.
-                const shadow = blockContainer.getBlock(broadcastInput.shadow);
+                const shadow = required(blockContainer.getBlock(required(broadcastInput.shadow)));
                 const broadcastField = shadow.fields.BROADCAST_OPTION;
                 this._argValues.BROADCAST_OPTION.id = broadcastField.id;
                 this._argValues.BROADCAST_OPTION.name = broadcastField.value;
@@ -363,7 +416,7 @@ class BlockCached {
         for (const inputName in this._inputs) {
             const input = this._inputs[inputName];
             if (input.block) {
-                const inputCached = BlocksExecuteCache.getCached(blockContainer, input.block, BlockCached);
+                const inputCached = required(cachedOperation(blockContainer, input.block));
 
                 if (inputCached._isHat) {
                     continue;
@@ -395,7 +448,7 @@ class BlockCached {
  * @param {Profiler} profiler - The profiler that is currently enabled.
  * @param {BlockCached} blockCached - The blockCached instance to profile.
  */
-const _prepareBlockProfiling = function (profiler, blockCached) {
+const _prepareBlockProfiling = function (profiler: Profiler, blockCached: BlockCached) {
     blockCached._profiler = profiler;
 
     if (blockFunctionProfilerId === -1) {
@@ -413,7 +466,7 @@ const _prepareBlockProfiling = function (profiler, blockCached) {
  * @param {!Sequencer} sequencer Which sequencer is executing.
  * @param {!Thread} thread Thread which to read and execute.
  */
-const execute = function (sequencer, thread) {
+function execute (sequencer: Sequencer, thread: Thread) {
     const runtime = sequencer.runtime;
 
     // store sequencer and thread so block functions can access them through
@@ -422,14 +475,14 @@ const execute = function (sequencer, thread) {
     blockUtility.thread = thread;
 
     // Current block to execute is the one on the top of the stack.
-    const currentBlockId = thread.peekStack();
-    const currentStackFrame = thread.peekStackFrame();
+    const currentBlockId = required(thread.peekStack());
+    const currentStackFrame = required(thread.peekStackFrame());
 
-    let blockContainer = thread.blockContainer;
-    let blockCached = BlocksExecuteCache.getCached(blockContainer, currentBlockId, BlockCached);
+    let blockContainer: execute.Blocks = thread.blockContainer ?? runtime.flyoutBlocks;
+    let blockCached = cachedOperation(blockContainer, currentBlockId);
     if (blockCached === null) {
         blockContainer = runtime.flyoutBlocks;
-        blockCached = BlocksExecuteCache.getCached(blockContainer, currentBlockId, BlockCached);
+        blockCached = cachedOperation(blockContainer, currentBlockId);
         // Stop if block or target no longer exists.
         if (blockCached === null) {
             // No block found: stop the thread; script no longer exists.
@@ -446,7 +499,7 @@ const execute = function (sequencer, thread) {
         const reported = currentStackFrame.reported;
         let opsIndexMap = blockCached._opsIndexMap;
         if (opsIndexMap === null) {
-            opsIndexMap = blockCached._opsIndexMap = new Map();
+            opsIndexMap = blockCached._opsIndexMap = new Map<string, number>();
             for (let j = 0; j < length; j++) {
                 opsIndexMap.set(ops[j].id, j);
             }
@@ -459,14 +512,14 @@ const execute = function (sequencer, thread) {
 
             if (typeof opIndex !== 'undefined') {
                 const opCached = ops[opIndex];
-                const inputName = opCached._parentKey;
-                const argValues = opCached._parentValues;
+                const inputName = required(opCached._parentKey);
+                const argValues = required(opCached._parentValues);
 
                 if (inputName === 'BROADCAST_INPUT') {
                     // Something is plugged into the broadcast input.
                     // Cast it to a string. We don't need an id here.
-                    argValues.BROADCAST_OPTION.id = null;
-                    argValues.BROADCAST_OPTION.name = cast.toString(inputValue);
+                    required(argValues.BROADCAST_OPTION).id = null;
+                    required(argValues.BROADCAST_OPTION).name = cast.toString(inputValue);
                 } else {
                     argValues[inputName] = inputValue;
                 }
@@ -495,14 +548,14 @@ const execute = function (sequencer, thread) {
 
             thread.justReported = null;
 
-            const inputName = opCached._parentKey;
-            const argValues = opCached._parentValues;
+            const inputName = required(opCached._parentKey);
+            const argValues = required(opCached._parentValues);
 
             if (inputName === 'BROADCAST_INPUT') {
                 // Something is plugged into the broadcast input.
                 // Cast it to a string. We don't need an id here.
-                argValues.BROADCAST_OPTION.id = null;
-                argValues.BROADCAST_OPTION.name = cast.toString(inputValue);
+                required(argValues.BROADCAST_OPTION).id = null;
+                required(argValues.BROADCAST_OPTION).name = cast.toString(inputValue);
             } else {
                 argValues[inputName] = inputValue;
             }
@@ -522,7 +575,7 @@ const execute = function (sequencer, thread) {
         const opCached = ops[i];
         currentStackFrame.op = opCached;
 
-        const blockFunction = opCached._blockFunction;
+        const blockFunction = required(opCached._blockFunction);
 
         // Update values for arguments (inputs).
         const argValues = opCached._argValues;
@@ -554,13 +607,13 @@ const execute = function (sequencer, thread) {
             thread.justReported = null;
             currentStackFrame.reporting = ops[i].id;
             currentStackFrame.reported = ops.slice(0, i).map(reportedCached => {
-                const inputName = reportedCached._parentKey;
-                const reportedValues = reportedCached._parentValues;
+                const inputName = required(reportedCached._parentKey);
+                const reportedValues = required(reportedCached._parentValues);
 
                 if (inputName === 'BROADCAST_INPUT') {
                     return {
                         opCached: reportedCached.id,
-                        inputValue: reportedValues[inputName].BROADCAST_OPTION.name
+                        inputValue: required(reportedValues.BROADCAST_OPTION).name
                     };
                 }
                 return {
@@ -578,14 +631,14 @@ const execute = function (sequencer, thread) {
             } else {
                 // By definition a block that is not last in the list has a
                 // parent.
-                const inputName = opCached._parentKey;
-                const parentValues = opCached._parentValues;
+                const inputName = required(opCached._parentKey);
+                const parentValues = required(opCached._parentValues);
 
                 if (inputName === 'BROADCAST_INPUT') {
                     // Something is plugged into the broadcast input.
                     // Cast it to a string. We don't need an id here.
-                    parentValues.BROADCAST_OPTION.id = null;
-                    parentValues.BROADCAST_OPTION.name = cast.toString(primitiveReportedValue);
+                    required(parentValues.BROADCAST_OPTION).id = null;
+                    required(parentValues.BROADCAST_OPTION).name = cast.toString(primitiveReportedValue);
                 } else {
                     parentValues[inputName] = primitiveReportedValue;
                 }
@@ -606,9 +659,9 @@ const execute = function (sequencer, thread) {
         // reference an operation outside of the set of operations.
         const end = Math.min(i + 1, length);
         for (let p = start; p < end; p++) {
-            ops[p]._profilerFrame.count += 1;
+            required(ops[p]._profilerFrame).count += 1;
         }
     }
-};
+}
 
-module.exports = execute;
+export = execute;

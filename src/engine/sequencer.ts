@@ -1,8 +1,7 @@
 import Timer = require('../util/timer');
 import Thread = require('./thread');
 import type Profiler = require('./profiler');
-declare function require (name: './execute.js'): (sequencer: Sequencer, thread: Thread) => void;
-const execute = require('./execute.js');
+import execute = require('./execute.js');
 import compilerExecute = require('../compiler/jsexecute');
 import listSearch = require('../compiler/list-search');
 import Sampler = require('./tw-sampler');
@@ -46,7 +45,13 @@ let executeProfilerId = -1;
 
 const MAX_DONE_THREADS_KEPT = 128;
 
-interface Runtime {
+import type Target = require('../sprites/rendered-target');
+interface Runtime extends execute.Runtime {
+    currentMSecs: number;
+    stopAll (): void;
+    stopForTarget (target: Target, thread: Thread): void;
+    startHats (opcode: string, match?: Record<string, string> | null, target?: Target | null): Thread[];
+    ioDevices: Record<string, object>;
     currentStepTime: number;
     threads: Thread[];
     _pausedThreads: ReadonlyMap<Thread, {status: number; time: number}> | null;
