@@ -1,6 +1,7 @@
 
 declare namespace Sprite {
     interface Media {
+        mwEditId?: string;
         name: string;
         assetId?: string;
         dataFormat?: string;
