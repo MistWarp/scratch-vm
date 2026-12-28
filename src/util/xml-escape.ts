@@ -11,12 +11,15 @@ const UNSAFE_RE = /[<>&'"]/;
  * @param {!string | !Array.<string>} unsafe Unsafe string.
  * @return {string} XML-escaped string, for use within an XML tag.
  */
-const xmlEscape = function (unsafe: string | readonly string[]) {
-    if (typeof unsafe !== 'string') {
+const xmlEscape = function (value: unknown) {
+    let unsafe: string;
+    if (typeof value === 'string') {
+        unsafe = value;
+    } else {
         // This happens when we have hacked blocks from 2.0
         // See #1030
-        if (!isUnknownArray(unsafe)) log.error('Unexpected input received in xmlEscape');
-        unsafe = String(unsafe);
+        if (!isUnknownArray(value)) log.error('Unexpected input received in xmlEscape');
+        unsafe = String(value);
     }
     // Most strings (block ids, opcodes, field names) contain nothing to escape.
     if (!UNSAFE_RE.test(unsafe)) {

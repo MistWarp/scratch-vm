@@ -1,10 +1,148 @@
-const ArgumentType = require('./argument-type');
-const BlockType = require('./block-type');
-const TargetType = require('./target-type');
-const ScratchBlocksConstants = require('../engine/scratch-blocks-constants');
-const log = require('../util/log');
-const maybeFormatMessage = require('../util/maybe-format-message');
-const xmlEscape = require('../util/xml-escape');
+import ArgumentType = require('./argument-type');
+import BlockType = require('./block-type');
+import TargetType = require('./target-type');
+import ScratchBlocksConstants = require('../engine/scratch-blocks-constants');
+import log = require('../util/log');
+import maybeFormatMessage = require('../util/maybe-format-message');
+import xmlEscape = require('../util/xml-escape');
+
+import type {ExtensionBlockMetadata} from './extension-metadata';
+
+type Message = string | {id: string; default: string; description?: string};
+type MenuItem = Message | {text: Message; value: unknown};
+type MenuItems = MenuItem[] | (() => [string, unknown][]);
+interface Menu {
+    items: MenuItems;
+    acceptReporters?: boolean;
+}
+interface Argument {
+    type: string;
+    dataURI?: string;
+    flipRTL?: boolean;
+    defaultValue?: Message | number | boolean;
+    menu?: string;
+}
+interface ArgumentShape {
+    shadow?: {type: string; fieldName: string};
+    fieldType?: string;
+    check?: string;
+}
+interface Colors {
+    color1?: string;
+    color2?: string;
+    color3?: string;
+}
+interface Header extends Colors {
+    id: string;
+    name?: Message;
+    blockIconURI?: string;
+    menuIconURI?: string;
+    showStatusButton?: boolean;
+}
+interface Palette {
+    filter?: string[];
+    hideFromPalette?: boolean;
+}
+type Primitive = (args: Record<string, unknown>, utility: import('../engine/block-utility')) => unknown;
+interface Block extends Omit<ExtensionBlockMetadata, 'text' | 'arguments' | 'func' | 'blockType'>, Colors, Palette {
+    blockType: Exclude<ExtensionBlockMetadata['blockType'], 'label' | 'button' | 'xml'>;
+    arguments?: Record<string, Argument>;
+    func?: Primitive;
+    text: Message | Message[];
+    code?: string;
+    blockIconURI?: string;
+    branchIconURI?: string;
+    allowDropAnywhere?: boolean;
+    blockShape?: number;
+    isDynamic?: boolean;
+    extensions?: string[];
+}
+interface Button extends Palette {
+    blockType: 'button';
+    text: Message;
+    func: string;
+    callFunc: () => void;
+}
+type Label = Palette & {blockType: 'label'; text: string};
+type Xml = Palette & {blockType: 'xml'; xml: string};
+type Entry = Block | Button | Label | Xml | '---';
+interface CustomField {
+    output: string;
+    outputShape: number;
+    implementation: unknown;
+}
+interface Extension extends Header {
+    menus?: Record<string, Menu>;
+    customFieldTypes?: Record<string, CustomField>;
+    docsURI?: string;
+    blocks: Entry[];
+}
+interface Input {
+    type: string;
+    name?: string;
+    src?: string;
+    width?: number;
+    height?: number;
+    alt?: string;
+    flip_rtl?: boolean;
+    check?: string;
+    options?: ReturnType<typeof convertMenuItems>;
+}
+interface Definition {
+    type: string;
+    inputsInline: boolean;
+    category?: Message;
+    extensions: string[];
+    colour?: string;
+    colourSecondary?: string;
+    colourTertiary?: string;
+    code?: string;
+    outputShape?: number;
+    output?: string | null;
+    previousStatement?: null;
+    nextStatement?: null;
+    checkboxInFlyout?: boolean;
+    [key: `message${number}`]: string;
+    [key: `args${number}`]: Input[];
+    [key: `lastDummyAlign${number}`]: string;
+}
+type Converted = {info: Block; json: Definition; xml: string} |
+    {info: Palette | '---'; json?: undefined; xml: string};
+interface Category extends Header {
+    blocks: Converted[];
+    menus: ReturnType<typeof buildMenuForScratchBlocks>[];
+    menuInfo: Record<string, Menu>;
+    customFieldTypes: Record<string, ReturnType<typeof buildCustomFieldInfo>>;
+}
+interface Context {
+    argsMap: Record<string, number>;
+    blockJSON: Definition;
+    categoryInfo: Category;
+    blockInfo: Block;
+    inputList: string[];
+    outLineNum?: number;
+}
+type Bound<T> = T extends (runtime: Runtime, ...args: infer A) => infer R ? (...args: A) => R : never;
+interface Runtime {
+    makeMessageContextForTarget (): Record<string, unknown>;
+    extensionButtons: Map<string, () => void>;
+    _primitives: Record<string, Primitive | undefined>;
+    _hats: Record<string, {edgeActivated?: boolean; restartExistingThreads?: boolean}>;
+    _flowing: Record<string, {conditional: boolean; loop: boolean}>;
+    _makeExtensionMenuId: typeof makeExtensionMenuId;
+    _buildMenuForScratchBlocks: Bound<typeof buildMenuForScratchBlocks>;
+    _buildCustomFieldInfo: Bound<typeof buildCustomFieldInfo>;
+    _buildCustomFieldTypeForScratchBlocks: typeof buildCustomFieldTypeForScratchBlocks;
+    _convertMenuItems: Bound<typeof convertMenuItems>;
+    _convertForScratchBlocks: Bound<typeof convertForScratchBlocks>;
+    _convertBlockForScratchBlocks: Bound<typeof convertBlockForScratchBlocks>;
+    _convertSeparatorForScratchBlocks: typeof convertSeparatorForScratchBlocks;
+    _convertLabelForScratchBlocks: typeof convertLabelForScratchBlocks;
+    _convertButtonForScratchBlocks: Bound<typeof convertButtonForScratchBlocks>;
+    _convertXmlForScratchBlocks: typeof convertXmlForScratchBlocks;
+    _constructInlineImageJson: typeof constructInlineImageJson;
+    _convertPlaceholders: Bound<typeof convertPlaceholders>;
+}
 
 const defaultExtensionColors = ['#0FBD8C', '#0DA57A', '#0B8E69'];
 
@@ -13,7 +151,7 @@ const defaultExtensionColors = ['#0FBD8C', '#0DA57A', '#0B8E69'];
  * @type {object.<ArgumentType, {shadowType: string, fieldType: string}>}
  */
 const ArgumentTypeMap = (() => {
-    const map = {};
+    const map: Record<string, ArgumentShape> = {};
     map[ArgumentType.ANGLE] = {
         shadow: {
             type: 'math_angle',
@@ -80,11 +218,11 @@ const ArgumentTypeMap = (() => {
     return map;
 })();
 
-const makeExtensionMenuId = function (menuName, extensionId) {
+const makeExtensionMenuId = function (menuName: string, extensionId: string) {
     return `${extensionId}_menu_${menuName}`;
 };
 
-const fillExtensionCategoryHeader = function (categoryInfo, extensionInfo) {
+const fillExtensionCategoryHeader = function (categoryInfo: Header, extensionInfo: Header) {
     categoryInfo.name = maybeFormatMessage(extensionInfo.name);
     categoryInfo.showStatusButton = extensionInfo.showStatusButton;
     categoryInfo.blockIconURI = extensionInfo.blockIconURI;
@@ -100,11 +238,16 @@ const fillExtensionCategoryHeader = function (categoryInfo, extensionInfo) {
     }
 };
 
-const fillExtensionCategory = function (runtime, categoryInfo, extensionInfo) {
+const initializeCategory: (category: Header & Partial<Category>) => asserts category is Category = categoryInfo => {
     categoryInfo.blocks = [];
     categoryInfo.customFieldTypes = {};
     categoryInfo.menus = [];
     categoryInfo.menuInfo = {};
+};
+
+function fillExtensionCategory (runtime: Runtime, categoryInfo: Header, extensionInfo: Extension):
+    asserts categoryInfo is Category {
+    initializeCategory(categoryInfo);
 
     for (const menuName in extensionInfo.menus) {
         if (Object.prototype.hasOwnProperty.call(extensionInfo.menus, menuName)) {
@@ -148,7 +291,8 @@ const fillExtensionCategory = function (runtime, categoryInfo, extensionInfo) {
         try {
             const convertedBlock = runtime._convertForScratchBlocks(blockInfo, categoryInfo);
             categoryInfo.blocks.push(convertedBlock);
-            if (convertedBlock.json) {
+            if (convertedBlock.json && blockInfo !== '---' && blockInfo.blockType !== BlockType.LABEL &&
+                blockInfo.blockType !== BlockType.BUTTON && blockInfo.blockType !== BlockType.XML) {
                 const opcode = convertedBlock.json.type;
                 if (blockInfo.blockType !== BlockType.EVENT) {
                     runtime._primitives[opcode] = convertedBlock.info.func;
@@ -176,16 +320,17 @@ const fillExtensionCategory = function (runtime, categoryInfo, extensionInfo) {
     }
 };
 
-const convertMenuItems = function (runtime, menuItems) {
+const convertMenuItems = function (runtime: Runtime, menuItems: MenuItems) {
     if (typeof menuItems !== 'function') {
         const extensionMessageContext = runtime.makeMessageContextForTarget();
-        return menuItems.map(item => {
+        return menuItems.map((item): [Message | undefined, unknown] => {
             const formattedItem = maybeFormatMessage(item, extensionMessageContext);
             switch (typeof formattedItem) {
             case 'string':
                 return [formattedItem, formattedItem];
             case 'object':
-                return [maybeFormatMessage(item.text, extensionMessageContext), item.value];
+                return [maybeFormatMessage('text' in formattedItem ? formattedItem.text : undefined,
+                    extensionMessageContext), 'value' in formattedItem ? formattedItem.value : undefined];
             default:
                 throw new Error(`Can't interpret menu item: ${JSON.stringify(item)}`);
             }
@@ -194,7 +339,7 @@ const convertMenuItems = function (runtime, menuItems) {
     return menuItems;
 };
 
-const buildMenuForScratchBlocks = function (runtime, menuName, menuInfo, categoryInfo) {
+const buildMenuForScratchBlocks = function (runtime: Runtime, menuName: string, menuInfo: Menu, categoryInfo: Category) {
     const menuId = runtime._makeExtensionMenuId(menuName, categoryInfo.id);
     const menuItems = runtime._convertMenuItems(menuInfo.items);
     return {
@@ -219,7 +364,7 @@ const buildMenuForScratchBlocks = function (runtime, menuName, menuInfo, categor
     };
 };
 
-const buildCustomFieldInfo = function (runtime, fieldName, fieldInfo, extensionId, categoryInfo) {
+const buildCustomFieldInfo = function (runtime: Runtime, fieldName: string, fieldInfo: CustomField, extensionId: string, categoryInfo: Category) {
     const extendedName = `${extensionId}_${fieldName}`;
     return {
         fieldName: fieldName,
@@ -240,7 +385,7 @@ const buildCustomFieldInfo = function (runtime, fieldName, fieldInfo, extensionI
     };
 };
 
-const buildCustomFieldTypeForScratchBlocks = function (fieldName, output, outputShape, categoryInfo) {
+const buildCustomFieldTypeForScratchBlocks = function (fieldName: string, output: string, outputShape: number, categoryInfo: Category) {
     return {
         json: {
             type: fieldName,
@@ -261,7 +406,7 @@ const buildCustomFieldTypeForScratchBlocks = function (fieldName, output, output
     };
 };
 
-const convertForScratchBlocks = function (runtime, blockInfo, categoryInfo) {
+const convertForScratchBlocks = function (runtime: Runtime, blockInfo: Entry, categoryInfo: Category): Converted {
     if (blockInfo === '---') {
         return runtime._convertSeparatorForScratchBlocks(blockInfo);
     }
@@ -281,14 +426,14 @@ const convertForScratchBlocks = function (runtime, blockInfo, categoryInfo) {
     return runtime._convertBlockForScratchBlocks(blockInfo, categoryInfo);
 };
 
-const convertBlockForScratchBlocks = function (runtime, blockInfo, categoryInfo) {
+const convertBlockForScratchBlocks = function (runtime: Runtime, blockInfo: Block, categoryInfo: Category) {
     const extendedOpcode = `${categoryInfo.id}_${blockInfo.opcode}`;
 
     if (!blockInfo.color1) blockInfo.color1 = categoryInfo.color1;
     if (!blockInfo.color2) blockInfo.color2 = categoryInfo.color2;
     if (!blockInfo.color3) blockInfo.color3 = categoryInfo.color3;
 
-    const blockJSON = {
+    const blockJSON: Definition = {
         type: extendedOpcode,
         inputsInline: true,
         category: categoryInfo.name,
@@ -302,7 +447,7 @@ const convertBlockForScratchBlocks = function (runtime, blockInfo, categoryInfo)
         blockJSON.code = blockInfo.code;
     }
 
-    const context = {
+    const context: Context = {
         // TODO: store this somewhere so that we can map args appropriately after translation.
         // This maps an arg name to its relative position in the original (usually English) block text.
         // When displaying a block in another language we'll need to run a `replace` action similar to the one
@@ -399,10 +544,11 @@ const convertBlockForScratchBlocks = function (runtime, blockInfo, categoryInfo)
     const extensionMessageContext = runtime.makeMessageContextForTarget();
 
     // alternate between a block "arm" with text on it and an open slot for a substack
-    while (inTextNum < blockText.length || inBranchNum < blockInfo.branchCount) {
+    while (inTextNum < blockText.length || inBranchNum < (blockInfo.branchCount ?? 0)) {
         if (inTextNum < blockText.length) {
             context.outLineNum = outLineNum;
             const lineText = maybeFormatMessage(blockText[inTextNum], extensionMessageContext);
+            if (typeof lineText !== 'string') throw new TypeError('Invalid block text');
             const convertedText = lineText.replace(/\[(.+?)]/g, convertPlaceholders);
             if (blockJSON[`message${outLineNum}`]) {
                 blockJSON[`message${outLineNum}`] += convertedText;
@@ -412,7 +558,7 @@ const convertBlockForScratchBlocks = function (runtime, blockInfo, categoryInfo)
             ++inTextNum;
             ++outLineNum;
         }
-        if (inBranchNum < blockInfo.branchCount) {
+        if (inBranchNum < (blockInfo.branchCount ?? 0)) {
             blockJSON[`message${outLineNum}`] = '%1';
             blockJSON[`args${outLineNum}`] = [{
                 type: 'input_statement',
@@ -469,21 +615,21 @@ const convertBlockForScratchBlocks = function (runtime, blockInfo, categoryInfo)
     };
 };
 
-const convertSeparatorForScratchBlocks = function (blockInfo) {
+const convertSeparatorForScratchBlocks = function (blockInfo: '---') {
     return {
         info: blockInfo,
         xml: '<sep gap="36"/>'
     };
 };
 
-const convertLabelForScratchBlocks = function (blockInfo) {
+const convertLabelForScratchBlocks = function (blockInfo: Label) {
     return {
         info: blockInfo,
         xml: `<label text="${xmlEscape(blockInfo.text)}"></label>`
     };
 };
 
-const convertButtonForScratchBlocks = function (runtime, buttonInfo, categoryInfo) {
+const convertButtonForScratchBlocks = function (runtime: Runtime, buttonInfo: Button, categoryInfo: Category) {
     const extensionMessageContext = runtime.makeMessageContextForTarget();
     const buttonText = maybeFormatMessage(buttonInfo.text, extensionMessageContext);
     const nativeCallbackKeys = ['MAKE_A_LIST', 'MAKE_A_PROCEDURE', 'MAKE_A_VARIABLE'];
@@ -505,14 +651,14 @@ const convertButtonForScratchBlocks = function (runtime, buttonInfo, categoryInf
     };
 };
 
-const convertXmlForScratchBlocks = function (xmlInfo) {
+const convertXmlForScratchBlocks = function (xmlInfo: Xml) {
     return {
         info: xmlInfo,
         xml: xmlInfo.xml
     };
 };
 
-const constructInlineImageJson = function (argInfo) {
+const constructInlineImageJson = function (argInfo: Argument) {
     if (!argInfo.dataURI) {
         log.warn('Missing data URI in extension block with argument type IMAGE');
     }
@@ -529,9 +675,11 @@ const constructInlineImageJson = function (argInfo) {
     };
 };
 
-const convertPlaceholders = function (runtime, context, match, placeholder) {
+const convertPlaceholders = function (runtime: Runtime, context: Context, match: string, placeholder: string) {
     // Determine whether the argument type is one of the known standard field types
-    const argInfo = context.blockInfo.arguments[placeholder] || {};
+    const args = context.blockInfo.arguments;
+    if (!args) throw new TypeError('Missing block arguments');
+    const argInfo = args[placeholder] || {};
     let argTypeInfo = ArgumentTypeMap[argInfo.type] || {};
 
     // Field type not a standard field type, see if extension has registered custom field type
@@ -541,7 +689,7 @@ const convertPlaceholders = function (runtime, context, match, placeholder) {
 
     // Start to construct the scratch-blocks style JSON defining how the block should be
     // laid out
-    let argJSON;
+    let argJSON: Input;
 
     // Most field types are inputs (slots on the block that can have other blocks plugged into them)
     // check if this is not one of those cases. E.g. an inline image on a block.
@@ -567,9 +715,9 @@ const convertPlaceholders = function (runtime, context, match, placeholder) {
             argJSON.check = argTypeInfo.check;
         }
 
-        let valueName;
-        let shadowType;
-        let fieldName;
+        let valueName: string | null;
+        let shadowType: string | null;
+        let fieldName: string | null;
         if (argInfo.menu) {
             const menuInfo = context.categoryInfo.menuInfo[argInfo.menu];
             if (menuInfo.acceptReporters) {
@@ -615,7 +763,8 @@ const convertPlaceholders = function (runtime, context, match, placeholder) {
         }
     }
 
-    const argsName = `args${context.outLineNum}`;
+    if (context.outLineNum === undefined) throw new TypeError('Missing block line');
+    const argsName = `args${context.outLineNum}` as const;
     const blockArgs = (context.blockJSON[argsName] = context.blockJSON[argsName] || []);
     if (argJSON) blockArgs.push(argJSON);
     const argNum = blockArgs.length;
@@ -624,7 +773,7 @@ const convertPlaceholders = function (runtime, context, match, placeholder) {
     return `%${argNum}`;
 };
 
-const getBlocksXML = function (categories, target) {
+const getBlocksXML = function (categories: Category[], target?: {isStage: boolean} | null) {
     return categories.map(categoryInfo => {
         const {name, color1, color2} = categoryInfo;
         // Filter out blocks that aren't supposed to be shown on this target, as determined by the block info's
@@ -633,6 +782,7 @@ const getBlocksXML = function (categories, target) {
             let blockFilterIncludesTarget = true;
             // If an editing target is not passed, include all blocks
             // If the block info doesn't include a `filter` property, always include it
+            if (block.info === '---') return true;
             if (target && block.info.filter) {
                 blockFilterIncludesTarget = block.info.filter.includes(
                     target.isStage ? TargetType.STAGE : TargetType.SPRITE
@@ -675,8 +825,8 @@ const getBlocksXML = function (categories, target) {
     });
 };
 
-const getBlocksJSON = function (categories) {
-    const result = [];
+const getBlocksJSON = function (categories: Category[]) {
+    const result: Definition[] = [];
     for (const categoryInfo of categories) {
         for (const blockInfo of categoryInfo.blocks) {
             if (blockInfo.json) result.push(blockInfo.json);
@@ -685,7 +835,7 @@ const getBlocksJSON = function (categories) {
     return result;
 };
 
-module.exports = {
+export = {
     defaultExtensionColors,
     ArgumentTypeMap,
     makeExtensionMenuId,
