@@ -388,3 +388,13 @@ test('Games parent bridge accepts replies only from the parent and matches reque
     assert.equal(getState(runtime).joinedPlayer, '7');
     assert.equal(runtime.startHats.mock.callCount(), 1);
 });
+
+test('MistWarp Marketplace does not grant a purchase on a malformed status', async () => {
+    const runtime = makeRuntime();
+    const marketplace = new MistWarpMarketplace(runtime);
+    runtime.mistwarpGameHost.call = async () => ({status: 402});
+    await marketplace.purchase({PRODUCT: 'vip'});
+    assert.strictEqual(marketplace.status(), 'error');
+    assert.strictEqual(marketplace.purchasedProduct(), '');
+    assert.deepStrictEqual(runtime.hats, []);
+});

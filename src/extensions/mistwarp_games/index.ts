@@ -668,7 +668,8 @@ class MistWarpMarketplace {
         const productId = String(args.PRODUCT || '');
         const host = getHost(this.runtime);
         const result = await host.call('marketplace.purchase', [productId]);
-        const status = record(result) && typeof result.status === 'string' && result.status ? result.status : 'complete';
+        const rawStatus = record(result) && result.status;
+        const status = !rawStatus ? 'complete' : typeof rawStatus === 'string' ? rawStatus : 'error';
         const state = getState(this.runtime);
         state.purchaseStatus = status;
         if (status === 'purchased' || status === 'complete') {
