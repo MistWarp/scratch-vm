@@ -1,11 +1,40 @@
-const ArgumentType = require('../../extension-support/argument-type');
-const BlockType = require('../../extension-support/block-type');
-const log = require('../../util/log');
+import type BlockUtility = require('../../engine/block-utility');
+type Input = BlockUtility.Input;
+declare function require (name: 'format-message'): (descriptor: {
+    id: string; default: string; description?: string
+}) => string;
+type Runtime = ConstructorParameters<typeof BLE>[0] & {
+    currentStepTime: number;
+    registerPeripheralExtension (id: string, peripheral: GdxFor): void;
+};
+interface SensorReading {
+    number: number;
+    value: number;
+}
+interface Sensor extends SensorReading {
+    enabled: boolean;
+    setEnabled (enabled: boolean): void;
+    on (event: 'value-changed', callback: (sensor: SensorReading) => void): void;
+}
+interface Device {
+    keepValues: boolean;
+    sensors: Sensor[];
+    on (event: 'measurements-started', callback: () => void): void;
+    start (period: number): void;
+}
+declare function require (name: '@vernier/godirect/dist/godirect.min.umd.js'): {
+    createDevice (adapter: ScratchLinkDeviceAdapter, options: {
+        open: boolean; startMeasurements: boolean
+    }): Promise<Device>;
+};
+import ArgumentType = require('../../extension-support/argument-type');
+import BlockType = require('../../extension-support/block-type');
+import log = require('../../util/log');
 const formatMessage = require('format-message');
-const MathUtil = require('../../util/math-util');
-const BLE = require('../../io/ble');
+import MathUtil = require('../../util/math-util');
+import BLE = require('../../io/ble');
 const godirect = require('@vernier/godirect/dist/godirect.min.umd.js');
-const ScratchLinkDeviceAdapter = require('./scratch-link-device-adapter');
+import ScratchLinkDeviceAdapter = require('./scratch-link-device-adapter');
 
 /**
  * Icon png to be displayed at the left edge of each extension block, encoded as a data URI.
@@ -114,13 +143,23 @@ const GRAVITY = 9.8;
  * Manage communication with a GDX-FOR peripheral over a Scratch Link client socket.
  */
 class GdxFor {
+    _runtime: Runtime;
+    _extensionId: string;
+    _ble: BLE | null;
+    _device: Device | null;
+    _timeoutID: number | null;
+    _sensors: {
+        force: number; accelerationX: number; accelerationY: number; accelerationZ: number;
+        spinSpeedX: number; spinSpeedY: number; spinSpeedZ: number;
+    };
+
 
     /**
      * Construct a GDX-FOR communication object.
      * @param {Runtime} runtime - the Scratch 3.0 runtime
      * @param {string} extensionId - the id of the extension
      */
-    constructor (runtime, extensionId) {
+    constructor (runtime: Runtime, extensionId: string) {
 
         /**
          * The Scratch 3.0 runtime used to trigger the green flag button.
@@ -199,7 +238,7 @@ class GdxFor {
      * Called by the runtime when user wants to connect to a certain peripheral.
      * @param {number} id - the id of the peripheral to connect to.
      */
-    connect (id) {
+    connect (id: string | number) {
         if (this._ble) {
             this._ble.connectPeripheral(id);
         }
@@ -232,7 +271,7 @@ class GdxFor {
         };
 
         if (this._timeoutID) {
-            window.clearInterval(this._timeoutID);
+            window.clearInterval(this._timeoutID ?? undefined);
             this._timeoutID = null;
         }
     }
@@ -254,6 +293,7 @@ class GdxFor {
      * @private
      */
     _onConnect () {
+        if (!this._ble) throw new TypeError('Missing Go Direct connection');
         const adapter = new ScratchLinkDeviceAdapter(this._ble, BLEUUID);
         godirect.createDevice(adapter, {open: true, startMeasurements: false}).then(device => {
             // Setup device
@@ -267,14 +307,14 @@ class GdxFor {
 
             // Set sensor value-update behavior
             this._device.on('measurements-started', () => {
-                const enabledSensors = this._device.sensors.filter(s => s.enabled);
-                enabledSensors.forEach(sensor => {
+                const enabledSensors = this._device?.sensors.filter(s => s.enabled);
+                enabledSensors?.forEach(sensor => {
                     sensor.on('value-changed', s => {
                         this._onSensorValueChanged(s);
                     });
                 });
                 this._timeoutID = window.setInterval(
-                    () => this._ble.handleDisconnectError(BLEDataStoppedError),
+                    () => this._ble?.handleDisconnectError(BLEDataStoppedError),
                     BLETimeout
                 );
             });
@@ -289,7 +329,7 @@ class GdxFor {
      * @param {object} sensor - goforce device sensor whose value has changed
      * @private
      */
-    _onSensorValueChanged (sensor) {
+    _onSensorValueChanged (sensor: SensorReading) {
         switch (sensor.number) {
         case GDXFOR_SENSOR.FORCE:
             // Normalize the force, which can be measured between -50 and 50 N,
@@ -316,14 +356,14 @@ class GdxFor {
             break;
         }
         // cancel disconnect timeout and start a new one
-        window.clearInterval(this._timeoutID);
+        window.clearInterval(this._timeoutID ?? undefined);
         this._timeoutID = window.setInterval(
-            () => this._ble.handleDisconnectError(BLEDataStoppedError),
+            () => this._ble?.handleDisconnectError(BLEDataStoppedError),
             BLETimeout
         );
     }
 
-    _spinSpeedFromGyro (val) {
+    _spinSpeedFromGyro (val: number) {
         const framesPerSec = 1000 / this._runtime.currentStepTime;
         val = MathUtil.radToDeg(val);
         val = val / framesPerSec; // convert to from degrees per sec to degrees per frame
@@ -468,6 +508,11 @@ const AxisValues = {
  * Scratch 3.0 blocks to interact with a GDX-FOR peripheral.
  */
 class Scratch3GdxForBlocks {
+    runtime: Runtime;
+    _peripheral: GdxFor;
+    _facingUp?: boolean;
+    _facingDown?: boolean;
+
 
     /**
      * @return {string} - the name of this extension.
@@ -613,7 +658,7 @@ class Scratch3GdxForBlocks {
      * Construct a set of GDX-FOR blocks.
      * @param {Runtime} runtime - the Scratch 3.0 runtime.
      */
-    constructor (runtime) {
+    constructor (runtime: Runtime) {
         /**
          * The Scratch 3.0 runtime.
          * @type {Runtime}
@@ -793,7 +838,7 @@ class Scratch3GdxForBlocks {
         };
     }
 
-    whenForcePushedOrPulled (args) {
+    whenForcePushedOrPulled (args: {PUSH_PULL: Input}) {
         switch (args.PUSH_PULL) {
         case PushPullValues.PUSHED:
             return this._peripheral.getForce() < FORCE_THRESHOLD * -1;
@@ -809,7 +854,7 @@ class Scratch3GdxForBlocks {
         return Math.round(this._peripheral.getForce());
     }
 
-    whenGesture (args) {
+    whenGesture (args: {GESTURE: Input}) {
         switch (args.GESTURE) {
         case GestureValues.SHAKEN:
             return this.gestureMagnitude() > SHAKEN_THRESHOLD;
@@ -825,7 +870,7 @@ class Scratch3GdxForBlocks {
         }
     }
 
-    _isFacing (direction) {
+    _isFacing (direction: Input) {
         if (typeof this._facingUp === 'undefined') {
             this._facingUp = false;
         }
@@ -854,31 +899,31 @@ class Scratch3GdxForBlocks {
         }
     }
 
-    whenTilted (args) {
+    whenTilted (args: {TILT: Input}) {
         return this._isTilted(args.TILT);
     }
 
-    isTilted (args) {
+    isTilted (args: {TILT: Input}) {
         return this._isTilted(args.TILT);
     }
 
-    getTilt (args) {
+    getTilt (args: {TILT: Input}) {
         return this._getTiltAngle(args.TILT);
     }
 
-    _isTilted (direction) {
+    _isTilted (direction: Input) {
         switch (direction) {
         case TiltAxisValues.ANY:
-            return this._getTiltAngle(TiltAxisValues.FRONT) > TILT_THRESHOLD ||
-                this._getTiltAngle(TiltAxisValues.BACK) > TILT_THRESHOLD ||
-                this._getTiltAngle(TiltAxisValues.LEFT) > TILT_THRESHOLD ||
-                this._getTiltAngle(TiltAxisValues.RIGHT) > TILT_THRESHOLD;
+            return (this._getTiltAngle(TiltAxisValues.FRONT) ?? NaN) > TILT_THRESHOLD ||
+                (this._getTiltAngle(TiltAxisValues.BACK) ?? NaN) > TILT_THRESHOLD ||
+                (this._getTiltAngle(TiltAxisValues.LEFT) ?? NaN) > TILT_THRESHOLD ||
+                (this._getTiltAngle(TiltAxisValues.RIGHT) ?? NaN) > TILT_THRESHOLD;
         default:
-            return this._getTiltAngle(direction) > TILT_THRESHOLD;
+            return (this._getTiltAngle(direction) ?? NaN) > TILT_THRESHOLD;
         }
     }
 
-    _getTiltAngle (direction) {
+    _getTiltAngle (direction: Input) {
         // Tilt values are calculated using acceleration due to gravity,
         // so we need to return 0 when the peripheral is not connected.
         if (!this._peripheral.isConnected()) {
@@ -899,7 +944,7 @@ class Scratch3GdxForBlocks {
         }
     }
 
-    getSpinSpeed (args) {
+    getSpinSpeed (args: {DIRECTION: Input}) {
         switch (args.DIRECTION) {
         case AxisValues.X:
             return Math.round(this._peripheral.getSpinSpeedX());
@@ -912,7 +957,7 @@ class Scratch3GdxForBlocks {
         }
     }
 
-    getAcceleration (args) {
+    getAcceleration (args: {DIRECTION: Input}) {
         switch (args.DIRECTION) {
         case AxisValues.X:
             return Math.round(this._peripheral.getAccelerationX());
@@ -931,7 +976,7 @@ class Scratch3GdxForBlocks {
      * @param {number} z - z axis vector
      * @return {number} - the magnitude of a three dimension vector.
      */
-    magnitude (x, y, z) {
+    magnitude (x: number, y: number, z: number) {
         return Math.sqrt((x * x) + (y * y) + (z * z));
     }
 
@@ -978,4 +1023,4 @@ class Scratch3GdxForBlocks {
     }
 }
 
-module.exports = Scratch3GdxForBlocks;
+export = Scratch3GdxForBlocks;
