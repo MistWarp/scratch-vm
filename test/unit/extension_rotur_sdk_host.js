@@ -24,6 +24,7 @@ let authValid = true;
 const systems = [];
 const modes = [];
 const signedOut = [];
+const storageCalls = [];
 
 class FakeRotur {
     constructor (options) {
@@ -55,9 +56,16 @@ class FakeRotur {
             }
         };
         this.storage = {
-            get: () => Promise.resolve(JSON.parse(
-                `{"data": {"__proto__": {"inherited": "yes"}, "${this.token}": 1, "score": 3}}`
-            ))
+            set: (id, key, value) => {
+                storageCalls.push(['set', id, key, value]);
+                return Promise.resolve({});
+            },
+            get: id => {
+                storageCalls.push(['get', id]);
+                return Promise.resolve(JSON.parse(
+                    `{"data": {"__proto__": {"inherited": "yes"}, "${this.token}": 1, "score": 3}}`
+                ));
+            }
         };
         this.keys = {
             cancel: (...args) => {
@@ -270,4 +278,16 @@ test('the fallback host drops field names holding the token and keeps __proto__ 
     assert.deepStrictEqual(Object.keys(bag.data), ['__proto__', 'score']);
     assert.strictEqual(bag.data.inherited, undefined);
     assert.strictEqual(Object.getPrototypeOf(bag.data), Object.prototype);
+});
+
+test('numeric embed IDs keep Rotur reads and writes in the project storage bucket', async t => {
+    window.__MW_PROJECT_ID__ = 12345;
+    t.after(() => {
+        delete window.__MW_PROJECT_ID__;
+    });
+    storageCalls.length = 0;
+    const keys = new RoturKeys(makeRuntime(['roturKeys_saveData', 'roturKeys_loadData']));
+    await keys.saveData({KEY: 'score', VALUE: 3});
+    assert.strictEqual(await keys.loadData({KEY: 'score'}), 3);
+    assert.deepStrictEqual(storageCalls, [['set', '12345', 'score', 3], ['get', '12345']]);
 });

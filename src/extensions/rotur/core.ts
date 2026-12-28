@@ -353,9 +353,11 @@ const createSdkHost = (runtime: Runtime): Required<Host> => {
     const resolveProjectId = () => {
         try {
             const params = new URLSearchParams(location.search);
-            return params.get('platform_project') || params.get('project') ||
-                (typeof window !== 'undefined' && '__MW_PROJECT_ID__' in window &&
-                    typeof window.__MW_PROJECT_ID__ === 'string' && window.__MW_PROJECT_ID__) || '';
+            const queryId = params.get('platform_project') || params.get('project');
+            if (queryId) return queryId;
+            if (typeof window === 'undefined' || !('__MW_PROJECT_ID__' in window)) return '';
+            const id = window.__MW_PROJECT_ID__;
+            return id && (typeof id === 'string' || typeof id === 'number') ? String(id) : '';
         } catch (_) {
             return '';
         }
