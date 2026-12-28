@@ -18,7 +18,7 @@ const base = {
         rules: [{
             test: /\.js$/,
             loader: 'babel-loader',
-            include: path.resolve(__dirname, 'src'),
+            include: path.resolve(__dirname, 'dist/src'),
             query: {
                 presets: [['@babel/preset-env']]
             }
@@ -56,8 +56,8 @@ module.exports = [
     defaultsDeep({}, base, {
         target: 'web',
         entry: {
-            'scratch-vm': './src/index.js',
-            'scratch-vm.min': './src/index.js'
+            'scratch-vm': './dist/src/index.js',
+            'scratch-vm.min': './dist/src/index.js'
         },
         output: {
             libraryTarget: 'umd',
@@ -66,7 +66,7 @@ module.exports = [
         module: {
             rules: base.module.rules.concat([
                 {
-                    test: require.resolve('./src/index.js'),
+                    test: require.resolve('./dist/src/index.js'),
                     loader: 'expose-loader?VirtualMachine'
                 }
             ])
@@ -76,7 +76,7 @@ module.exports = [
     defaultsDeep({}, base, {
         target: 'node',
         entry: {
-            'scratch-vm': './src/index.js'
+            'scratch-vm': './dist/src/index.js'
         },
         output: {
             libraryTarget: 'commonjs2',
@@ -95,8 +95,8 @@ module.exports = [
     defaultsDeep({}, base, {
         target: 'web',
         entry: {
-            'benchmark': './src/playground/benchmark',
-            'video-sensing-extension-debug': './src/extensions/scratch3_video_sensing/debug'
+            'benchmark': './dist/src/playground/benchmark',
+            'video-sensing-extension-debug': './dist/src/extensions/scratch3_video_sensing/debug'
         },
         output: {
             path: path.resolve(__dirname, 'playground'),
@@ -105,11 +105,11 @@ module.exports = [
         module: {
             rules: base.module.rules.concat([
                 {
-                    test: require.resolve('./src/index.js'),
+                    test: require.resolve('./dist/src/index.js'),
                     loader: 'expose-loader?VirtualMachine'
                 },
                 {
-                    test: require.resolve('./src/extensions/scratch3_video_sensing/debug.js'),
+                    test: require.resolve('./dist/src/extensions/scratch3_video_sensing/debug.js'),
                     loader: 'expose-loader?Scratch3VideoSensingDebug'
                 },
                 {
@@ -148,7 +148,7 @@ module.exports = [
             }, {
                 from: 'node_modules/@turbowarp/scratch-svg-renderer/dist/web'
             }, {
-                from: 'src/playground'
+                from: 'dist/src/playground'
             }])
         ])
     })

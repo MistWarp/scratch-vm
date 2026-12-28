@@ -2,14 +2,20 @@
 
 32 of 178 hand-written modules (62,478 original lines at c9e7750e) have TypeScript sources. Paths below are relative to `src/`.
 
-Edit checked modules in `ts/` at the matching path. Use `npm run typecheck` for strict checks and `npm run emit:vm` to regenerate their CommonJS files in `src/`. Commit both files together. CI runs `npm run emit:vm -- --check` so Git and tarball consumers can keep loading the same paths without an install hook.
+Checked modules live in `src/` as TypeScript. Run `npm run typecheck` for strict checks and `npm run emit:vm` for the package tree under `dist/src/`. Only source files belong in Git. Run `npm pack` for a prebuilt package that needs no install scripts.
 
 Leave the four generated serialization validators, opcode JSON, bundled SCSF reader, ESLint configuration and media assets outside this checklist. Keep the playground, CLI and worker entries in scope.
+
+## Package entry points
+
+Import the VM constructor from `scratch-vm`. Use `scratch-vm/argument-type`, `block-type`, and `core-extensions` for extension metadata. Editor integrations use `adapter`, `asset-manager`, `monitor-record`, `monitor-state`, `sprite`, `rendered-target`, `fractch-context`, and `opcodes.json`. The Rotur helpers and extension are available under `rotur` and `rotur-extension`. Use `music-manifest` with a bundler that handles MP3 imports.
+
+Install the prebuilt tarball for script-free consumption. Source archives from GitHub need the VM postinstall step enabled to compile the package. Run `node scripts/test-node.cjs test/unit/util_array.js` after emitting to exercise a single test against the package tree.
 
 ## VM entry points
 
 - [ ] `index.js`
-- [x] `virtual-machine-events.js`
+- [x] `virtual-machine-events.ts`
 - [ ] `virtual-machine.js`
 
 ## blocks
@@ -34,9 +40,9 @@ Leave the four generated serialization validators, opcode JSON, bundled SCSF rea
 ## compiler
 
 - [ ] `compiler/compat-block-utility.js`
-- [x] `compiler/compat-blocks.js`
+- [x] `compiler/compat-blocks.ts`
 - [ ] `compiler/compile.js`
-- [x] `compiler/enums.js`
+- [x] `compiler/enums.ts`
 - [ ] `compiler/environment.js`
 - [ ] `compiler/extension-compiler.js`
 - [ ] `compiler/intermediate.js`
@@ -50,8 +56,8 @@ Leave the four generated serialization validators, opcode JSON, bundled SCSF rea
 - [ ] `compiler/mists-utils.js`
 - [ ] `compiler/name-flow.js`
 - [ ] `compiler/old-compiler-compatibility.js`
-- [x] `compiler/raw-source-opcodes.js`
-- [x] `compiler/variable-pool.js`
+- [x] `compiler/raw-source-opcodes.ts`
+- [x] `compiler/variable-pool.ts`
 
 ## dispatch
 
@@ -78,40 +84,40 @@ Leave the four generated serialization validators, opcode JSON, bundled SCSF rea
 - [ ] `engine/mw-asset-manager.js`
 - [ ] `engine/profiler.js`
 - [ ] `engine/replace-target-scripts.js`
-- [x] `engine/runtime-events.js`
+- [x] `engine/runtime-events.ts`
 - [ ] `engine/runtime.js`
-- [x] `engine/scratch-blocks-constants.js`
+- [x] `engine/scratch-blocks-constants.ts`
 - [ ] `engine/sequencer.js`
-- [x] `engine/stage-layering.js`
+- [x] `engine/stage-layering.ts`
 - [ ] `engine/target.js`
 - [ ] `engine/thread-pause.js`
-- [x] `engine/thread-status.js`
+- [x] `engine/thread-status.ts`
 - [ ] `engine/thread.js`
 - [ ] `engine/tw-font-manager.js`
 - [ ] `engine/tw-frame-loop.js`
 - [ ] `engine/tw-interpolate.js`
 - [ ] `engine/tw-monitor-state.js`
-- [x] `engine/tw-platform.js`
+- [x] `engine/tw-platform.ts`
 - [ ] `engine/tw-sampler.js`
 - [ ] `engine/variable.js`
 
 ## extension-support
 
-- [x] `extension-support/argument-type.js`
-- [x] `extension-support/block-type.js`
-- [x] `extension-support/core-extensions.js`
-- [x] `extension-support/define-messages.js`
+- [x] `extension-support/argument-type.ts`
+- [x] `extension-support/block-type.ts`
+- [x] `extension-support/core-extensions.ts`
+- [x] `extension-support/define-messages.ts`
 - [ ] `extension-support/extension-manager.js`
 - [ ] `extension-support/extension-metadata.js`
 - [ ] `extension-support/extension-worker.js`
 - [ ] `extension-support/mw-penguinmod-extensions.js`
-- [x] `extension-support/reporter-scope.js`
+- [x] `extension-support/reporter-scope.ts`
 - [ ] `extension-support/sandboxed-block-xml.js`
 - [ ] `extension-support/scratch-blocks-toolbox.js`
-- [x] `extension-support/target-type.js`
-- [x] `extension-support/tw-block-shape.js`
-- [x] `extension-support/tw-console-capture.js`
-- [x] `extension-support/tw-default-extension-urls.js`
+- [x] `extension-support/target-type.ts`
+- [x] `extension-support/tw-block-shape.ts`
+- [x] `extension-support/tw-console-capture.ts`
+- [x] `extension-support/tw-default-extension-urls.ts`
 - [ ] `extension-support/tw-extension-api-common.js`
 - [ ] `extension-support/tw-extension-worker-context.js`
 - [ ] `extension-support/tw-external.js`
@@ -120,9 +126,9 @@ Leave the four generated serialization validators, opcode JSON, bundled SCSF rea
 - [ ] `extension-support/tw-jquery-shim.js`
 - [ ] `extension-support/tw-l10n.js`
 - [ ] `extension-support/tw-load-script-as-plain-text.js`
-- [x] `extension-support/tw-load-script-element.js`
+- [x] `extension-support/tw-load-script-element.ts`
 - [ ] `extension-support/tw-scratchx-compatibility-layer.js`
-- [x] `extension-support/tw-scratchx-utilities.js`
+- [x] `extension-support/tw-scratchx-utilities.ts`
 - [ ] `extension-support/tw-security-manager.js`
 - [ ] `extension-support/tw-unsandboxed-extension-runner.js`
 
@@ -211,8 +217,8 @@ Leave the four generated serialization validators, opcode JSON, bundled SCSF rea
 - [ ] `io/cloud.js`
 - [ ] `io/keyboard.js`
 - [ ] `io/mouse.js`
-- [x] `io/mouseWheel.js`
-- [x] `io/userData.js`
+- [x] `io/mouseWheel.ts`
+- [x] `io/userData.ts`
 - [ ] `io/video.js`
 
 ## playground
@@ -246,18 +252,18 @@ Leave the four generated serialization validators, opcode JSON, bundled SCSF rea
 
 ## util
 
-- [x] `util/array-util.js`
-- [x] `util/async-limiter.js`
-- [x] `util/base64-util.js`
+- [x] `util/array-util.ts`
+- [x] `util/async-limiter.ts`
+- [x] `util/base64-util.ts`
 - [ ] `util/cast.js`
 - [ ] `util/clone.js`
-- [x] `util/color.js`
+- [x] `util/color.ts`
 - [ ] `util/fetch-with-timeout.js`
 - [ ] `util/get-monitor-id.js`
-- [x] `util/is-uncompressed-wav.js`
+- [x] `util/is-uncompressed-wav.ts`
 - [ ] `util/jsonrpc.js`
 - [ ] `util/log.js`
-- [x] `util/math-util.js`
+- [x] `util/math-util.ts`
 - [ ] `util/maybe-format-message.js`
 - [ ] `util/new-block-ids.js`
 - [ ] `util/normalize-asset-data.js`
@@ -267,9 +273,9 @@ Leave the four generated serialization validators, opcode JSON, bundled SCSF rea
 - [ ] `util/task-queue.js`
 - [ ] `util/timer.js`
 - [ ] `util/tw-asset-util.js`
-- [x] `util/tw-safe-stringify.js`
+- [x] `util/tw-safe-stringify.ts`
 - [ ] `util/tw-static-fetch.js`
-- [x] `util/tw-trig.js`
-- [x] `util/uid.js`
+- [x] `util/tw-trig.ts`
+- [x] `util/uid.ts`
 - [ ] `util/variable-util.js`
 - [ ] `util/xml-escape.js`

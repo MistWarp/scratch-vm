@@ -5,7 +5,7 @@ const path = require('path');
 const Ajv = require('ajv');
 const pack = require('ajv-pack');
 const terser = require('terser');
-const {SCHEMAS, prepareAjv} = require('../src/serialization/validator-schemas');
+const {SCHEMAS, prepareAjv} = require('../dist/src/serialization/validator-schemas');
 
 const OUTPUT = path.resolve(__dirname, '../src/serialization/validators');
 fs.mkdirSync(OUTPUT, {recursive: true});

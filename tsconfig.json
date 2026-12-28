@@ -6,10 +6,11 @@
     "types": [],
     "strict": true,
     "noEmitOnError": true,
-    "rootDir": "ts",
-    "outDir": "src",
+    "rootDir": "src",
+    "outDir": "dist/src",
+    "declaration": true,
     "newLine": "lf",
     "removeComments": true
   },
-  "include": ["ts/**/*.ts"]
+  "include": ["src/**/*.ts"]
 }
