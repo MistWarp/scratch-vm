@@ -5,5 +5,4 @@ const ThreadStatus = {
     STATUS_YIELD_TICK: 3,
     STATUS_DONE: 4
 };
-
 module.exports = ThreadStatus;

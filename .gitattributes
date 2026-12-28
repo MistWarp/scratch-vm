@@ -14,6 +14,7 @@
 *.html text eol=lf
 *.iml text eol=lf
 *.js text eol=lf
+*.ts text eol=lf
 *.js.map text eol=lf
 *.json text eol=lf
 *.json5 text eol=lf

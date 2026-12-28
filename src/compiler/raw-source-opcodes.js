@@ -1,5 +1,5 @@
-const {InputType} = require('./enums.js');
-
+const enums = require('./enums.js');
+const {InputType} = enums;
 const RAW_SOURCE_COMMANDS = new Set([
     'mistsutils_patchcommand',
     'mistsutils_patchcommand2',
@@ -8,7 +8,6 @@ const RAW_SOURCE_COMMANDS = new Set([
     'patching_jscommand2',
     'patching_jscommand3'
 ]);
-
 const RAW_SOURCE_REPORTERS = new Map([
     ['mistsutils_patchreporter', InputType.ANY],
     ['mistsutils_patchreporter2', InputType.ANY],
@@ -19,7 +18,5 @@ const RAW_SOURCE_REPORTERS = new Map([
     ['patching_jsreporter3', InputType.ANY],
     ['patching_jsboolean', InputType.BOOLEAN]
 ]);
-
 const isRawSourceOpcode = opcode => RAW_SOURCE_COMMANDS.has(opcode) || RAW_SOURCE_REPORTERS.has(opcode);
-
 module.exports = {RAW_SOURCE_COMMANDS, RAW_SOURCE_REPORTERS, isRawSourceOpcode};

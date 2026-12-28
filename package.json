@@ -1,6 +1,6 @@
 {
   "name": "scratch-vm",
-  "version": "2.3.3",
+  "version": "2.3.4",
   "description": "Virtual Machine for Scratch 3.0",
   "author": "Massachusetts Institute of Technology",
   "license": "MPL-2.0",
@@ -12,6 +12,8 @@
   "main": "./src/index.js",
   "browser": "./src/index.js",
   "scripts": {
+    "typecheck": "tsc --noEmit",
+    "emit:vm": "node scripts/emit-vm.mjs",
     "build": "webpack --progress --colors --bail",
     "docs": "jsdoc -c .jsdoc.json",
     "i18n:src": "mkdirp translations/core && format-message extract --out-file translations/core/en.json src/extensions/**/index.js",

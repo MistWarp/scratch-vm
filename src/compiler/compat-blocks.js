@@ -1,5 +1,3 @@
-// Native primitives without dedicated compiler implementations.
-
 const stacked = [
     'assets_delete',
     'assets_load',
@@ -30,5 +28,4 @@ const stacked = [
     'sound_setvolumeto',
     'sound_stopallsounds'
 ];
-
 module.exports = {stacked};
