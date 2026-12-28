@@ -24,6 +24,14 @@ const containsAny = (type, seen = new Set()) => {
     }
     return false;
 };
+const assignedToUnknown = node => {
+    const awaited = ts.isAwaitExpression(node.parent);
+    const binding = awaited ? node.parent.parent : node.parent;
+    if (!ts.isVariableDeclaration(binding) || !binding.type) return false;
+    if (binding.type.kind === ts.SyntaxKind.UnknownKeyword) return true;
+    return !awaited && ts.isTypeReferenceNode(binding.type) && binding.type.typeName.getText() === 'Promise' &&
+        binding.type.typeArguments?.[0]?.kind === ts.SyntaxKind.UnknownKeyword;
+};
 const inspect = (file, declaration = false) => {
     const visit = node => {
         if (node.kind === ts.SyntaxKind.AnyKeyword) report(file, node, 'Explicit any');
@@ -35,17 +43,29 @@ const inspect = (file, declaration = false) => {
                 const type = checker.getTypeAtLocation(node.name);
                 if (containsAny(type)) report(file, node.name, `${node.name.text} inferred as ${checker.typeToString(type)}`);
             }
+            if (ts.isIdentifier(node) && ts.isExpressionNode(node) && !ts.isTypeNode(node.parent) &&
+                !ts.isPropertyAccessExpression(node.parent) && !assignedToUnknown(node)) {
+                const type = checker.getTypeAtLocation(node);
+                if (containsAny(type)) report(file, node, `${node.text} used as ${checker.typeToString(type)}`);
+            }
+            if (ts.isVariableDeclaration(node) && node.initializer && node.type) {
+                const signatures = checker.getTypeAtLocation(node.initializer).getCallSignatures();
+                if (signatures.some(signature => containsAny(checker.getReturnTypeOfSignature(signature))) &&
+                    checker.getTypeAtLocation(node.name).getCallSignatures().length) {
+                    report(file, node, 'Typed alias for a function returning any');
+                }
+            }
             if (ts.isFunctionLike(node)) {
                 const signature = checker.getSignatureFromDeclaration(node);
                 if (signature && containsAny(checker.getReturnTypeOfSignature(signature))) {
                     report(file, node, 'Return type contains any');
                 }
             }
-            if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
+            if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isAwaitExpression(node) ||
+                ts.isElementAccessExpression(node) || ts.isPropertyAccessExpression(node)) {
                 const type = checker.getTypeAtLocation(node);
-                if (containsAny(type) && !(ts.isVariableDeclaration(node.parent) &&
-                    node.parent.type?.kind === ts.SyntaxKind.UnknownKeyword)) {
-                    report(file, node, `${node.expression.getText(file)} returns ${checker.typeToString(type)}`);
+                if (containsAny(type) && !assignedToUnknown(node)) {
+                    report(file, node, `${node.getText(file)} has type ${checker.typeToString(type)}`);
                 }
             }
         }
