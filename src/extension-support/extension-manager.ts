@@ -118,7 +118,7 @@ const isMetadata = (value: unknown): value is Info =>
     (!value.menus || isRecord(value.menus)) &&
     (value.customFieldTypes == null || isRecord(value.customFieldTypes));
 const metadata = (value: unknown): Info => {
-    if (isRecord(value) && typeof value.id === 'number') {
+    if (isRecord(value) && (value.id === undefined || typeof value.id === 'number')) {
         return metadata({...value, id: String(value.id)});
     }
     if (!isMetadata(value)) throw new Error('Invalid extension metadata');

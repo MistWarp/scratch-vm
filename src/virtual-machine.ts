@@ -1873,7 +1873,7 @@ class VirtualMachine extends EventEmitter {
         // Divide by resolution because the renderer's definition of the rotation center
         // is the rotation center divided by the bitmap resolution
         this.runtime.renderer.updateBitmapSkin(
-            required(costume.skinId),
+            costume.skinId,
             canvas,
             bitmapResolution,
             [rotationCenterX / bitmapResolution, rotationCenterY / bitmapResolution]
@@ -1934,8 +1934,8 @@ class VirtualMachine extends EventEmitter {
         if (costume && this.runtime && this.runtime.renderer) {
             costume.rotationCenterX = rotationCenterX;
             costume.rotationCenterY = rotationCenterY;
-            this.runtime.renderer.updateSVGSkin(required(costume.skinId), svg, [rotationCenterX, rotationCenterY]);
-            costume.size = this.runtime.renderer.getSkinSize(required(costume.skinId));
+            this.runtime.renderer.updateSVGSkin(costume.skinId, svg, [rotationCenterX, rotationCenterY]);
+            costume.size = this.runtime.renderer.getSkinSize(costume.skinId);
         }
         const storage = required(this.runtime.storage);
         // If we're in here, we've edited an svg in the vector editor,
@@ -2318,13 +2318,13 @@ class VirtualMachine extends EventEmitter {
         newBlockIds(copiedBlocks);
         const generation = this._projectLoadGeneration;
         const active = () => this._projectLoadGeneration === generation;
-        const target = required(this.runtime.getTargetById(targetId));
+        const destination = this.runtime.getTargetById(targetId);
 
         if (optFromTargetId) {
             // If the blocks are being shared from another target,
             // resolve any possible variable conflicts that may arise.
             const fromTarget = required(this.runtime.getTargetById(optFromTargetId));
-            fromTarget.resolveVariableSharingConflictsWithTarget(copiedBlocks, target);
+            fromTarget.resolveVariableSharingConflictsWithTarget(copiedBlocks, required(destination));
         }
 
         const extensionIDs = new Set(copiedBlocks
@@ -2339,6 +2339,7 @@ class VirtualMachine extends EventEmitter {
             if (!active() || (this._editCommandActive && !this._editCommandActive())) {
                 throw new Error('Editing session ended');
             }
+            const target = required(destination);
             copiedBlocks.forEach(block => {
                 target.blocks.createBlock(block);
             });

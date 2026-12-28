@@ -119,8 +119,9 @@ type Peripheral = {
 type SocketFactory = (type: string) => ScratchLinkWebSocket;
 type Renderer = NonNullable<Target.Runtime['renderer']> & NonNullable<ConstructorParameters<typeof Video>[0]['renderer']> &
     ConstructorParameters<typeof scratch3_looks>[0]['renderer'] & {
-        updateBitmapSkin (id: number, bitmap: HTMLCanvasElement, resolution: number, center: [number, number]): void;
-        updateSVGSkin (id: number, svg: string, center: [number, number]): void;
+        getSkinSize (id: Sprite.Costume['skinId']): [number, number];
+        updateBitmapSkin (id: Sprite.Costume['skinId'], bitmap: HTMLCanvasElement, resolution: number, center: [number, number]): void;
+        updateSVGSkin (id: Sprite.Costume['skinId'], svg: string, center: [number, number]): void;
         pick (x: number, y: number): number;
         draw (): void;
         setStageSize (left: number, right: number, bottom: number, top: number): void;

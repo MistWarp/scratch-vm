@@ -398,3 +398,13 @@ test('MistWarp Marketplace does not grant a purchase on a malformed status', asy
     assert.strictEqual(marketplace.purchasedProduct(), '');
     assert.deepStrictEqual(runtime.hats, []);
 });
+
+test('legacy IDs and nullable names survive in product and item menus', () => {
+    const runtime = makeRuntime();
+    runtime.getProducts = runtime.getItems = () => [{id: 'vip', name: null}, {id: 7, name: 'Hat'}];
+    const expected = [{text: 'vip', value: 'vip'}, {text: 'Hat (7)', value: 7}];
+    const market = new MistWarpMarketplace(runtime);
+    assert.deepStrictEqual(market.getProductSelectMenu(), expected);
+    assert.deepStrictEqual(market.getProductsFilterMenu().slice(1), expected);
+    assert.deepStrictEqual(new MistWarpInventory(runtime).getItemSelectMenu(), expected);
+});
