@@ -84,7 +84,7 @@ type Runtime = {
 interface Thread {
     target: Target & {runtime: Runtime};
     blockContainer: Blocks & Target['blocks'];
-    stackClick: boolean;
+    stackClick?: boolean;
     topBlock: string;
 }
 type Procedure = {

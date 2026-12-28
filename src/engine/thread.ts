@@ -1,17 +1,53 @@
-const log = require('../util/log');
-const compile = require('../compiler/compile');
-const {refreshNameFlow} = require('../compiler/name-flow');
+import log = require('../util/log');
+import compile = require('../compiler/compile');
+import flow = require('../compiler/name-flow');
+import type Timer = require('../util/timer');
+import type BlockUtility = require('./block-utility');
+const {refreshNameFlow} = flow;
+type CompilerThread = Parameters<typeof compile>[0];
+type Result = ReturnType<typeof compile>;
+type Procedures = Parameters<Result['startingFunction']>[1];
+type Cached = {success: true; value: Result} | {success: false};
+type Blocks = CompilerThread['blockContainer'] & {
+    forceNoGlow?: boolean;
+    _cache: {compiledScripts: Record<string, object>};
+    getNextBlock (id: string | null): string | null;
+    getCachedCompileResult (id: string): Cached | undefined;
+    cacheCompileResult (id: string, result: Result): void;
+    cacheCompileError (id: string, error: unknown): void;
+};
+type Target = CompilerThread['target'] & {
+    blocks: Blocks;
+    runtime: {
+        nameFlowStale: boolean;
+        flyoutBlocks: Blocks;
+        scriptHasBreakpoint (blocks: Blocks, id: string): boolean;
+        scriptNeedsCompiler (blocks: Blocks, id: string): boolean;
+        emitCompileError (target: Target, error: unknown): void;
+    };
+};
+type Instance = ReturnType<typeof linkScript>;
+const attached = (thread: Thread): thread is Thread & {target: Target; blockContainer: Blocks} =>
+    Boolean(thread.blockContainer && thread.target);
+const required = <T>(value: T | null | undefined): T => {
+    if (value == null) throw new TypeError('Missing thread state');
+    return value;
+};
 
 /**
  * Recycle bin for empty stackFrame objects
  * @type Array<_StackFrame>
  */
-const _stackFrameFreeList = [];
+const _stackFrameFreeList: _StackFrame[] = [];
 
 /** Shared by every compiled thread whose script calls no custom blocks. */
-const NO_PROCEDURES = Object.freeze({});
+const NO_PROCEDURES: Procedures = Object.freeze({});
 
 class ScriptState {
+    thread: Thread | null;
+    result: Result | null;
+    instance: Instance | null;
+
     constructor () {
         this.thread = null;
         this.result = null;
@@ -23,8 +59,8 @@ class ScriptState {
     }
 }
 
-const linkScript = (target, result) => {
-    const checks = [];
+const linkScript = (target: Target, result: Result) => {
+    const checks: (() => boolean)[] = [];
     const procedureCodes = result.procedureCodes;
     let procedures = NO_PROCEDURES;
     if (procedureCodes.length !== 0) {
@@ -41,7 +77,7 @@ const linkScript = (target, result) => {
     };
 };
 
-const isScriptInstanceCurrent = (target, instance) => {
+const isScriptInstanceCurrent = (target: Target, instance: Instance) => {
     if (instance.stage !== target.runtime.getTargetForStage()) return false;
     const checks = instance.checks;
     for (let i = 0; i < checks.length; i++) {
@@ -50,7 +86,7 @@ const isScriptInstanceCurrent = (target, instance) => {
     return true;
 };
 
-const pruneScriptStates = (target, states) => {
+const pruneScriptStates = (target: Target, states: Map<string, ScriptState>) => {
     const blocks = target.blocks;
     for (const [topBlock, state] of states) {
         state.result = null;
@@ -61,18 +97,19 @@ const pruneScriptStates = (target, states) => {
     }
 };
 
-const scriptStateFor = (target, topBlock) => {
+const scriptStateFor = (target: Target, topBlock: string) => {
     let states = target.scriptStates;
     const compiledScripts = target.blocks._cache.compiledScripts;
     if (target.scriptStatesFor !== compiledScripts) {
         if (states === null) {
-            states = new Map();
+            states = new Map<string, ScriptState>();
             target.scriptStates = states;
         } else {
             pruneScriptStates(target, states);
         }
         target.scriptStatesFor = compiledScripts;
     }
+    if (!states) throw new TypeError('Missing script cache');
     let state = states.get(topBlock);
     if (typeof state === 'undefined') {
         state = new ScriptState();
@@ -81,9 +118,9 @@ const scriptStateFor = (target, topBlock) => {
     return state;
 };
 
-const scriptInstanceFor = (target, state, result) => {
+const scriptInstanceFor = (target: Target, state: ScriptState, result: Result) => {
     let instance = state.instance;
-    if (state.result !== result || !isScriptInstanceCurrent(target, instance)) {
+    if (state.result !== result || !instance || !isScriptInstanceCurrent(target, instance)) {
         instance = linkScript(target, result);
         state.result = result;
         state.instance = instance;
@@ -99,7 +136,17 @@ const scriptInstanceFor = (target, state, result) => {
  * @private
  */
 class _StackFrame {
-    constructor (warpMode) {
+    isLoop: boolean;
+    warpMode: boolean;
+    justReported: unknown;
+    reporting: string;
+    reported: {opCached: string; inputValue: unknown}[] | null;
+    waitingReporter: boolean | null;
+    params: Record<string, unknown> | null;
+    executionContext: BlockUtility.Context | null;
+    op: {id: string} | null;
+
+    constructor (warpMode: boolean) {
         /**
          * Whether this level of the stack is a loop.
          * @type {boolean}
@@ -192,7 +239,7 @@ class _StackFrame {
      * @param {boolean} warpMode Enable warpMode on this frame.
      * @returns {_StackFrame} The clean stack frame with correct warpMode setting.
      */
-    static create (warpMode) {
+    static create (warpMode: boolean) {
         const stackFrame = _stackFrameFreeList.pop();
         if (typeof stackFrame !== 'undefined') {
             stackFrame.warpMode = Boolean(warpMode);
@@ -205,7 +252,7 @@ class _StackFrame {
      * Put a stack frame object into the recycle bin for reuse.
      * @param {_StackFrame} stackFrame The frame to reset and recycle.
      */
-    static release (stackFrame) {
+    static release (stackFrame: _StackFrame | undefined) {
         if (typeof stackFrame !== 'undefined') {
             _stackFrameFreeList.push(stackFrame.reset());
         }
@@ -218,7 +265,37 @@ class _StackFrame {
  * @constructor
  */
 class Thread {
-    constructor (firstBlock, started) {
+    static _StackFrame: typeof _StackFrame;
+    static scriptStateFor: typeof scriptStateFor;
+    topBlock: string;
+    threadIndex: number;
+    stack: (string | null)[];
+    stackFrames: _StackFrame[];
+    status: number;
+    isKilled: boolean;
+    inThreadList: boolean;
+    scriptState: ScriptState | null;
+    target: Target | null;
+    blockContainer: Blocks | null;
+    requestScriptGlowInFrame: boolean;
+    blockGlowInFrame: string | null;
+    warpTimer: Timer | null;
+    justReported: unknown;
+    triedToCompile: boolean;
+    isCompiled: boolean;
+    breakpointBlock: string | null;
+    breakpointsRevision: number;
+    hasBreakpoint: boolean;
+    timer: Timer | null;
+    generator: Iterator<unknown, unknown, unknown> | null;
+    compiledFunction: Instance['startingFunction'] | null;
+    procedures: Procedures | null;
+    executableHat: boolean;
+    compatibilityStackFrame: BlockUtility.Context | null;
+    stackClick?: boolean;
+    updateMonitor?: boolean;
+
+    constructor (firstBlock: string, started?: boolean) {
         /**
          * ID of top block of the thread
          * @type {!string}
@@ -370,11 +447,11 @@ class Thread {
      * @param {string} topBlock ID of the thread's top block.
      * @returns {string} A unique ID for this target and thread.
      */
-    static getIdFromTargetAndBlock (target, topBlock) {
+    static getIdFromTargetAndBlock (target: Pick<Target, 'threadIds' | 'threadIdsFor' | 'id'>, topBlock: string) {
         // A broadcast looks up an ID for every receiving script, so reuse the strings instead of building and hashing
         // new ones each time. Target IDs can change, which starts a new set.
         if (!target.threadIds || target.threadIdsFor !== target.id) {
-            target.threadIds = new Map();
+            target.threadIds = new Map<string, string>();
             target.threadIdsFor = target.id;
         }
         let id = target.threadIds.get(topBlock);
@@ -387,14 +464,14 @@ class Thread {
     }
 
     getId () {
-        return Thread.getIdFromTargetAndBlock(this.target, this.topBlock);
+        return Thread.getIdFromTargetAndBlock(required(this.target), this.topBlock);
     }
 
     /**
      * Push stack and update stack frames appropriately.
      * @param {string} blockId Block ID to push to stack.
      */
-    pushStack (blockId) {
+    pushStack (blockId: string | null) {
         this.stack.push(blockId);
         // Push an empty stack frame, if we need one.
         // Might not, if we just popped the stack.
@@ -408,7 +485,7 @@ class Thread {
      * Push the first block of a new thread: pushStack() on an empty stack, without growing two empty arrays.
      * @param {string} blockId Block ID to push to stack.
      */
-    startStack (blockId) {
+    startStack (blockId: string | null) {
         this.stack = [blockId];
         this.stackFrames = [_StackFrame.create(false)];
     }
@@ -418,7 +495,7 @@ class Thread {
      * (avoids popping and re-pushing a new stack frame - keeps the warpmode the same
      * @param {string} blockId Block ID to push to stack.
      */
-    reuseStackForNextBlock (blockId) {
+    reuseStackForNextBlock (blockId: string | null) {
         this.stack[this.stack.length - 1] = blockId;
         this.stackFrames[this.stackFrames.length - 1].reuse();
     }
@@ -438,10 +515,10 @@ class Thread {
     stopThisScript () {
         let blockID = this.peekStack();
         while (blockID !== null) {
-            const block = this.target.blocks.getBlock(blockID);
+            const block = required(this.target).blocks.getBlock(blockID);
 
             // Reporter form of procedures_call
-            if (this.peekStackFrame().waitingReporter) {
+            if (required(this.peekStackFrame()).waitingReporter) {
                 break;
             }
 
@@ -495,7 +572,7 @@ class Thread {
      * Push a reported value to the parent of the current stack frame.
      * @param {*} value Reported value to push.
      */
-    pushReportedValue (value) {
+    pushReportedValue (value: unknown) {
         this.justReported = typeof value === 'undefined' ? null : value;
     }
 
@@ -503,7 +580,7 @@ class Thread {
      * Initialize procedure parameters on this stack frame.
      */
     initParams () {
-        const stackFrame = this.peekStackFrame();
+        const stackFrame = required(this.peekStackFrame());
         if (stackFrame.params === null) {
             stackFrame.params = {};
         }
@@ -515,9 +592,9 @@ class Thread {
      * @param {!string} paramName Name of parameter.
      * @param {*} value Value to set for parameter.
      */
-    pushParam (paramName, value) {
-        const stackFrame = this.peekStackFrame();
-        stackFrame.params[paramName] = value;
+    pushParam (paramName: string, value: unknown) {
+        const stackFrame = required(this.peekStackFrame());
+        required(stackFrame.params)[paramName] = value;
     }
 
     /**
@@ -525,7 +602,7 @@ class Thread {
      * @param {!string} paramName Name of parameter.
      * @return {*} value Value for parameter.
      */
-    getParam (paramName) {
+    getParam (paramName: string) {
         for (let i = this.stackFrames.length - 1; i >= 0; i--) {
             const frame = this.stackFrames[i];
             if (frame.params === null) {
@@ -540,7 +617,7 @@ class Thread {
     }
 
     getAllparams () {
-        const stackFrame = this.peekStackFrame();
+        const stackFrame = required(this.peekStackFrame());
         return stackFrame.params;
     }
 
@@ -559,7 +636,7 @@ class Thread {
      * where execution proceeds from one block to the next.
      */
     goToNextBlock () {
-        const nextBlockId = this.target.blocks.getNextBlock(this.peekStack());
+        const nextBlockId = required(this.target).blocks.getNextBlock(this.peekStack());
         this.reuseStackForNextBlock(nextBlockId);
     }
 
@@ -569,14 +646,15 @@ class Thread {
      * @param {!string} procedureCode Procedure code of procedure being called.
      * @return {boolean} True if the call appears recursive.
      */
-    isRecursiveCall (procedureCode) {
+    isRecursiveCall (procedureCode: string) {
         let callCount = 5; // Max number of enclosing procedure calls to examine.
         const sp = this.stackFrames.length - 1;
         for (let i = sp - 1; i >= 0; i--) {
-            const block = this.target.blocks.getBlock(this.stackFrames[i].op.id) ||
-                this.target.runtime.flyoutBlocks.getBlock(this.stackFrames[i].op.id);
+            const target = required(this.target);
+            const id = required(this.stackFrames[i].op).id;
+            const block = required(target.blocks.getBlock(id) || target.runtime.flyoutBlocks.getBlock(id));
             if (block.opcode === 'procedures_call' &&
-                block.mutation.proccode === procedureCode) {
+                required(block.mutation).proccode === procedureCode) {
                 return true;
             }
             if (--callCount < 0) return false;
@@ -588,7 +666,7 @@ class Thread {
      * Attempt to compile this thread.
      */
     tryCompile () {
-        if (!this.blockContainer) {
+        if (!attached(this)) {
             return;
         }
 
@@ -613,7 +691,7 @@ class Thread {
             return;
         }
 
-        let result;
+        let result: Result;
         if (cachedResult) {
             result = cachedResult.value;
         } else {
@@ -637,7 +715,9 @@ class Thread {
             linkScript(this.target, result);
         this.procedures = instance.procedures;
         if (result.yields) {
-            this.generator = instance.startingFunction();
+            const generator = instance.startingFunction();
+            if (!generator || typeof generator !== 'object') throw new TypeError('Expected a generator');
+            this.generator = generator;
             this.compiledFunction = null;
         } else {
             this.generator = null;
@@ -660,4 +740,4 @@ Thread._StackFrame = _StackFrame;
 
 Thread.scriptStateFor = scriptStateFor;
 
-module.exports = Thread;
+export = Thread;

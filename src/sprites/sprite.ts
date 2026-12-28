@@ -32,7 +32,7 @@ declare namespace Sprite {
         removeSoundPlayer? (id: string): void;
         dispose (): void;
     }
-    type Block = Parameters<typeof newBlockIds>[0][number] & {opcode: string};
+    type Block = Parameters<typeof newBlockIds>[0][number] & {opcode: string; mutation?: {proccode?: string}};
     interface BlockStore extends Target.BlockStore {
         _blocks: Record<string, Block>;
         createBlock (block: Block): void;

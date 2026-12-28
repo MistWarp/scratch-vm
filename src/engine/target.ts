@@ -17,12 +17,8 @@ const applyChange = <K extends keyof CommentChange> (comment: Comment, change: C
         comment[key] = fields[key];
     }
 };
-type ScriptState = {
-    thread: {inThreadList: boolean} | null;
-    result: object | null;
-    instance: {stage?: Target; checks: (() => boolean)[]} | null;
-    toJSON (): void;
-};
+import type Thread = require('./thread');
+type ScriptState = NonNullable<Thread['scriptState']>;
 interface Events {
     on <Args extends unknown[]>(event: string, listener: (...args: Args) => void): this;
     off <Args extends unknown[]>(event: string, listener: (...args: Args) => void): this;
