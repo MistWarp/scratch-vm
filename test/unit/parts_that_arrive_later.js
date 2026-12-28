@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const VirtualMachine = require('../../src/virtual-machine');
 const parts = require('../../src/parts');
+const log = require('../../src/util/log');
 const compilerParts = require('../../src/compiler/parts');
 const makeTestStorage = require('../fixtures/make-test-storage');
 
@@ -137,4 +138,53 @@ test('a project waits for the compiler', async () => {
     }));
     await vm.loadProject(starter);
     assert.strictEqual(arrived, true);
+});
+
+test('the compiler is asked about once while many scripts start', async t => {
+    const vm = makeVM();
+    const failing = Promise.reject(new Error('offline'));
+    compilerParts.compile = () => failing;
+    await vm.loadProject(starter, {shippedWithHost: true});
+    const warnings = [];
+    t.mock.method(log, 'warn', message => warnings.push(message));
+    for (let i = 0; i < 20; i++) {
+        vm.greenFlag();
+        vm.runtime._step();
+    }
+    await new Promise(resolve => setTimeout(resolve, 5));
+    assert.deepStrictEqual(warnings, ['The compiler is not ready']);
+    assert.strictEqual(vm.runtime.targets[0].variables.count.value, 20);
+});
+
+test('one built in extension that failed to arrive does not hold back the others', async () => {
+    const vm = makeVM();
+    vm.extensionManager.builtinExtensions.boost = () => Promise.reject(new Error('offline'));
+    await vm.extensionManager.prepareBuiltinExtensions();
+    assert.strictEqual(vm.extensionManager.loadExtensionIdSync('pen'), undefined);
+    assert.strictEqual(vm.extensionManager.isExtensionLoaded('pen'), true);
+});
+
+test('unsandboxed code finds the compiler and built in extensions ready', async () => {
+    const vm = makeVM();
+    let ready = false;
+    const compile = compilerParts.compile;
+    compilerParts.compile = () => (ready ? compile() : new Promise(resolve => {
+        setTimeout(() => {
+            ready = true;
+            resolve(compile());
+        }, 10);
+    }));
+    await vm.extensionManager._prepareForUnsandboxedCode();
+    assert.strictEqual(ready, true);
+    assert.strictEqual(vm.extensionManager.loadExtensionIdSync('pen'), undefined);
+    assert.strictEqual(vm.extensionManager.isExtensionLoaded('pen'), true);
+});
+
+test('a Scratch 2 project that can not be read leaves the open project alone', async () => {
+    const vm = makeVM();
+    await vm.loadProject(starter, {shippedWithHost: true});
+    const [stage] = vm.runtime.targets;
+    parts.sb2 = () => Promise.reject(new Error('offline'));
+    await assert.rejects(vm.loadProject(read('pen.sb2')), /offline/);
+    assert.strictEqual(vm.runtime.targets[0], stage);
 });

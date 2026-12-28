@@ -829,7 +829,8 @@ class VirtualMachine extends EventEmitter {
             });
 
         return Promise.all([validationPromise, options.shippedWithHost ? null : this._prepareCompiler()])
-            .then(([validatedInput]) => {
+            .then(async ([validatedInput]) => {
+                if (validatedInput[0].projectVersion === 2) await parts.sb2();
                 if (!active()) throw new Error('Project load cancelled');
                 return this.deserializeProject(validatedInput[0], validatedInput[1], active);
             })
@@ -1223,13 +1224,17 @@ class VirtualMachine extends EventEmitter {
         const checkOptions = {wholeProject: wholeProject === true};
         const defaultExtensionURLs: Dict<string> = require('./extension-support/tw-default-extension-urls');
         const penguinMod = require('./extension-support/mw-penguinmod-extensions');
-        if (extensionIDs.size > 0) await this._prepareCompiler();
         const extensionPromises: Promise<unknown>[] = [];
         const pendingLoads = new Map<string, ReturnType<ExtensionManager['loadExtensionURL']>>();
         const reportedURLs = new Set<string>();
         const ensureActive = () => {
             if (!active()) throw new Error('Project load cancelled');
         };
+        const firstIDs = [...extensionIDs];
+        if (firstIDs.length > 0) {
+            await Promise.all([this._prepareCompiler(), this.extensionManager.prepareBuiltinExtensions(firstIDs)]);
+            ensureActive();
+        }
         const loadFromProject = async (extensionID: string, url: string) => {
             const failed = (error: unknown) => {
                 if (!active()) return;

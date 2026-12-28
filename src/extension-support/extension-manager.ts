@@ -151,6 +151,7 @@ import raw = require('../compiler/raw-source-opcodes');
 const {isRawSourceOpcode} = raw;
 import capture = require('./tw-console-capture');
 import parts = require('../parts');
+import compilerParts = require('../compiler/parts');
 const {CONSOLE_LEVELS, MAX_CONSOLE_TEXT, formatConsoleArgs, locateInStack} = capture;
 
 // These extensions are currently built into the VM repository but should not be loaded at startup.
@@ -482,11 +483,23 @@ class ExtensionManager {
         return starting;
     }
 
-    prepareBuiltinExtensions () {
-        return Promise.all(Object.entries(this.builtinExtensions).map(async ([extensionId, load]) => {
+    async prepareBuiltinExtensions (extensionIds = Object.keys(this.builtinExtensions)) {
+        const waiting = extensionIds.filter(id => this.isBuiltinExtension(id) && !this.isExtensionLoaded(id));
+        const results = await Promise.allSettled(waiting.map(async extensionId => {
+            const load = this.builtinExtensions[extensionId];
             const extension = await load();
             if (this.builtinExtensions[extensionId] === load) this.addBuiltinExtension(extensionId, extension);
         }));
+        results.forEach((result, index) => {
+            if (result.status === 'fulfilled') return;
+            const reason: unknown = result.reason;
+            log.warn(`The built in extension ${waiting[index]} is not ready`, reason);
+        });
+    }
+
+    async _prepareForUnsandboxedCode () {
+        const compiler = Promise.allSettled([compilerParts.compile(), compilerParts.internals()]);
+        await Promise.all([compiler, this.prepareBuiltinExtensions()]);
     }
 
     addBuiltinExtension (extensionId: string, extensionClass: Builtin) {
@@ -545,9 +558,7 @@ class ExtensionManager {
         sandboxMode: Mode; loadedURL: string; extensionObjects: Awaited<ReturnType<Runner['load']>> | null;
     }> {
         const {load} = require('./tw-unsandboxed-extension-runner');
-        await this.prepareBuiltinExtensions().catch((error: unknown) => {
-            log.warn('Not every built in extension is ready', error);
-        });
+        await this._prepareForUnsandboxedCode();
         try {
             const extensionObjects = await load(pinnedURL, this.vm);
             return {sandboxMode: 'unsandboxed' as const, loadedURL: pinnedURL, extensionObjects};
@@ -1507,6 +1518,7 @@ class ExtensionManager {
         if (mode === 'unsandboxed') {
             const {load} = require('./tw-unsandboxed-extension-runner');
             let objects: Awaited<ReturnType<Runner['load']>>;
+            await this._prepareForUnsandboxedCode();
             try {
                 objects = await load(url, this.vm, source);
             } catch (error) {
