@@ -27,6 +27,13 @@ try {
         if (!key.includes('*')) require.resolve('scratch-vm' + key.slice(1));
     }
     fs.writeFileSync(path.join(cwd, 'check.ts'), [
+        "import {scopesUsedByProject, scopeByOpcode} from 'scratch-vm/rotur';",
+        "import {RoturAccount, RoturFiles} from 'scratch-vm/rotur-extension';",
+        "const account = new RoturAccount({targets: []});",
+        "const field: Promise<unknown> = account.accountField({FIELD: 'username'});",
+        "const file = new RoturFiles({}).fileAtPath({PATH: '/a'});",
+        "const scopes: string[] = scopesUsedByProject(account.runtime);",
+        "const required: string | undefined = scopeByOpcode.get('rotur_accountField');",
         "import Sprite = require('scratch-vm/sprite');",
         "import RenderedTarget = require('scratch-vm/rendered-target');",
         "import Video = require('scratch-vm/src/io/video');",
@@ -91,6 +98,8 @@ try {
         "type AssetId = Assert<Typed<ReturnType<AssetManager['serializeAssets']>[number]['assetId']>>;",
         "type Copied = Assert<Typed<typeof copied>>;",
         "type FrameType = Assert<Typed<ReturnType<Video['getFrame']>>>;",
+        "type FieldArgs = Assert<Typed<Parameters<typeof account.accountField>[0]['FIELD']>>;",
+        "type StorageResult = Assert<Typed<typeof file>>;",
         "type Position = Assert<Typed<typeof target.x>>;",
         "type SpriteClone = Assert<Typed<ReturnType<Sprite['createClone']>>>;",
         "type Receiver = Assert<Parameters<typeof WorkerDispatch._onMessage>['length'] extends 1 ? true : false>;",

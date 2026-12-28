@@ -1,7 +1,72 @@
-const ArgumentType = require('../../extension-support/argument-type');
-const BlockType = require('../../extension-support/block-type');
+import ArgumentType = require('../../extension-support/argument-type');
+import BlockType = require('../../extension-support/block-type');
 
-const scopeByOpcode = new Map();
+import type {Rotur as Client} from 'rotur-sdk';
+declare function require (name: 'rotur-sdk'): typeof import('rotur-sdk');
+
+type Args = Record<string, string | number>;
+type Argument = {type: typeof ArgumentType[keyof typeof ArgumentType]; defaultValue: string | number; menu?: string};
+type BlockKind = typeof BlockType[keyof typeof BlockType];
+type Spec = {
+    opcode: string;
+    text: string;
+    blockType?: BlockKind;
+    args?: Record<string, Argument | string | number>;
+    hidden?: boolean;
+    isEdgeActivated?: boolean;
+    scope?: string;
+    sensitive?: boolean;
+    confirm?: string | ((args: Args) => string);
+    map?: (args: Args) => unknown[];
+    result?: (value: unknown, args: Args) => unknown;
+} & (
+    {local: 'loggedIn' | 'username' | 'id' | 'permissions' | 'allows' | 'request'} |
+    {storage: 'get' | 'set' | 'delete' | 'keys' | 'has'} |
+    {activity: 'set' | 'clear'} |
+    {removed: string | number | boolean} |
+    {method: string}
+);
+type Entry = Spec | '---' | {label: string};
+type Config = {name: string; color1: string; color2: string; color3: string; menus?: Record<string, string[]>};
+type Block = {opcode: string; blockType: BlockKind; text: string; arguments: Record<string, Argument>;
+    isEdgeActivated?: boolean; hideFromPalette?: boolean};
+interface Project {
+    targets?: {blocks?: {_blocks?: Record<string, {opcode: string}>}}[];
+    _roturScopesCache?: string[] | null;
+    _roturScopesInvalidator?: boolean;
+    on? (event: 'PROJECT_CHANGED', handler: () => void): void;
+}
+interface User {loggedIn: boolean; username?: string; id?: string | number}
+interface Consent {name: string; authenticatedOnly?: boolean}
+interface CallOptions {sensitive?: boolean; label?: string; confirmation?: string | null}
+interface Host {
+    whenReady? (): Promise<void>;
+    getUser (): User;
+    projectId? (): string;
+    projectName? (): string;
+    projectImage? (): string;
+    ensureConsent (scopes: string[], meta: Consent): Promise<boolean> | boolean;
+    call (method: string, args: unknown[], opts?: CallOptions): Promise<unknown>;
+}
+interface Runtime extends Project {
+    projectName?: string;
+    roturHost?: Host;
+    _roturHostResolved?: Host;
+}
+type BridgeRequest = {kind: 'consent'; scopes: string[]; meta: Consent} |
+    {kind: 'call'; method: string; args: unknown[]; opts?: CallOptions};
+type Pending = {resolve (result: unknown): void; reject (error: Error): void};
+type Rules = {secrets: string[]; account: boolean; fields: Set<string> | null};
+type Tokens = (string | null)[];
+type StoredToken = {token: string | null; system: string; scopes: string[]};
+const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object';
+const isList = (value: unknown): value is unknown[] => Array.isArray(value);
+const isUser = (value: unknown): value is User => isRecord(value) && typeof value.loggedIn === 'boolean' &&
+    (typeof value.username === 'undefined' || typeof value.username === 'string') &&
+    (typeof value.id === 'undefined' || typeof value.id === 'string' || typeof value.id === 'number');
+const isMethod = (value: unknown): value is (...args: unknown[]) => unknown => typeof value === 'function';
+
+const scopeByOpcode = new Map<string, string>();
 
 // The SDK methods the built-in Rotur blocks call, filled in from their specs
 // by defineExtension. The fallback host only dispatches these, so code that
@@ -12,14 +77,14 @@ const projectMethods = new Set([
     'storage.get', 'storage.set', 'storage.delete',
     'socket.addActivity', 'socket.removeActivity', 'socket.setStatus'
 ]);
-const confirmedMethods = new Map();
-const projectScopes = new Set();
+const confirmedMethods = new Map<string, Spec>();
+const projectScopes = new Set<string>();
 
-const registerSpec = spec => {
+const registerSpec = (spec: Spec) => {
     if (spec.scope) {
         projectScopes.add(spec.scope);
     }
-    if (spec.method) {
+    if ('method' in spec && spec.method) {
         projectMethods.add(spec.method);
         if (spec.sensitive) {
             confirmedMethods.set(spec.method, spec);
@@ -27,39 +92,40 @@ const registerSpec = spec => {
     }
 };
 
-const confirmLabel = method => {
+const confirmLabel = (method: string) => {
     const spec = confirmedMethods.get(method);
-    return typeof spec.confirm === 'string' ? spec.confirm : method;
+    return typeof spec?.confirm === 'string' ? spec.confirm : method;
 };
 
-const registerScope = (fullOpcode, scope) => {
+const registerScope = (fullOpcode: string, scope?: string) => {
     if (scope) {
         scopeByOpcode.set(fullOpcode, scope);
     }
 };
 
-const argFor = value => {
+const argFor = (value: string | number | Argument | undefined): Argument => {
     if (value && typeof value === 'object') {
         return value;
     }
     return {type: ArgumentType.STRING, defaultValue: typeof value === 'undefined' ? '' : value};
 };
 
-const buildBlocks = (extensionId, specs) => specs.map(spec => {
+const buildBlocks = (extensionId: string, specs: Entry[]) => specs.map((spec): Block | '---' |
+    {blockType: typeof BlockType.LABEL; text: string} => {
     if (spec === '---') {
         return '---';
     }
-    if (typeof spec.label === 'string' && !spec.opcode) {
+    if ('label' in spec) {
         return {blockType: BlockType.LABEL, text: spec.label};
     }
     registerScope(`${extensionId}_${spec.opcode}`, spec.scope);
     registerSpec(spec);
-    const block = {
+    const block: Block = {
         opcode: spec.opcode,
         blockType: spec.blockType || BlockType.REPORTER,
         text: spec.text,
         arguments: Object.fromEntries(
-            Object.entries(spec.args || {}).map(([name, value]) => [name, argFor(value)])
+            Object.entries<string | number | Argument>(spec.args || {}).map(([name, value]) => [name, argFor(value)])
         )
     };
     if (spec.isEdgeActivated) {
@@ -71,7 +137,7 @@ const buildBlocks = (extensionId, specs) => specs.map(spec => {
     return block;
 });
 
-const scopesUsedByProject = runtime => {
+const scopesUsedByProject = (runtime?: Project | null): string[] => {
     if (!runtime || !runtime.targets) {
         return [];
     }
@@ -84,7 +150,7 @@ const scopesUsedByProject = runtime => {
             runtime._roturScopesCache = null;
         });
     }
-    const scopes = new Set();
+    const scopes = new Set<string>();
     for (const target of runtime.targets) {
         const container = target.blocks && target.blocks._blocks;
         if (!container) {
@@ -106,19 +172,19 @@ const scopesUsedByProject = runtime => {
 
 const SDK_TOKEN_KEY = 'mw:rotur-sdk-token';
 
-const sameScopes = (a, b) => Array.isArray(a) && a.length === b.length &&
+const sameScopes = (a: unknown, b: string[]) => isList(a) && a.length === b.length &&
     [...a].sort().join(',') === [...b].sort().join(',');
 
 const readStoredToken = () => {
     try {
-        const stored = JSON.parse(localStorage.getItem(SDK_TOKEN_KEY) || 'null');
-        return stored && typeof stored.token === 'string' ? stored : null;
+        const stored: unknown = JSON.parse(localStorage.getItem(SDK_TOKEN_KEY) || 'null');
+        return isRecord(stored) && typeof stored.token === 'string' ? stored : null;
     } catch (_) {
         return null;
     }
 };
 
-const writeStoredToken = value => {
+const writeStoredToken = (value: StoredToken | null) => {
     try {
         if (value) {
             localStorage.setItem(SDK_TOKEN_KEY, JSON.stringify(value));
@@ -146,7 +212,7 @@ const PROJECT_SYSTEM_FIELDS = new Set([
 const ALLOWED_FIELDS = new Set(['next_billing', 'token_type', 'sys.email_verified', 'discord_verified']);
 const HIDDEN_PROFILE_FIELDS = new Set(['email', 'sexuality', 'identity', 'nationality', 'birthday', 'age',
     'relationship_status', 'timezone', 'language', 'favorite_website']);
-const METHOD_SECRET_FIELDS = {
+const METHOD_SECRET_FIELDS: Record<string, Set<string>> = {
     'gifts.mine': new Set(['code']),
     'gifts.get': new Set(['code']),
     'keys.get': new Set(['webhook']),
@@ -156,14 +222,14 @@ const METHOD_SECRET_FIELDS = {
     'items.selling': new Set(['private_data'])
 };
 
-const subscriptionSummary = value => (value && typeof value === 'object' && !Array.isArray(value) ? {
+const subscriptionSummary = (value: unknown) => (isRecord(value) && !isList(value) ? {
     active: value.active,
     tier: value.tier,
     next_billing: value.next_billing
 } : value);
 
-const tokenVariants = tokens => {
-    const variants = new Set();
+const tokenVariants = (tokens: Tokens) => {
+    const variants = new Set<string>();
     for (const token of tokens) {
         if (typeof token !== 'string' || token.length < 8) continue;
         variants.add(token);
@@ -172,16 +238,16 @@ const tokenVariants = tokens => {
     return [...variants];
 };
 
-const scrubString = (value, secrets) => (secrets.some(secret => value.includes(secret)) ? null : value);
+const scrubString = (value: string, secrets: string[]) => (secrets.some(secret => value.includes(secret)) ? null : value);
 
-const withoutSecrets = (value, rules, ancestors = new Set(), depth = 0) => {
+const withoutSecrets = (value: unknown, rules: Rules, ancestors = new Set<object>(), depth = 0): unknown => {
     if (typeof value === 'string') return scrubString(value, rules.secrets);
-    if (!value || typeof value !== 'object') return value;
+    if (!isRecord(value)) return value;
     if (value instanceof ArrayBuffer || ArrayBuffer.isView(value) || value instanceof Date) return value;
     if (ancestors.has(value)) return null;
     ancestors.add(value);
-    let clean;
-    if (Array.isArray(value)) {
+    let clean: unknown[] | Record<string, unknown>;
+    if (isList(value)) {
         clean = value.map(item => withoutSecrets(item, rules, ancestors, depth + 1));
     } else {
         clean = {};
@@ -207,24 +273,24 @@ const withoutSecrets = (value, rules, ancestors = new Set(), depth = 0) => {
     return clean;
 };
 
-const projectSafeResult = (method, result, tokens) => withoutSecrets(result, {
+const projectSafeResult = (method: string, result: unknown, tokens: Tokens) => withoutSecrets(result, {
     secrets: tokenVariants(tokens),
     account: method.startsWith('me.') || method.startsWith('profiles.'),
     fields: METHOD_SECRET_FIELDS[method] || null
 });
 
-const projectSafeError = (error, tokens) => {
-    const message = String((error && error.message) || error || 'The Rotur request failed');
-    const safe = new Error(scrubString(message, tokenVariants(tokens)) === null ?
+const projectSafeError = (error: unknown, tokens: Tokens) => {
+    const message = String((isRecord(error) && error.message) || error || 'The Rotur request failed');
+    const safe: Error & {status?: number} = new Error(scrubString(message, tokenVariants(tokens)) === null ?
         'The Rotur request failed' : message.slice(0, 300));
-    if (error && typeof error.status === 'number') safe.status = error.status;
+    if (isRecord(error) && typeof error.status === 'number') safe.status = error.status;
     return safe;
 };
 
-const createSdkHost = runtime => {
-    let clientPromise = null;
-    let extraScopes = [];
-    let cachedUser = {loggedIn: false};
+const createSdkHost = (runtime: Runtime): Required<Host> => {
+    let clientPromise: Promise<Client> | null = null;
+    let extraScopes: string[] = [];
+    let cachedUser: User = {loggedIn: false};
     const wantedScopes = () => [...new Set(extraScopes)];
     const projectLabel = () => String(
         (runtime && runtime.projectName) ||
@@ -239,11 +305,11 @@ const createSdkHost = runtime => {
                 const scopes = wantedScopes();
                 const system = systemName();
                 const stored = readStoredToken();
-                let rotur = null;
-                if (stored && stored.system === system && sameScopes(stored.scopes, scopes)) {
+                let rotur: Client | null = null;
+                if (stored && typeof stored.token === 'string' && stored.system === system && sameScopes(stored.scopes, scopes)) {
                     const candidate = new Rotur({token: stored.token});
                     const abilities = await candidate.me.abilities().catch(() => null);
-                    if (abilities && !abilities.error) {
+                    if (abilities && !('error' in abilities && abilities.error)) {
                         rotur = candidate;
                     } else {
                         writeStoredToken(null);
@@ -273,22 +339,23 @@ const createSdkHost = runtime => {
         }
         return clientPromise;
     };
-    const checkMethod = method => {
+    const checkMethod = (method: string) => {
         if (typeof method !== 'string' || !projectMethods.has(method)) {
             throw new Error(`Projects cannot call Rotur method: ${String(method).slice(0, 80)}`);
         }
     };
-    const resolveMethod = (rotur, method) => {
+    const resolveMethod = (rotur: Client, method: string) => {
         checkMethod(method);
         const [namespace, name] = method.split('.');
-        const ctx = rotur[namespace];
-        return {fn: ctx && ctx[name], ctx};
+        const ctx: unknown = isRecord(rotur) ? rotur[namespace] : undefined;
+        return {fn: isRecord(ctx) ? ctx[name] : undefined, ctx};
     };
     const resolveProjectId = () => {
         try {
             const params = new URLSearchParams(location.search);
             return params.get('platform_project') || params.get('project') ||
-                (typeof window !== 'undefined' && window.__MW_PROJECT_ID__) || '';
+                (typeof window !== 'undefined' && '__MW_PROJECT_ID__' in window &&
+                    typeof window.__MW_PROJECT_ID__ === 'string' && window.__MW_PROJECT_ID__) || '';
         } catch (_) {
             return '';
         }
@@ -310,7 +377,7 @@ const createSdkHost = runtime => {
             return '';
         },
         async ensureConsent (scopes) {
-            if (!Array.isArray(scopes) || !scopes.every(scope => projectScopes.has(scope))) {
+            if (!isList(scopes) || !scopes.every(scope => projectScopes.has(scope))) {
                 throw new Error('Projects cannot ask for that Rotur permission');
             }
             const known = wantedScopes();
@@ -324,10 +391,10 @@ const createSdkHost = runtime => {
         },
         async call (method, args) {
             checkMethod(method);
-            const list = Array.isArray(args) ? args : [];
+            const list = isList(args) ? args : [];
             const rotur = await getClient();
             const {fn, ctx} = resolveMethod(rotur, method);
-            if (typeof fn !== 'function') {
+            if (!isMethod(fn)) {
                 throw new Error(`Unknown Rotur method: ${method}`);
             }
             if (confirmedMethods.has(method) &&
@@ -337,7 +404,7 @@ const createSdkHost = runtime => {
                 throw new Error('You cancelled this Rotur action');
             }
             const tokenBefore = rotur.token;
-            let result;
+            let result: unknown;
             try {
                 result = await fn.apply(ctx, list);
             } catch (error) {
@@ -348,23 +415,23 @@ const createSdkHost = runtime => {
     };
 };
 
-const createParentBridgeHost = runtime => {
+const createParentBridgeHost = (runtime: Runtime): Required<Host> => {
     let nextId = 1;
-    let fallback = null;
+    let fallback: Required<Host> | null = null;
     const useFallback = () => {
         if (!fallback) {
             fallback = createSdkHost(runtime);
         }
         return fallback;
     };
-    const pending = new Map();
-    let cachedUser = {loggedIn: false};
+    const pending = new Map<number, Pending>();
+    let cachedUser: User = {loggedIn: false};
     let cachedProjectId = '';
     let cachedProjectName = '';
     let cachedProjectImage = '';
-    let markReady;
+    let markReady: (() => void) | null = null;
     let parentAlive = false;
-    const ready = new Promise(resolve => {
+    const ready = new Promise<void>(resolve => {
         markReady = resolve;
     });
     const settleReady = () => {
@@ -373,19 +440,19 @@ const createParentBridgeHost = runtime => {
             markReady = null;
         }
     };
-    const post = payload => window.parent.postMessage({type: 'mw:rotur', ...payload}, '*');
-    window.addEventListener('message', event => {
+    const post = (payload: {kind: 'hello'} | (BridgeRequest & {id: number})) => window.parent.postMessage({type: 'mw:rotur', ...payload}, '*');
+    window.addEventListener('message', (event: MessageEvent<unknown>) => {
         if (event.source !== window.parent) {
             return;
         }
-        const data = event.data;
-        if (!data) {
+        const data: unknown = event.data;
+        if (!isRecord(data)) {
             return;
         }
         if (data.type === 'mw:rotur-user') {
             parentAlive = true;
             settleReady();
-            cachedUser = data.user || {loggedIn: false};
+            cachedUser = isUser(data.user) ? data.user : {loggedIn: false};
             if (typeof data.projectId === 'string') {
                 cachedProjectId = data.projectId;
             }
@@ -397,7 +464,7 @@ const createParentBridgeHost = runtime => {
             }
             return;
         }
-        if (data.type !== 'mw:rotur-result') {
+        if (data.type !== 'mw:rotur-result' || typeof data.id !== 'number') {
             return;
         }
         const entry = pending.get(data.id);
@@ -408,12 +475,12 @@ const createParentBridgeHost = runtime => {
         if (data.ok) {
             entry.resolve(data.result);
         } else {
-            entry.reject(new Error(data.error || 'Rotur request failed'));
+            entry.reject(new Error(String(data.error || 'Rotur request failed')));
         }
     });
     post({kind: 'hello'});
     setTimeout(settleReady, 2000);
-    const request = payload => new Promise((resolve, reject) => {
+    const request = (payload: BridgeRequest) => new Promise<unknown>((resolve, reject) => {
         const id = nextId++;
         pending.set(id, {resolve, reject});
         post({id, ...payload});
@@ -442,7 +509,7 @@ const createParentBridgeHost = runtime => {
             if (!parentAlive) {
                 return useFallback().ensureConsent(scopes, meta);
             }
-            return request({kind: 'consent', scopes, meta});
+            return Boolean(await request({kind: 'consent', scopes, meta}));
         },
         async call (method, args, opts) {
             await ready;
@@ -454,16 +521,17 @@ const createParentBridgeHost = runtime => {
     };
 };
 
-const consentInflight = new WeakMap();
-const requestConsent = (host, scopes, meta) => {
+const consentInflight = new WeakMap<Host, Map<string, Promise<boolean>>>();
+const requestConsent = (host: Host, scopes: string[], meta: Consent) => {
     const key = JSON.stringify([...scopes].sort());
     let byScopes = consentInflight.get(host);
     if (!byScopes) {
-        byScopes = new Map();
+        byScopes = new Map<string, Promise<boolean>>();
         consentInflight.set(host, byScopes);
     }
-    if (byScopes.has(key)) {
-        return byScopes.get(key);
+    const existing = byScopes.get(key);
+    if (existing) {
+        return existing;
     }
     const promise = Promise.resolve().then(() => host.ensureConsent(scopes, meta));
     byScopes.set(key, promise);
@@ -472,11 +540,11 @@ const requestConsent = (host, scopes, meta) => {
     return promise;
 };
 
-const getHost = runtime => {
+const getHost = (runtime: Runtime) => {
     if (runtime._roturHostResolved) {
         return runtime._roturHostResolved;
     }
-    let host;
+    let host: Host;
     if (runtime.roturHost) {
         host = runtime.roturHost;
     } else if (typeof window !== 'undefined' && window.parent && window.parent !== window) {
@@ -489,15 +557,15 @@ const getHost = runtime => {
 };
 
 const SECRET_KEY = /^(password|token|auth|validator)$/i;
-const scrub = value => {
+const scrub = (value: unknown): unknown => {
     if (typeof value === 'string') {
         return /^rotur_/.test(value) ? '[redacted]' : value;
     }
-    if (Array.isArray(value)) {
+    if (isList(value)) {
         return value.map(scrub);
     }
-    if (value && typeof value === 'object') {
-        const out = {};
+    if (isRecord(value)) {
+        const out: Record<string, unknown> = {};
         for (const key of Object.keys(value)) {
             if (SECRET_KEY.test(key)) {
                 continue;
@@ -509,39 +577,40 @@ const scrub = value => {
     return value;
 };
 
-const run = async (extension, spec, args) => {
+const run = async (extension: {runtime: Runtime}, spec: Spec, args: Args): Promise<unknown> => {
     // A removed block answers its fixed value without reaching Rotur.
-    if (Object.prototype.hasOwnProperty.call(spec, 'removed')) {
+    if ('removed' in spec) {
         return spec.removed;
     }
     const runtime = extension.runtime;
     const host = getHost(runtime);
 
-    if ((spec.local === 'loggedIn' || spec.local === 'username' || spec.local === 'id') &&
+    const local = 'local' in spec ? spec.local : undefined;
+    if ((local === 'loggedIn' || local === 'username' || local === 'id') &&
         typeof host.whenReady === 'function') {
         await host.whenReady();
     }
 
-    if (spec.local === 'loggedIn') {
+    if (local === 'loggedIn') {
         return Boolean(host.getUser().loggedIn);
     }
-    if (spec.local === 'username') {
+    if (local === 'username') {
         return host.getUser().username || '';
     }
-    if (spec.local === 'id') {
+    if (local === 'id') {
         return host.getUser().id || '';
     }
-    if (spec.local === 'permissions' || spec.local === 'allows') {
+    if (local === 'permissions' || local === 'allows') {
         const abilities = await host.call('me.abilities', []);
-        const granted = abilities && abilities.token_type === 'main' ?
+        const granted = isRecord(abilities) && abilities.token_type === 'main' ?
             ['full'] :
-            ((abilities && abilities.permissions) || []);
-        if (spec.local === 'permissions') {
+            (isRecord(abilities) && isList(abilities.permissions) ? abilities.permissions : []);
+        if (local === 'permissions') {
             return JSON.stringify(granted);
         }
         return granted.includes('full') || granted.includes(args.SCOPE);
     }
-    if (spec.local === 'request') {
+    if (local === 'request') {
         const requested = String(args.SCOPES || '').split(/[\s,]+/)
             .filter(Boolean);
         return Boolean(await requestConsent(host, requested, {name: runtime.projectName || ''}));
@@ -557,7 +626,7 @@ const run = async (extension, spec, args) => {
         throw new Error('Rotur access was not granted for this project');
     }
 
-    if (spec.storage) {
+    if ('storage' in spec) {
         const pid = (host.projectId && host.projectId()) || 'mistwarp';
         if (spec.storage === 'set') {
             await host.call('storage.set', [pid, args.KEY, args.VALUE], {});
@@ -568,7 +637,7 @@ const run = async (extension, spec, args) => {
             return '';
         }
         const bag = await host.call('storage.get', [pid], {});
-        const data = (bag && bag.data) || {};
+        const data = isRecord(bag) && isRecord(bag.data) ? bag.data : {};
         if (spec.storage === 'has') {
             return Object.prototype.hasOwnProperty.call(data, args.KEY);
         }
@@ -580,7 +649,7 @@ const run = async (extension, spec, args) => {
             (typeof value === 'object' ? JSON.stringify(value) : value));
     }
 
-    if (spec.activity) {
+    if ('activity' in spec) {
         const pid = (host.projectId && host.projectId()) || '';
         const activityId = pid || 'mistwarp-project';
         if (spec.activity === 'clear') {
@@ -594,7 +663,8 @@ const run = async (extension, spec, args) => {
             runtime.projectName || 'a MistWarp project';
         const verb = String(args.VERB || 'Playing').trim() || 'Playing';
         const image = args.IMAGE || (host.projectImage && host.projectImage()) || '';
-        const activity = {
+        const activity: {id: string; title: string; status: string; url: string; application: {name: string; url: string};
+            start_time: number; image?: string | number} = {
             id: activityId,
             title: `${verb} on MistWarp`,
             status: args.DETAILS ? `${name} · ${args.DETAILS}` : name,
@@ -609,14 +679,15 @@ const run = async (extension, spec, args) => {
         return '';
     }
 
+    if (!('method' in spec)) throw new Error('Missing Rotur method');
     const mapped = spec.map ? spec.map(args) : Object.values(args);
     const result = await host.call(spec.method, mapped, {
         sensitive: Boolean(spec.sensitive),
         label: typeof spec.confirm === 'string' ? spec.confirm : spec.method,
         confirmation: typeof spec.confirm === 'function' ? spec.confirm(args) : null
     });
-    if (result && typeof result === 'object' && result.error) {
-        throw new Error(result.error);
+    if (isRecord(result) && result.error) {
+        throw new Error(String(result.error));
     }
     const safe = scrub(spec.result ? spec.result(result, args) : result);
     if (typeof safe === 'undefined' || safe === null) {
@@ -628,15 +699,27 @@ const run = async (extension, spec, args) => {
     return safe;
 };
 
-const defineExtension = (extensionId, config, specs) => {
+type Base = {
+    runtime: Runtime;
+    getInfo (): Config & {id: string; blocks: ReturnType<typeof buildBlocks>};
+};
+type Extension<Entries extends Entry[]> = Base & {
+    [S in Extract<Entries[number], Spec> as S['opcode']]:
+        (args: S extends {args: infer A} ? Record<keyof A, string | number> : Args) => Promise<unknown>;
+};
+function defineExtension<const Entries extends Entry[]> (extensionId: string, config: Config, specs: Entries):
+    new (runtime: Runtime) => Extension<Entries>;
+function defineExtension (extensionId: string, config: Config, specs: Entry[]): new (runtime: Runtime) => Base {
     class RoturExtension {
-        constructor (runtime) {
+        runtime: Runtime;
+        [opcode: string]: Runtime | Base['getInfo'] | ((args: Args) => Promise<unknown>);
+        constructor (runtime: Runtime) {
             this.runtime = runtime;
             for (const spec of specs) {
-                if (spec === '---' || !spec.opcode) {
+                if (spec === '---' || !('opcode' in spec) || !spec.opcode) {
                     continue;
                 }
-                this[spec.opcode] = args => run(this, spec, args);
+                this[spec.opcode] = (args: Args) => run(this, spec, args);
             }
         }
         getInfo () {
@@ -652,9 +735,9 @@ const defineExtension = (extensionId, config, specs) => {
         }
     }
     return RoturExtension;
-};
+}
 
-module.exports = {
+export = {
     defineExtension,
     scopesUsedByProject,
     scopeByOpcode,
