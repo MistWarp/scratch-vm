@@ -81,8 +81,9 @@ const reuseCompressedAsset = (file: ZipFile, data: unknown) => {
     if (!cached) {
         rememberCompression(file, data);
     } else if (compressedPrototype) {
-        const createObject: (prototype: object) => object = Object.create;
-        file._data = Object.assign(createObject(compressedPrototype), cached);
+        const target: unknown = Object.create(compressedPrototype);
+        if (!target || typeof target !== 'object') throw new TypeError('Expected a compressed object');
+        file._data = Object.assign(target, cached);
         file._dataBinary = true;
     }
 };

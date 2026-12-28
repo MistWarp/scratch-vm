@@ -1,3 +1,4 @@
+const isUnknownArray: (value: unknown) => value is unknown[] = Array.isArray;
 import zipReader = require('./read-zip-entry');
 import schemas = require('./validator-schemas');
 
@@ -156,7 +157,7 @@ const tryConvertScsf = function (content: string) {
     }
     try {
         const parsed: unknown = JSON.parse(content);
-        const Reader = Array.isArray(parsed) && getScsfReader();
+        const Reader = isUnknownArray(parsed) && getScsfReader();
         if (Reader) {
             const reader = new Reader();
             const project = reader.readProject(parsed);

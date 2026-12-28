@@ -1,3 +1,4 @@
+const isUnknownArray: (value: unknown) => value is unknown[] = Array.isArray;
 import type Comment = require('../engine/comment');
 import type MonitorRecord = require('../engine/monitor-record');
 import reserved = require('./reserved-comments');
@@ -114,7 +115,7 @@ const stableStringify = (value: unknown): string => {
         const json = JSON.stringify(value);
         return typeof json === 'undefined' ? 'null' : json;
     }
-    if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+    if (isUnknownArray(value)) return `[${value.map(stableStringify).join(',')}]`;
     const record = value as Record<string, unknown>;
     const keys = Object.keys(value).filter(key => typeof record[key] !== 'undefined' &&
         typeof record[key] !== 'function')
@@ -198,8 +199,10 @@ const collectSubtree = (blocks: Blocks, rootId: string, into: Blocks) => {
     return into;
 };
 
-const parseBlockCopy: (text: string) => Block = JSON.parse;
-const copyBlock = (block: Block): Block => parseBlockCopy(JSON.stringify(block));
+const copyBlock = (block: Block): Block => {
+    const copy: unknown = JSON.parse(JSON.stringify(block));
+    return copy as Block;
+};
 
 const serializeComment = (comment: Comment) => ({
     blockId: comment.blockId || null,

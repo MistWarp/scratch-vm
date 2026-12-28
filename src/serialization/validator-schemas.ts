@@ -26,8 +26,8 @@ let sb3Definitions: Definitions | null = null;
 const getSb3Definitions = () => {
     if (!sb3Definitions) {
         // Copy so that removing the list item type does not change scratch-parser's own copy.
-        const parseCopy: (text: string) => Definitions = JSON.parse;
-        sb3Definitions = parseCopy(JSON.stringify(require('scratch-parser/lib/sb3_definitions.json')));
+        const copy: unknown = JSON.parse(JSON.stringify(require('scratch-parser/lib/sb3_definitions.json')));
+        sb3Definitions = copy as Definitions;
         const list = sb3Definitions.definitions && sb3Definitions.definitions.list;
         if (list && Array.isArray(list.items) && list.items[1]) {
             delete list.items[1].items;
