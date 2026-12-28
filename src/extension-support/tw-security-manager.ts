@@ -27,13 +27,16 @@
  * };
  * ```
  */
+type Mode = 'worker' | 'iframe' | 'unsandboxed';
+type Decision<T> = T | Promise<T>;
+type ProjectOptions = {wholeProject: boolean};
 class SecurityManager {
     /**
      * Determine the typeof sandbox to use for a certain custom extension.
      * @param {string} extensionURL The URL of the custom extension.
      * @returns {'worker'|'iframe'|'unsandboxed'|Promise<'worker'|'iframe'|'unsandboxed'>}
      */
-    getSandboxMode (extensionURL, options) {
+    getSandboxMode (extensionURL: string, options?: {pinned?: boolean}): Decision<Mode> {
         // Default to worker for Scratch compatibility
         return Promise.resolve('worker');
     }
@@ -45,20 +48,20 @@ class SecurityManager {
      * @param {string} extensionURL The URL of the custom extension.
      * @returns {Promise<boolean>|boolean}
      */
-    canLoadExtensionFromProject (extensionURL) {
+    canLoadExtensionFromProject (extensionURL: string, options: ProjectOptions | undefined = undefined): Decision<boolean> {
         // Default to false for security
         return Promise.resolve(false);
     }
 
-    canKeepExtension (extensionURL, options) {
+    canKeepExtension (extensionURL: string, options?: ProjectOptions): Decision<boolean> {
         return Promise.resolve(true);
     }
 
-    canCreateUnsandboxedExtension () {
+    canCreateUnsandboxedExtension (): Decision<boolean> {
         return Promise.resolve(true);
     }
 
-    canRunUnsandboxedFromFile (fileName, source, extensionId) {
+    canRunUnsandboxedFromFile (fileName: string, source: string, extensionId: string): Decision<boolean> {
         return Promise.resolve(false);
     }
 
@@ -67,7 +70,7 @@ class SecurityManager {
      * @param {*} extensionURL The URL requested to be loaded.
      * @returns {Promise<string>|string} The URL to actually load.
      */
-    rewriteExtensionURL (extensionURL) {
+    rewriteExtensionURL (extensionURL: string): Decision<string> {
         return Promise.resolve(extensionURL);
     }
 
@@ -79,7 +82,7 @@ class SecurityManager {
      * @param {string} resourceURL
      * @returns {Promise<boolean>|boolean}
      */
-    canFetch (resourceURL) {
+    canFetch (resourceURL: string): Decision<boolean> {
         // By default, allow any requests.
         return Promise.resolve(true);
     }
@@ -91,7 +94,7 @@ class SecurityManager {
      * @param {string} websiteURL
      * @returns {Promise<boolean>|boolean}
      */
-    canOpenWindow (websiteURL) {
+    canOpenWindow (websiteURL: string): Decision<boolean> {
         // By default, allow all.
         return Promise.resolve(true);
     }
@@ -104,7 +107,7 @@ class SecurityManager {
      * @param {string} websiteURL
      * @returns {Promise<boolean>|boolean}
      */
-    canRedirect (websiteURL) {
+    canRedirect (websiteURL: string): Decision<boolean> {
         // By default, allow all.
         return Promise.resolve(true);
     }
@@ -115,7 +118,7 @@ class SecurityManager {
      * Note that, even if this returns true, success is not guaranteed.
      * @returns {Promise<boolean>|boolean}
      */
-    canRecordAudio () {
+    canRecordAudio (): Decision<boolean> {
         return Promise.resolve(true);
     }
 
@@ -124,7 +127,7 @@ class SecurityManager {
      * Note that, even if this returns true, success is not guaranteed.
      * @returns {Promise<boolean>|boolean}
      */
-    canRecordVideo () {
+    canRecordVideo (): Decision<boolean> {
         return Promise.resolve(true);
     }
 
@@ -134,7 +137,7 @@ class SecurityManager {
      * Note that, even if this returns true, success is not guaranteed.
      * @returns {Promise<boolean>|boolean}
      */
-    canReadClipboard () {
+    canReadClipboard (): Decision<boolean> {
         return Promise.resolve(true);
     }
 
@@ -143,7 +146,7 @@ class SecurityManager {
      * Note that, even if this returns true, success is not guaranteed.
      * @returns {Promise<boolean>|boolean}
      */
-    canNotify () {
+    canNotify (): Decision<boolean> {
         return Promise.resolve(true);
     }
 
@@ -152,7 +155,7 @@ class SecurityManager {
      * and other techniques. Note that, even if this returns true, success is not guaranteed.
      * @returns {Promise<boolean>|boolean}
      */
-    canGeolocate () {
+    canGeolocate (): Decision<boolean> {
         return Promise.resolve(true);
     }
 
@@ -161,7 +164,7 @@ class SecurityManager {
      * @param {string} documentURL The URL of the embed.
      * @returns {Promise<boolean>|boolean}
      */
-    canEmbed (documentURL) {
+    canEmbed (documentURL: string): Decision<boolean> {
         return Promise.resolve(true);
     }
 
@@ -171,9 +174,9 @@ class SecurityManager {
      * @param {string} name The name of the file
      * @returns {Promise<boolean>|boolean}
      */
-    canDownload (resourceURL, name) {
+    canDownload (resourceURL: string, name: string): Decision<boolean> {
         return Promise.resolve(true);
     }
 }
 
-module.exports = SecurityManager;
+export = SecurityManager;

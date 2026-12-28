@@ -1,8 +1,8 @@
-const ScratchCommon = require('./tw-extension-api-common');
-const AsyncLimiter = require('../util/async-limiter');
-const createTranslate = require('./tw-l10n');
-const staticFetch = require('../util/tw-static-fetch');
-const VirtualMachineEvents = require('../virtual-machine-events');
+import ScratchCommon = require('./tw-extension-api-common');
+import AsyncLimiter = require('../util/async-limiter');
+import createTranslate = require('./tw-l10n');
+import staticFetch = require('../util/tw-static-fetch');
+import VirtualMachineEvents = require('../virtual-machine-events');
 
 /* eslint-disable require-await */
 
@@ -11,7 +11,50 @@ const VirtualMachineEvents = require('../virtual-machine-events');
  * @param {string} url
  * @returns {URL|null}
  */
-const parseURL = url => {
+import type SecurityManager = require('./tw-security-manager');
+import type {ExtensionMetadata} from './extension-metadata';
+interface Extension {
+    getInfo (): ExtensionMetadata;
+}
+type Extensions = Extension[] & {script?: {names: string[]; lineOffset: number}};
+type VM = NonNullable<Parameters<typeof createTranslate>[0]> & {
+    runtime: {renderer: unknown};
+    securityManager: SecurityManager;
+    emit? (event: typeof VirtualMachineEvents.CREATE_UNSANDBOXED_EXTENSION_API, api: API): void;
+};
+type API = typeof ScratchCommon & {
+    vm: VM;
+    renderer: unknown;
+    extensions: {isMistWarp: true; unsandboxed: true; register (extension: Extension): void};
+    translate: ReturnType<typeof createTranslate>;
+    canFetch (url: string | URL): Promise<boolean>;
+    canOpenWindow (url: string): Promise<boolean>;
+    canRedirect (url: string): Promise<boolean>;
+    canRecordAudio (): Promise<boolean>;
+    canRecordVideo (): Promise<boolean>;
+    canReadClipboard (): Promise<boolean>;
+    canNotify (): Promise<boolean>;
+    canGeolocate (): Promise<boolean>;
+    canEmbed (url: string): Promise<boolean>;
+    canDownload (url: string, name: string): Promise<boolean>;
+    fetch (url: RequestInfo | URL, options?: RequestInit): Promise<Response>;
+    download (url: string, file: string): Promise<void>;
+    openWindow (url: string, features?: string): Promise<Window | null>;
+    redirect (url: string): Promise<void>;
+};
+declare const global: {
+    Scratch?: API;
+    ScratchExtensions?: {register (name: string, descriptor: object, extension: Extension): void};
+};
+interface ScriptError extends Error {
+    url?: string;
+    type?: 'script-load-error' | 'syntax-error' | 'script-error' | 'registration-error' |
+        'registration-timeout' | 'overall-timeout';
+    line?: number | null;
+    column?: number | null;
+    event?: Event | string;
+}
+const parseURL = (url: string | URL) => {
     try {
         return new URL(url, location.href);
     } catch (e) {
@@ -25,147 +68,148 @@ const parseURL = url => {
  * @param {Function} [onRegister] Called synchronously each time the extension registers.
  * @returns {Promise<object[]>} Resolves with a list of extension objects when Scratch.extensions.register is called.
  */
-const setupUnsandboxedExtensionAPI = (vm, onRegister) => new Promise(resolve => {
-    const extensionObjects = [];
-    const register = extensionObject => {
+const setupUnsandboxedExtensionAPI = (vm: VM, onRegister?: () => void) => new Promise<Extensions>(resolve => {
+    const extensionObjects: Extensions = [];
+    const register = (extensionObject: Extension) => {
         if (onRegister) onRegister();
         extensionObjects.push(extensionObject);
         resolve(extensionObjects);
     };
 
     // Create a new copy of global.Scratch for each extension
-    const Scratch = Object.assign({}, global.Scratch || {}, ScratchCommon);
-    Scratch.extensions = {
-        isMistWarp: true,
-        unsandboxed: true,
-        register
-    };
-    Scratch.vm = vm;
-    Scratch.renderer = vm.runtime.renderer;
+    const Scratch: API = Object.assign({}, global.Scratch || {}, ScratchCommon, {
+        extensions: {
+            isMistWarp: true,
+            unsandboxed: true,
+            register
+        },
+        vm: vm,
+        renderer: vm.runtime.renderer,
 
-    Scratch.canFetch = async url => {
-        const parsed = parseURL(url);
-        if (!parsed) {
-            return false;
-        }
-        // Always allow protocols that don't involve a remote request.
-        if (parsed.protocol === 'blob:' || parsed.protocol === 'data:') {
-            return true;
-        }
-        return vm.securityManager.canFetch(parsed.href);
-    };
+        canFetch: async url => {
+            const parsed = parseURL(url);
+            if (!parsed) {
+                return false;
+            }
+            // Always allow protocols that don't involve a remote request.
+            if (parsed.protocol === 'blob:' || parsed.protocol === 'data:') {
+                return true;
+            }
+            return vm.securityManager.canFetch(parsed.href);
+        },
 
-    Scratch.canOpenWindow = async url => {
-        const parsed = parseURL(url);
-        if (!parsed) {
-            return false;
-        }
-        // Always reject protocols that would allow code execution.
-        // eslint-disable-next-line no-script-url
-        if (parsed.protocol === 'javascript:') {
-            return false;
-        }
-        return vm.securityManager.canOpenWindow(parsed.href);
-    };
+        canOpenWindow: async url => {
+            const parsed = parseURL(url);
+            if (!parsed) {
+                return false;
+            }
+            // Always reject protocols that would allow code execution.
+            // eslint-disable-next-line no-script-url
+            if (parsed.protocol === 'javascript:') {
+                return false;
+            }
+            return vm.securityManager.canOpenWindow(parsed.href);
+        },
 
-    Scratch.canRedirect = async url => {
-        const parsed = parseURL(url);
-        if (!parsed) {
-            return false;
-        }
-        // Always reject protocols that would allow code execution.
-        // eslint-disable-next-line no-script-url
-        if (parsed.protocol === 'javascript:') {
-            return false;
-        }
-        return vm.securityManager.canRedirect(parsed.href);
-    };
+        canRedirect: async url => {
+            const parsed = parseURL(url);
+            if (!parsed) {
+                return false;
+            }
+            // Always reject protocols that would allow code execution.
+            // eslint-disable-next-line no-script-url
+            if (parsed.protocol === 'javascript:') {
+                return false;
+            }
+            return vm.securityManager.canRedirect(parsed.href);
+        },
 
-    Scratch.canRecordAudio = async () => vm.securityManager.canRecordAudio();
+        canRecordAudio: async () => vm.securityManager.canRecordAudio(),
 
-    Scratch.canRecordVideo = async () => vm.securityManager.canRecordVideo();
+        canRecordVideo: async () => vm.securityManager.canRecordVideo(),
 
-    Scratch.canReadClipboard = async () => vm.securityManager.canReadClipboard();
+        canReadClipboard: async () => vm.securityManager.canReadClipboard(),
 
-    Scratch.canNotify = async () => vm.securityManager.canNotify();
+        canNotify: async () => vm.securityManager.canNotify(),
 
-    Scratch.canGeolocate = async () => vm.securityManager.canGeolocate();
+        canGeolocate: async () => vm.securityManager.canGeolocate(),
 
-    Scratch.canEmbed = async url => {
-        const parsed = parseURL(url);
-        if (!parsed) {
-            return false;
-        }
-        // eslint-disable-next-line no-script-url
-        if (parsed.protocol === 'javascript:') {
-            return false;
-        }
-        return vm.securityManager.canEmbed(parsed.href);
-    };
+        canEmbed: async url => {
+            const parsed = parseURL(url);
+            if (!parsed) {
+                return false;
+            }
+            // eslint-disable-next-line no-script-url
+            if (parsed.protocol === 'javascript:') {
+                return false;
+            }
+            return vm.securityManager.canEmbed(parsed.href);
+        },
 
-    Scratch.canDownload = async (url, name) => {
-        const parsed = parseURL(url);
-        if (!parsed) {
-            return false;
-        }
-        // Always reject protocols that would allow code execution.
-        // eslint-disable-next-line no-script-url
-        if (parsed.protocol === 'javascript:') {
-            return false;
-        }
-        return vm.securityManager.canDownload(url, name);
-    };
+        canDownload: async (url, name) => {
+            const parsed = parseURL(url);
+            if (!parsed) {
+                return false;
+            }
+            // Always reject protocols that would allow code execution.
+            // eslint-disable-next-line no-script-url
+            if (parsed.protocol === 'javascript:') {
+                return false;
+            }
+            return vm.securityManager.canDownload(url, name);
+        },
 
-    Scratch.fetch = async (url, fetchOptions) => {
-        const actualURL = url instanceof Request ? url.url : url;
+        fetch: async (url, fetchOptions) => {
+            const actualURL = url instanceof Request ? url.url : url;
 
-        const staticFetchResult = staticFetch(url);
-        if (staticFetchResult) {
-            return staticFetchResult;
-        }
+            const staticFetchResult = typeof url === 'string' ? staticFetch(url) : null;
+            if (staticFetchResult) {
+                return staticFetchResult;
+            }
 
-        if (!await Scratch.canFetch(actualURL)) {
-            throw new Error(`Permission to fetch ${actualURL} rejected.`);
-        }
-        return fetch(url, fetchOptions);
-    };
+            if (!await Scratch.canFetch(actualURL)) {
+                throw new Error(`Permission to fetch ${actualURL} rejected.`);
+            }
+            return fetch(url, fetchOptions);
+        },
 
-    Scratch.download = async (url, file) => {
-        if (!await Scratch.canDownload(url, file)) {
-            throw new Error(`Permission to download ${file} rejected.`);
-        }
+        download: async (url, file) => {
+            if (!await Scratch.canDownload(url, file)) {
+                throw new Error(`Permission to download ${file} rejected.`);
+            }
 
-        // Initiate a download in a browser-compatible way.
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = file;
-        document.body.appendChild(link);
-        link.click();
-        if (typeof link.remove === 'function') {
-            link.remove();
-        } else if (link.parentNode && typeof link.parentNode.removeChild === 'function') {
-            link.parentNode.removeChild(link);
-        }
-    };
+            // Initiate a download in a browser-compatible way.
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = file;
+            document.body.appendChild(link);
+            link.click();
+            if (typeof link.remove === 'function') {
+                link.remove();
+            } else if (link.parentNode && typeof link.parentNode.removeChild === 'function') {
+                link.parentNode.removeChild(link);
+            }
+        },
 
-    Scratch.openWindow = async (url, features) => {
-        if (!await Scratch.canOpenWindow(url)) {
-            throw new Error(`Permission to open tab ${url} rejected.`);
-        }
-        // Use noreferrer to prevent new tab from accessing `window.opener`
-        const baseFeatures = 'noreferrer';
-        features = features ? `${baseFeatures},${features}` : baseFeatures;
-        return window.open(url, '_blank', features);
-    };
+        openWindow: async (url, features) => {
+            if (!await Scratch.canOpenWindow(url)) {
+                throw new Error(`Permission to open tab ${url} rejected.`);
+            }
+            // Use noreferrer to prevent new tab from accessing `window.opener`
+            const baseFeatures = 'noreferrer';
+            features = features ? `${baseFeatures},${features}` : baseFeatures;
+            return window.open(url, '_blank', features);
+        },
 
-    Scratch.redirect = async url => {
-        if (!await Scratch.canRedirect(url)) {
-            throw new Error(`Permission to redirect to ${url} rejected.`);
-        }
-        location.href = url;
-    };
+        redirect: async url => {
+            if (!await Scratch.canRedirect(url)) {
+                throw new Error(`Permission to redirect to ${url} rejected.`);
+            }
+            location.href = url;
+        },
 
-    Scratch.translate = createTranslate(vm);
+        translate: createTranslate(vm)
+    } satisfies Omit<API, keyof typeof ScratchCommon>);
 
     // Allow VM users to extend the API surface for unsandboxed extensions.
     // This is used by tests and by embedding environments.
@@ -208,9 +252,9 @@ const REDECLARATION = /already been declared|redeclaration of|declare .* twice|c
 
 let scriptCounter = 0;
 
-const percentDecodeToBytes = text => {
+const percentDecodeToBytes = (text: string) => {
     const encoder = new TextEncoder();
-    const bytes = [];
+    const bytes: number[] = [];
     let i = 0;
     while (i < text.length) {
         if (text[i] === '%' && /^[0-9a-f]{2}$/i.test(text.slice(i + 1, i + 3))) {
@@ -226,7 +270,7 @@ const percentDecodeToBytes = text => {
     return Uint8Array.from(bytes);
 };
 
-const decodeDataURL = url => {
+const decodeDataURL = (url: string) => {
     const comma = url.indexOf(',');
     const header = url.slice(5, comma);
     const body = url.slice(comma + 1);
@@ -258,15 +302,15 @@ const getErrorWindow = () => (
     typeof window !== 'undefined' && window && typeof window.addEventListener === 'function' ? window : null
 );
 
-const runExtensionScript = (src, names, lineOffset, extensionURL, vm) => new Promise((resolve, reject) => {
+const runExtensionScript = (src: string, names: string[], lineOffset: number,
+    extensionURL: string, vm: VM) => new Promise<Extensions>((resolve, reject) => {
     let isResolved = false;
-    let registrationTimeout = null;
-    let overallTimeout = null;
+    let registrationTimeout: ReturnType<typeof setTimeout> | undefined;
+    let overallTimeout: ReturnType<typeof setTimeout> | undefined;
     const errorWindow = getErrorWindow();
 
-    let onWindowError = null;
     let registered = false;
-    const settle = (fn, arg) => {
+    const settle = <T>(fn: (value: T) => void, arg: T) => {
         if (isResolved) return;
         isResolved = true;
         clearTimeout(registrationTimeout);
@@ -275,13 +319,14 @@ const runExtensionScript = (src, names, lineOffset, extensionURL, vm) => new Pro
         fn(arg);
     };
 
-    onWindowError = event => {
+    const onWindowError = (event: ErrorEvent) => {
         if (!event || !names.includes(event.filename)) return;
+        const cause: unknown = event.error;
         if (registered) {
-            console.error(`Extension ${extensionURL} threw after registering:`, event.error || event.message);
+            console.error(`Extension ${extensionURL} threw after registering:`, cause || event.message);
             return;
         }
-        const error = event.error instanceof Error ? event.error : new Error(event.message);
+        const error: ScriptError = cause instanceof Error ? cause : new Error(event.message);
         const isSyntax = error.name === 'SyntaxError' || /SyntaxError/.test(event.message || '');
         error.url = extensionURL;
         error.type = isSyntax ? 'syntax-error' : 'script-error';
@@ -296,7 +341,8 @@ const runExtensionScript = (src, names, lineOffset, extensionURL, vm) => new Pro
         registered = true;
     })
         .then(extensionObjects => settle(resolve, extensionObjects))
-        .catch(error => {
+        .catch((cause: unknown) => {
+            const error: ScriptError = cause instanceof Error ? cause : new Error(String(cause));
             error.url = extensionURL;
             error.type = 'registration-error';
             settle(reject, error);
@@ -312,7 +358,7 @@ const runExtensionScript = (src, names, lineOffset, extensionURL, vm) => new Pro
     }
 
     script.onerror = event => {
-        const error = new Error(`Failed to load extension script from ${extensionURL}`);
+        const error: ScriptError = new Error(`Failed to load extension script from ${extensionURL}`);
         error.url = extensionURL;
         error.event = event;
         error.type = 'script-load-error';
@@ -329,7 +375,7 @@ const runExtensionScript = (src, names, lineOffset, extensionURL, vm) => new Pro
     script.onload = () => {
         if (isResolved) return;
         registrationTimeout = setTimeout(() => {
-            const error = new Error(`Extension did not register within timeout period`);
+            const error: ScriptError = new Error(`Extension did not register within timeout period`);
             error.url = extensionURL;
             error.type = 'registration-timeout';
             console.error(`Extension registration timeout for ${extensionURL}:`, error);
@@ -339,7 +385,7 @@ const runExtensionScript = (src, names, lineOffset, extensionURL, vm) => new Pro
 
     // Catch scripts that never load or execute at all.
     overallTimeout = setTimeout(() => {
-        const error = new Error(`Overall timeout loading extension script from ${extensionURL}`);
+        const error: ScriptError = new Error(`Overall timeout loading extension script from ${extensionURL}`);
         error.url = extensionURL;
         error.type = 'overall-timeout';
         console.error(`Overall timeout loading unsandboxed script ${extensionURL}`);
@@ -353,12 +399,12 @@ const runExtensionScript = (src, names, lineOffset, extensionURL, vm) => new Pro
         teardownUnsandboxedExtensionAPI();
         return objects;
     })
-    .catch(error => {
+    .catch((error: unknown) => {
         teardownUnsandboxedExtensionAPI();
         throw error;
     });
 
-const runExtensionSource = (source, wrap, extensionURL, vm) => {
+const runExtensionSource = (source: string, wrap: boolean, extensionURL: string, vm: VM) => {
     const name = `mistwarp-extension:///${++scriptCounter}.js`;
     let body = source;
     if (wrap) {
@@ -383,7 +429,7 @@ const runExtensionSource = (source, wrap, extensionURL, vm) => {
  * @param {string} [source] The extension's source text, if already known.
  * @returns {Promise<object[]>} Resolves with a list of extension objects if the extension was loaded successfully.
  */
-const loadUnsandboxedExtension = async (extensionURL, vm, source) => {
+const loadUnsandboxedExtension = async (extensionURL: string, vm: VM, source?: string) => {
     if (typeof source !== 'string' && extensionURL.startsWith('data:')) {
         source = decodeDataURL(extensionURL);
     }
@@ -395,14 +441,14 @@ const loadUnsandboxedExtension = async (extensionURL, vm, source) => {
     try {
         return await runExtensionSource(source, false, extensionURL, vm);
     } catch (error) {
-        if (error.type === 'syntax-error' && REDECLARATION.test(error.message)) {
+        if (error instanceof Error && 'type' in error && error.type === 'syntax-error' && REDECLARATION.test(error.message)) {
             return runExtensionSource(source, true, extensionURL, vm);
         }
         throw error;
     }
 };
 
-const prefetchExtensionScript = extensionURL => {
+const prefetchExtensionScript = (extensionURL: string) => {
     if (typeof document === 'undefined') {
         return;
     }
@@ -424,12 +470,12 @@ const prefetchExtensionScript = extensionURL => {
 // only let one extension register at a time. The script download is started up front (in
 // parallel across extensions) so only the registration step is serialized.
 const limiter = new AsyncLimiter(loadUnsandboxedExtension, 1);
-const load = (extensionURL, vm, source) => {
+const load = (extensionURL: string, vm: VM, source?: string) => {
     if (typeof source !== 'string') prefetchExtensionScript(extensionURL);
     return limiter.do(extensionURL, vm, source);
 };
 
-module.exports = {
+export = {
     setupUnsandboxedExtensionAPI,
     decodeDataURL,
     load
