@@ -30,7 +30,7 @@ class AsyncLimiter<Args extends unknown[], Result> {
                 this._current--;
                 this._startNext();
             })
-            .catch(error => {
+            .catch((error: unknown) => {
                 reject(error);
                 this._current--;
                 this._startNext();
