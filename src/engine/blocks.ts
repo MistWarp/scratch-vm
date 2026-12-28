@@ -1622,6 +1622,7 @@ declare namespace Blocks {
         id: string; opcode: string; inputs: Record<string, {name: string; block: string | null; shadow: string | null}>;
         fields: Record<string, Field>; next: string | null; parent: string | null; topLevel: boolean; shadow: boolean;
         comment?: string; x?: string | number; y?: string | number; mutation?: Mutation; booleanToggle?: boolean;
+        obscuredHeadShadows?: (string | null)[];
         isMonitored?: boolean; targetId?: string | null;
     }
 }

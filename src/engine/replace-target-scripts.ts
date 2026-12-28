@@ -1,11 +1,90 @@
-const Variable = require('./variable');
-const Comment = require('./comment');
-const MonitorRecord = require('./monitor-record');
-const {isReservedComment, isMapComment, collectSubtree} = require('../serialization/fractch-context');
+import Variable = require('./variable');
+import Comment = require('./comment');
+import MonitorRecord = require('./monitor-record');
+import context = require('../serialization/fractch-context');
+const {isReservedComment, isMapComment, collectSubtree} = context;
+import type Target = require('../sprites/rendered-target');
+import type Blocks = require('./blocks');
+import type Thread = require('./thread');
+import type Frame = require('./frame');
+type Block = Blocks.Data;
+type Workspace = Record<string, Block>;
+type Value = Variable['value'];
+type Diagnostic = {blockId: string; message: string};
+type Annotation = Pick<Comment, 'id' | 'x' | 'y' | 'width' | 'height' | 'minimized' | 'text' | 'blockId'>;
+type Monitor = {record: MonitorRecord | null; block: Block | null} | null;
+type Scope = 'stage' | 'target';
+interface Declaration {
+    id: string;
+    scope: Scope;
+    variable: Variable;
+    monitor: Monitor;
+    deleted: boolean;
+}
+interface Restore {
+    targetId: string;
+    scripts: Record<string, Workspace>;
+    createdTopIds: string[];
+    comments: Record<string, Annotation>;
+    createdCommentIds: string[];
+    mapComment: Annotation | null;
+    frames: Record<string, string[]>;
+    values: Record<string, Value>;
+    declarations: Declaration[];
+    createdLocalIds: string[];
+    createdStageIds: string[];
+}
+type Named = Pick<Variable, 'id' | 'name' | 'type'>;
+type Owned = Named & {owner: Target};
+type Create = Owned & {variable: Variable; wantsCloud: boolean; monitor: Monitor};
+interface VariableChanges {
+    create?: (Partial<Named> & {scope?: Scope; variable?: Variable; monitor?: Monitor; value?: Value;
+        ifMissing?: boolean; isCloud?: boolean})[];
+    delete?: string[];
+    set?: Record<string, Value>;
+    restoring?: boolean;
+}
+type PrimitiveIds = Record<string, Record<string, {block?: string; shadow?: string}>>;
+type Serialized = Record<string, object>;
+type Shadow = {id: string; blocks: Workspace};
+type Change = {
+    restore?: Restore;
+    keepScripts?: string[];
+    comments?: Record<string, Omit<Annotation, 'id'> & {extraText?: string}>;
+    frames?: Record<string, string[]> | null;
+    variables?: VariableChanges;
+    idMap?: Record<string, string>;
+} & ({format: 'vm'; blocks?: Workspace} | {format?: 'sb3'; blocks?: Serialized;
+    primitiveIds?: PrimitiveIds; obscuredShadows?: Record<string, (Shadow | null)[]>});
+interface Runtime {
+    threads: Thread[];
+    targets: Target[];
+    monitorBlocks: Blocks;
+    getMonitorState (): {get (id: string): MonitorRecord | undefined};
+    getTargetById (id: string): Target | undefined;
+    getTargetForStage (): Target | undefined;
+    requestAddMonitor (monitor: MonitorRecord): void;
+    canAddCloudVariable (): boolean;
+    addCloudVariable (): void;
+    ioDevices: {cloud: {requestCreateVariable (variable: Variable): void;
+        requestUpdateVariable (name: string, value: Value): void}};
+    _stopThread (thread: Thread): void;
+    quietGlow (id: string): void;
+    resetAllCaches (): void;
+    emitProjectChanged (): void;
+}
+type VM = {runtime: Runtime; editingCommands?: {handler?: unknown}; _broadcastCleanupNeeded: boolean};
+declare function require (name: '../serialization/sb3'): {
+    deserializeBlocks (blocks: Serialized, ids: PrimitiveIds): Workspace;
+};
 
-const hasOwn = (object, key) => Boolean(object) && Object.prototype.hasOwnProperty.call(object, key);
-const copy = value => JSON.parse(JSON.stringify(value));
-const REFERENCE_FIELDS = {
+
+const hasOwn = (object: object, key: string) => Boolean(object) && Object.prototype.hasOwnProperty.call(object, key);
+const copy = <T extends Block | Serialized | Annotation>(value: T): T => {
+    const result: unknown = JSON.parse(JSON.stringify(value));
+    return result as T;
+};
+const REFERENCE_FIELDS: Record<string, Variable['type']> = {
     VARIABLE: Variable.SCALAR_TYPE,
     LIST: Variable.LIST_TYPE,
     BROADCAST_OPTION: Variable.BROADCAST_MESSAGE_TYPE
@@ -13,15 +92,16 @@ const REFERENCE_FIELDS = {
 const VARIABLE_TYPES = Object.values(REFERENCE_FIELDS);
 
 class CodeApplyError extends Error {
-    constructor (message, details) {
+    details: {variableId?: string; blockId?: string; errors?: Diagnostic[]} | null;
+    constructor (message: string, details?: CodeApplyError['details']) {
         super(message);
         this.name = 'CodeApplyError';
         this.details = details || null;
     }
 }
 
-const blockReferences = block => {
-    const refs = [];
+const blockReferences = (block: Block) => {
+    const refs: string[] = [];
     if (block.next) refs.push(block.next);
     for (const name in block.inputs) {
         const input = block.inputs[name];
@@ -37,7 +117,7 @@ const blockReferences = block => {
     return refs;
 };
 
-const refersTo = (parent, childId) => {
+const refersTo = (parent: Block, childId: string) => {
     if (parent.next === childId) return true;
     for (const name in parent.inputs) {
         const input = parent.inputs[name];
@@ -46,11 +126,11 @@ const refersTo = (parent, childId) => {
     return Array.isArray(parent.obscuredHeadShadows) && parent.obscuredHeadShadows.includes(childId);
 };
 
-const validateBlockIntegrity = (blocks, checkIds, comments) => {
-    const errors = [];
-    const fail = (blockId, message) => errors.push({blockId, message});
+const validateBlockIntegrity = (blocks: Workspace, checkIds?: Iterable<string, unknown, unknown> | null, comments?: Record<string, Comment>) => {
+    const errors: Diagnostic[] = [];
+    const fail = (blockId: string, message: string) => errors.push({blockId, message});
     const ids = checkIds ? Array.from(checkIds) : Object.keys(blocks);
-    const referenceCounts = new Map();
+    const referenceCounts = new Map<string, number>();
     for (const id of Object.keys(blocks)) {
         const block = blocks[id];
         if (!block || typeof block !== 'object') continue;
@@ -98,7 +178,7 @@ const validateBlockIntegrity = (blocks, checkIds, comments) => {
                 continue;
             }
             if (input.name !== name) fail(id, `Input ${name} of block ${id} has the name ${input.name}`);
-            for (const kind of ['block', 'shadow']) {
+            for (const kind of ['block', 'shadow'] as const) {
                 const childId = input[kind];
                 if (childId === null || typeof childId === 'undefined') continue;
                 const child = blocks[childId];
@@ -130,8 +210,8 @@ const validateBlockIntegrity = (blocks, checkIds, comments) => {
                 fail(id, `Block ${id} has invalid obscured shadows`);
             }
         }
-        const seen = new Set();
-        let cursor = id;
+        const seen = new Set<string>();
+        let cursor: string | null = id;
         let steps = 0;
         while (cursor !== null && typeof cursor !== 'undefined' && hasOwn(blocks, cursor)) {
             if (seen.has(cursor) || ++steps > limit) {
@@ -153,15 +233,14 @@ const validateBlockIntegrity = (blocks, checkIds, comments) => {
     return errors;
 };
 
-const vmBlocksFromChange = change => {
+const vmBlocksFromChange = (change: Change) => {
     const sb3 = require('../serialization/sb3');
     const format = change.format || 'sb3';
     if (format !== 'sb3' && format !== 'vm') throw new CodeApplyError(`Unknown block format ${format}`);
-    const blocks = copy(change.blocks || {});
-    if (format === 'vm') return blocks;
-    sb3.deserializeBlocks(blocks, change.primitiveIds || {});
+    if (change.format === 'vm') return copy(change.blocks || {});
+    const blocks = sb3.deserializeBlocks(copy(change.blocks || {}), change.primitiveIds || {});
     for (const operatorId of Object.keys(change.obscuredShadows || {})) {
-        const entries = change.obscuredShadows[operatorId];
+        const entries = change.obscuredShadows?.[operatorId];
         const operator = blocks[operatorId];
         if (!operator || !Array.isArray(entries)) continue;
         operator.obscuredHeadShadows = entries.map(entry => (entry ? entry.id : null));
@@ -176,20 +255,21 @@ const vmBlocksFromChange = change => {
     return blocks;
 };
 
-const procedureCode = (blocks, block) => {
+const procedureCode = (blocks: Workspace, block: Block) => {
     if (block.opcode === 'procedures_prototype' && block.mutation) return block.mutation.proccode;
     if (block.opcode === 'procedures_definition' && block.inputs.custom_block) {
-        const prototype = blocks[block.inputs.custom_block.block];
+        const prototype = blocks[block.inputs.custom_block.block ?? 'null'];
         if (prototype && prototype.mutation) return prototype.mutation.proccode;
     }
     return null;
 };
 
-const ownedSubtree = (blocks, topId) => {
-    const into = {};
+const ownedSubtree = (blocks: Workspace, topId: string) => {
+    const into: Workspace = {};
     const pending = [topId];
     while (pending.length) {
         const id = pending.pop();
+        if (id === undefined) continue;
         if (hasOwn(into, id)) continue;
         const block = blocks[id];
         into[id] = block;
@@ -202,13 +282,13 @@ const ownedSubtree = (blocks, topId) => {
     return into;
 };
 
-const scriptsOf = (blocks, topIds) => {
-    const result = {};
+const scriptsOf = (blocks: Workspace, topIds: string[]) => {
+    const result: Record<string, Workspace> = {};
     for (const topId of topIds) result[topId] = ownedSubtree(blocks, topId);
     return result;
 };
 
-const copyComment = comment => ({
+const copyComment = (comment: Comment) => ({
     id: comment.id,
     blockId: comment.blockId || null,
     x: comment.x,
@@ -219,14 +299,14 @@ const copyComment = comment => ({
     text: comment.text
 });
 
-const makeComment = (id, desc) => {
+const makeComment = (id: string, desc: NonNullable<Change['comments']>[string]) => {
     const text = `${desc.text || ''}${typeof desc.extraText === 'string' ? desc.extraText : ''}`;
     const comment = new Comment(id, text, desc.x, desc.y, desc.width, desc.height, desc.minimized);
     comment.blockId = desc.blockId || null;
     return comment;
 };
 
-const monitorSnapshot = (runtime, id) => {
+const monitorSnapshot = (runtime: Runtime, id: string) => {
     const record = runtime.getMonitorState().get(id);
     const block = runtime.monitorBlocks.getBlock(id);
     if (!record && !block) return null;
@@ -236,7 +316,7 @@ const monitorSnapshot = (runtime, id) => {
     };
 };
 
-const restoreMonitor = (runtime, monitor) => {
+const restoreMonitor = (runtime: Runtime, monitor: Monitor) => {
     if (!monitor) return;
     if (monitor.block && !runtime.monitorBlocks.getBlock(monitor.block.id)) {
         runtime.monitorBlocks.createBlock(copy(monitor.block));
@@ -244,13 +324,13 @@ const restoreMonitor = (runtime, monitor) => {
     if (monitor.record) runtime.requestAddMonitor(new MonitorRecord(monitor.record));
 };
 
-const changeFromRestore = (target, restore) => {
+const changeFromRestore = (target: Target, restore: Restore): Change => {
     const replaced = new Set([...(restore.createdTopIds || []), ...Object.keys(restore.scripts || {})]);
     const keepScripts = target.blocks._scripts.filter(id => !replaced.has(id));
-    const blocks = {};
+    const blocks: Workspace = {};
     for (const script of Object.values(restore.scripts || {})) Object.assign(blocks, script);
     const createdComments = new Set(restore.createdCommentIds || []);
-    const comments = {};
+    const comments: Record<string, Annotation> = {};
     for (const id of Object.keys(target.comments)) {
         const comment = target.comments[id];
         if (comment.blockId || createdComments.has(id) || isReservedComment(target, comment) ||
@@ -283,7 +363,7 @@ const changeFromRestore = (target, restore) => {
     };
 };
 
-const addReferences = (block, into, value) => {
+const addReferences = (block: Block, into: Map<string, Target>, value: Target) => {
     const fields = block && block.fields;
     if (!fields) return;
     for (const name in REFERENCE_FIELDS) {
@@ -292,17 +372,18 @@ const addReferences = (block, into, value) => {
     }
 };
 
-const planVariables = (runtime, target, spec, forEachFinalBlock) => {
+const planVariables = (runtime: Runtime, target: Target, spec: VariableChanges,
+    forEachFinalBlock: (visit: (block: Block) => void) => void) => {
     const stage = runtime.getTargetForStage();
-    const isOwnedBy = (owner, id) => hasOwn(owner.variables, id);
+    const isOwnedBy = (owner: Target, id: string) => hasOwn(owner.variables, id);
     const owners = runtime.targets.filter(t => t.isOriginal);
-    const deletes = [];
-    const deleteIds = new Set();
-    let users = null;
-    const userOf = (id, owner) => {
+    const deletes: {owner: Target; id: string; variable: Variable}[] = [];
+    const deleteIds = new Set<string>();
+    let users: Map<string, Target> | null = null;
+    const userOf = (id: string, owner: Target) => {
         if (!users) {
-            users = new Map();
-            forEachFinalBlock(block => addReferences(block, users, target));
+            const references = users = new Map<string, Target>();
+            forEachFinalBlock(block => addReferences(block, references, target));
             for (const other of owners) {
                 if (other === target) continue;
                 for (const blockId in other.blocks._blocks) addReferences(other.blocks._blocks[blockId], users, other);
@@ -311,7 +392,7 @@ const planVariables = (runtime, target, spec, forEachFinalBlock) => {
         const user = users.get(id) || null;
         return user === target || owner.isStage ? user : null;
     };
-    const skippedDeletes = [];
+    const skippedDeletes: string[] = [];
     for (const id of spec.delete || []) {
         const owner = isOwnedBy(target, id) ? target : (stage && isOwnedBy(stage, id) ? stage : null);
         if (!owner || deleteIds.has(id)) continue;
@@ -329,8 +410,8 @@ const planVariables = (runtime, target, spec, forEachFinalBlock) => {
         deletes.push({owner, id, variable});
     }
 
-    const creates = [];
-    const pendingNames = [];
+    const creates: Create[] = [];
+    const pendingNames: Owned[] = [];
     for (const entry of spec.create || []) {
         const source = entry.variable || null;
         const id = source ? source.id : entry.id;
@@ -342,6 +423,7 @@ const planVariables = (runtime, target, spec, forEachFinalBlock) => {
         if (!VARIABLE_TYPES.includes(type)) throw new CodeApplyError(`Unknown variable type ${type}`);
         const toStage = target.isStage || type === Variable.BROADCAST_MESSAGE_TYPE || entry.scope === 'stage';
         const owner = toStage ? stage : target;
+        if (!owner) throw new CodeApplyError('Missing stage');
         const existing = owners.find(t => isOwnedBy(t, id) && !deleteIds.has(id));
         if (existing) {
             if (entry.ifMissing && existing === owner) continue;
@@ -352,7 +434,7 @@ const planVariables = (runtime, target, spec, forEachFinalBlock) => {
             throw new CodeApplyError(`The variable id ${id} is created twice`);
         }
         if (!name.startsWith('!local_')) {
-            const sameName = variable => !deleteIds.has(variable.id) && variable.type === type && (
+            const sameName = (variable: Named) => !deleteIds.has(variable.id) && variable.type === type && (
                 type === Variable.BROADCAST_MESSAGE_TYPE ?
                     variable.name.toLowerCase() === name.toLowerCase() :
                     variable.name === name
@@ -370,7 +452,7 @@ const planVariables = (runtime, target, spec, forEachFinalBlock) => {
             }
         }
         const variable = source || Variable.create(id, name, type, false);
-        if (!source && hasOwn(entry, 'value')) {
+        if (!source && hasOwn(entry, 'value') && entry.value !== undefined) {
             variable.value = Array.isArray(entry.value) ? entry.value.slice() : entry.value;
         }
         const wantsCloud = source ? Boolean(source.isCloud) : Boolean(entry.isCloud);
@@ -378,19 +460,19 @@ const planVariables = (runtime, target, spec, forEachFinalBlock) => {
         pendingNames.push({owner, id, name, type});
     }
 
-    const findFuture = id => {
+    const findFuture = (id: string) => {
         const created = creates.find(create => create.id === id);
         if (created) return created.variable;
         if (deleteIds.has(id)) return null;
         return target.lookupVariableById(id) || null;
     };
-    const sets = [];
+    const sets: {variable: Variable; created: boolean; value: Value}[] = [];
     for (const id of Object.keys(spec.set || {})) {
         const variable = findFuture(id);
         if (!variable && spec.restoring) continue;
         if (!variable) throw new CodeApplyError(`Cannot set missing variable ${id}`, {variableId: id});
         if (variable.type === Variable.BROADCAST_MESSAGE_TYPE) continue;
-        const value = spec.set[id];
+        const value = (spec.set || {})[id];
         if (variable.type === Variable.LIST_TYPE && !Array.isArray(value)) {
             throw new CodeApplyError(`${variable.name} needs a list value`, {variableId: id});
         }
@@ -400,23 +482,24 @@ const planVariables = (runtime, target, spec, forEachFinalBlock) => {
     return {deletes, creates, sets, findFuture, skippedDeletes};
 };
 
-const threadsToStop = (runtime, target, liveBlocks, removedIds, changedProcedures) => {
+const threadsToStop = (runtime: Runtime, target: Target, liveBlocks: Workspace,
+    removedIds: Set<string>, changedProcedures: Set<string>) => {
     const container = target.blocks;
-    const callMemo = new Map();
-    const callsChanged = (topId, visiting = new Set()) => {
-        if (callMemo.has(topId)) return callMemo.get(topId);
+    const callMemo = new Map<string, boolean>();
+    const callsChanged = (topId: string, visiting = new Set<string>()): boolean => {
+        if (callMemo.has(topId)) return callMemo.get(topId) === true;
         if (visiting.has(topId)) return false;
         visiting.add(topId);
         let result = false;
         const pending = [topId];
-        const seen = new Set();
+        const seen = new Set<string>();
         while (pending.length && !result) {
             const id = pending.pop();
             if (!id || seen.has(id) || !hasOwn(liveBlocks, id)) continue;
             seen.add(id);
             const block = liveBlocks[id];
             if (block.opcode === 'procedures_call' && block.mutation) {
-                const code = block.mutation.proccode;
+                const code = String(block.mutation.proccode);
                 if (changedProcedures.has(code)) {
                     result = true;
                     break;
@@ -436,12 +519,12 @@ const threadsToStop = (runtime, target, liveBlocks, removedIds, changedProcedure
         if (thread.isKilled || thread.blockContainer !== container) return false;
         if (!thread.target || (thread.target !== target && thread.target.sprite !== target.sprite)) return false;
         if (removedIds.has(thread.topBlock)) return true;
-        if (thread.stack.some(id => removedIds.has(id))) return true;
+        if (thread.stack.some(id => id !== null && removedIds.has(id))) return true;
         return callsChanged(thread.topBlock);
     });
 };
 
-const renameFieldsToLive = (blocks, findFuture) => {
+const renameFieldsToLive = (blocks: Workspace, findFuture: (id: string) => Variable | null) => {
     for (const id of Object.keys(blocks)) {
         const fields = blocks[id].fields || {};
         for (const name in REFERENCE_FIELDS) {
@@ -453,7 +536,7 @@ const renameFieldsToLive = (blocks, findFuture) => {
     }
 };
 
-const replaceTargetScripts = (vm, targetId, inputChange) => {
+const replaceTargetScripts = (vm: VM, targetId: string, inputChange?: Change) => {
     const runtime = vm.runtime;
     if (vm.editingCommands && vm.editingCommands.handler) {
         throw new CodeApplyError('Editing code is unavailable during collaboration');
@@ -474,12 +557,12 @@ const replaceTargetScripts = (vm, targetId, inputChange) => {
             throw new CodeApplyError(`The kept script ${topId} no longer exists`, {blockId: topId});
         }
     }
-    const rootOf = id => {
-        const seen = new Set();
+    const rootOf = (id: string) => {
+        const seen = new Set<string>();
         let cursor = id;
         while (hasOwn(live, cursor) && live[cursor].parent && !seen.has(cursor)) {
             seen.add(cursor);
-            cursor = live[cursor].parent;
+            cursor = live[cursor].parent ?? cursor;
         }
         return cursor;
     };
@@ -488,11 +571,11 @@ const replaceTargetScripts = (vm, targetId, inputChange) => {
     }
     const removedTopIds = liveTops.filter(id => !keepTops.has(id));
     const removedScripts = scriptsOf(live, removedTopIds);
-    const removedIds = new Set();
+    const removedIds = new Set<string>();
     for (const topId of removedTopIds) {
         for (const id of Object.keys(removedScripts[topId])) removedIds.add(id);
     }
-    const isKept = id => hasOwn(live, id) && !removedIds.has(id);
+    const isKept = (id: string) => hasOwn(live, id) && !removedIds.has(id);
 
     const built = vmBlocksFromChange(change);
     for (const id of Object.keys(built)) {
@@ -531,7 +614,7 @@ const replaceTargetScripts = (vm, targetId, inputChange) => {
         if (owner) throw new CodeApplyError(`Block id ${id} is already used in ${owner.getName()}`, {blockId: id});
     }
 
-    const forEachFinalBlock = callback => {
+    const forEachFinalBlock = (callback: (block: Block) => void) => {
         for (const id in live) {
             if (!removedIds.has(id)) callback(live[id]);
         }
@@ -540,8 +623,8 @@ const replaceTargetScripts = (vm, targetId, inputChange) => {
     const variablePlan = planVariables(runtime, target, change.variables || {}, forEachFinalBlock);
     renameFieldsToLive(built, variablePlan.findFuture);
 
-    const newComments = {};
-    const attached = new Map();
+    const newComments: Record<string, Comment> = {};
+    const attached = new Map<string, string>();
     for (const id of Object.keys(target.comments)) {
         const comment = target.comments[id];
         if (isReservedComment(target, comment)) {
@@ -556,7 +639,7 @@ const replaceTargetScripts = (vm, targetId, inputChange) => {
         }
     }
     for (const id of Object.keys(change.comments || {})) {
-        const desc = change.comments[id];
+        const desc = change.comments?.[id];
         if (!desc || typeof desc !== 'object') throw new CodeApplyError(`Comment ${id} is invalid`);
         if (isReservedComment(target, desc)) continue;
         const blockId = desc.blockId || null;
@@ -593,8 +676,8 @@ const replaceTargetScripts = (vm, targetId, inputChange) => {
     if (errors.length) throw new CodeApplyError(errors[0].message, {errors});
 
     const builtTops = builtIds.filter(id => built[id].parent === null);
-    const newScripts = [];
-    const placed = new Set();
+    const newScripts: string[] = [];
+    const placed = new Set<string>();
     for (const id of liveTops) {
         if ((keepTops.has(id) || (hasOwn(built, id) && built[id].parent === null)) && !placed.has(id)) {
             newScripts.push(id);
@@ -608,7 +691,7 @@ const replaceTargetScripts = (vm, targetId, inputChange) => {
         }
     }
 
-    const changedProcedures = new Set();
+    const changedProcedures = new Set<string>();
     for (const id of removedIds) {
         const code = procedureCode(live, live[id]);
         if (code) changedProcedures.add(code);
@@ -620,7 +703,7 @@ const replaceTargetScripts = (vm, targetId, inputChange) => {
     const stopping = threadsToStop(runtime, target, live, removedIds, changedProcedures);
 
     const idMap = change.idMap || {};
-    const frameUpdates = [];
+    const frameUpdates: {frame: Frame; before: string[]; next: string[]}[] = [];
     for (const frameId of Object.keys(target.frames || {})) {
         const frame = target.frames[frameId];
         if (!Array.isArray(frame.blocks)) continue;
@@ -630,7 +713,7 @@ const replaceTargetScripts = (vm, targetId, inputChange) => {
         frameUpdates.push({frame, before: frame.blocks.slice(), next});
     }
 
-    const previous = {
+    const previous: Restore = {
         targetId,
         scripts: removedScripts,
         createdTopIds: builtTops.filter(id => !liveTops.includes(id)),
@@ -643,7 +726,7 @@ const replaceTargetScripts = (vm, targetId, inputChange) => {
         createdLocalIds: [],
         createdStageIds: []
     };
-    const removedCopies = {};
+    const removedCopies: Record<string, Workspace> = {};
     for (const topId of Object.keys(removedScripts)) {
         removedCopies[topId] = {};
         for (const id of Object.keys(removedScripts[topId])) removedCopies[topId][id] = copy(removedScripts[topId][id]);
@@ -667,7 +750,7 @@ const replaceTargetScripts = (vm, targetId, inputChange) => {
         if (variable.isCloud || created) continue;
         previous.values[variable.id] = Array.isArray(variable.value) ? variable.value.slice() : variable.value;
     }
-    const referenced = new Set();
+    const referenced = new Set<string>();
     for (const topId of Object.keys(previous.scripts)) {
         const script = previous.scripts[topId];
         for (const id of Object.keys(script)) {
@@ -691,6 +774,7 @@ const replaceTargetScripts = (vm, targetId, inputChange) => {
         const variable = target.lookupVariableById(id);
         if (!variable) continue;
         const owner = hasOwn(target.variables, id) ? target : stage;
+        if (!owner) throw new CodeApplyError('Missing stage');
         previous.declarations.push({
             id,
             scope: owner.isStage ? 'stage' : 'target',
@@ -771,7 +855,7 @@ const replaceTargetScripts = (vm, targetId, inputChange) => {
     };
 };
 
-module.exports = {
+export = {
     CodeApplyError,
     validateBlockIntegrity,
     replaceTargetScripts
