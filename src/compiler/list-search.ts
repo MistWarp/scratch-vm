@@ -113,7 +113,7 @@ const listScanText = (list: Item[], item: Item, start: number) => {
     const lengthIsStable = !itemString.includes(COMBINING_DOT_ABOVE);
     return listScanCased(list, item, itemString, nearby, list.length, lengthIsStable);
 };
-const listScanNumber = (list: Item[], itemNumber: number, start: number) => {
+const listScanNumber = <T>(list: T[], itemNumber: number, start: number) => {
     for (let i = start; i < list.length; i++) {
         const value = list[i];
         if (typeof value === 'number') {
@@ -128,7 +128,7 @@ const listScanNumber = (list: Item[], itemNumber: number, start: number) => {
             if (+value === itemNumber && (itemNumber !== 0 || !isNotActuallyZero(value))) {
                 return i;
             }
-        } else if (numericValue(value) === itemNumber) {
+        } else if (+value === itemNumber) {
             return i;
         }
     }
