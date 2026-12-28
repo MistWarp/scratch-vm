@@ -1,10 +1,45 @@
-const Cast = require('../util/cast');
-const Timer = require('../util/timer');
-const getMonitorIdForBlockWithArgs = require('../util/get-monitor-id');
-const RuntimeEvents = require('../engine/runtime-events');
+import type Target = require('../sprites/rendered-target');
+type Input = string | number | boolean;
+type Fields = Record<string, {value: string}>;
+type Question = [string, () => void, Target, boolean, boolean];
+interface Runtime {
+    stageWidth: number;
+    stageHeight: number;
+    currentStepTime: number | null;
+    screenRefreshTime: number;
+    audioEngine?: {getLoudness (): number};
+    getSpriteTargetByName (name: string): Target | null | undefined;
+    getTargetForStage (): Target | null;
+    on (event: 'ANSWER', listener: (answer: string) => void): void;
+    on (event: 'STOP_FOR_TARGET', listener: (target: Target) => void): void;
+    on (event: 'PROJECT_START' | 'PROJECT_STOP_ALL' | 'RUNTIME_DISPOSED', listener: () => void): void;
+    emit (event: 'SAY', target: Target, type: 'say', message: string): void;
+    emit (event: 'QUESTION', message: string | null): void;
+}
+interface Util {
+    target: Target;
+    ioQuery (device: 'mouse', method: 'getScratchX' | 'getScratchY'): number;
+    ioQuery (device: 'mouse', method: 'getIsDown'): boolean;
+    ioQuery (device: 'clock', method: 'projectTimer'): number;
+    ioQuery (device: 'clock', method: 'resetProjectTimer'): void;
+    ioQuery (device: 'keyboard', method: 'getKeyIsDown', args: [Input]): boolean;
+    ioQuery (device: 'userData', method: 'getUsername'): string;
+}
+
+import Cast = require('../util/cast');
+import Timer = require('../util/timer');
+import getMonitorIdForBlockWithArgs = require('../util/get-monitor-id');
+import RuntimeEvents = require('../engine/runtime-events');
 
 class Scratch3SensingBlocks {
-    constructor (runtime) {
+    runtime: Runtime;
+    _answer: string;
+    _timer: Timer;
+    _cachedLoudness: number;
+    _cachedLoudnessTimestamp: number;
+    _questionList: Question[];
+
+    constructor (runtime: Runtime) {
         /**
          * The runtime instantiating this block package.
          * @type {Runtime}
@@ -107,7 +142,7 @@ class Scratch3SensingBlocks {
                 // This is different from the default toolbox xml id in order to support
                 // importing multiple monitors from the same opcode from sb2 files,
                 // something that is not currently supported in scratch 3.
-                getId: (_, fields) => getMonitorIdForBlockWithArgs('current', fields) // _${param}`
+                getId: (_: string, fields: Fields) => getMonitorIdForBlockWithArgs('current', fields) // _${param}`
             },
             sensing_online: {
                 getId: () => 'online'
@@ -115,7 +150,7 @@ class Scratch3SensingBlocks {
         };
     }
 
-    _onAnswer (answer) {
+    _onAnswer (answer: string) {
         this._answer = answer;
         const questionObj = this._questionList.shift();
         if (questionObj) {
@@ -133,7 +168,7 @@ class Scratch3SensingBlocks {
         this._answer = '';
     }
 
-    _enqueueAsk (question, resolve, target, wasVisible, wasStage) {
+    _enqueueAsk (question: string, resolve: () => void, target: Target, wasVisible: boolean, wasStage: boolean) {
         this._questionList.push([question, resolve, target, wasVisible, wasStage]);
     }
 
@@ -156,7 +191,7 @@ class Scratch3SensingBlocks {
         this.runtime.emit(RuntimeEvents.QUESTION, null);
     }
 
-    _clearTargetQuestions (stopTarget) {
+    _clearTargetQuestions (stopTarget: Target) {
         const currentlyAsking = this._questionList.length > 0 && this._questionList[0][2] === stopTarget;
         this._questionList = this._questionList.filter(question => (
             question[2] !== stopTarget
@@ -172,9 +207,9 @@ class Scratch3SensingBlocks {
         }
     }
 
-    askAndWait (args, util) {
+    askAndWait (args: {QUESTION: Input}, util: Util) {
         const _target = util.target;
-        return new Promise(resolve => {
+        return new Promise<void>(resolve => {
             const isQuestionAsked = this._questionList.length > 0;
             this._enqueueAsk(String(args.QUESTION), resolve, _target, _target.visible, _target.isStage);
             if (!isQuestionAsked) {
@@ -187,22 +222,22 @@ class Scratch3SensingBlocks {
         return this._answer;
     }
 
-    touchingObject (args, util) {
+    touchingObject (args: {TOUCHINGOBJECTMENU: string}, util: Util) {
         return util.target.isTouchingObject(args.TOUCHINGOBJECTMENU);
     }
 
-    touchingColor (args, util) {
+    touchingColor (args: {COLOR: Input}, util: Util) {
         const color = Cast.toRgbColorList(args.COLOR);
         return util.target.isTouchingColor(color);
     }
 
-    colorTouchingColor (args, util) {
+    colorTouchingColor (args: {COLOR: Input; COLOR2: Input}, util: Util) {
         const maskColor = Cast.toRgbColorList(args.COLOR);
         const targetColor = Cast.toRgbColorList(args.COLOR2);
         return util.target.colorIsTouchingColor(targetColor, maskColor);
     }
 
-    distanceTo (args, util) {
+    distanceTo (args: {DISTANCETOMENU: Input}, util: Util) {
         if (util.target.isStage) return 10000;
 
         let targetX = 0;
@@ -225,31 +260,31 @@ class Scratch3SensingBlocks {
         return Math.sqrt((dx * dx) + (dy * dy));
     }
 
-    setDragMode (args, util) {
+    setDragMode (args: {DRAG_MODE: Input}, util: Util) {
         util.target.setDraggable(args.DRAG_MODE === 'draggable');
     }
 
-    getTimer (args, util) {
+    getTimer (args: unknown, util: Util) {
         return util.ioQuery('clock', 'projectTimer');
     }
 
-    resetTimer (args, util) {
+    resetTimer (args: unknown, util: Util) {
         util.ioQuery('clock', 'resetProjectTimer');
     }
 
-    getMouseX (args, util) {
+    getMouseX (args: unknown, util: Util) {
         return util.ioQuery('mouse', 'getScratchX');
     }
 
-    getMouseY (args, util) {
+    getMouseY (args: unknown, util: Util) {
         return util.ioQuery('mouse', 'getScratchY');
     }
 
-    getMouseDown (args, util) {
+    getMouseDown (args: unknown, util: Util) {
         return util.ioQuery('mouse', 'getIsDown');
     }
 
-    current (args) {
+    current (args: {CURRENTMENU: Input}) {
         const menuOption = Cast.toString(args.CURRENTMENU).toLowerCase();
         if (menuOption === 'refreshtime') return (this.runtime.screenRefreshTime / 1000);
         const date = new Date();
@@ -265,7 +300,7 @@ class Scratch3SensingBlocks {
         return 0;
     }
 
-    getKeyPressed (args, util) {
+    getKeyPressed (args: {KEY_OPTION: Input}, util: Util) {
         return util.ioQuery('keyboard', 'getKeyIsDown', [args.KEY_OPTION]);
     }
 
@@ -298,8 +333,8 @@ class Scratch3SensingBlocks {
         return this.getLoudness() > 10;
     }
 
-    getAttributeOf (args) {
-        let attrTarget;
+    getAttributeOf (args: {OBJECT: Input; PROPERTY: string}) {
+        let attrTarget: Target | null | undefined;
 
         if (args.OBJECT === '_stage_') {
             attrTarget = this.runtime.getTargetForStage();
@@ -348,7 +383,7 @@ class Scratch3SensingBlocks {
         return 0;
     }
 
-    getUsername (args, util) {
+    getUsername (args: unknown, util: Util) {
         return util.ioQuery('userData', 'getUsername');
     }
 
@@ -362,4 +397,4 @@ class Scratch3SensingBlocks {
     }
 }
 
-module.exports = Scratch3SensingBlocks;
+export = Scratch3SensingBlocks;

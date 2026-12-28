@@ -22,7 +22,10 @@ declare namespace Sprite {
         format?: string;
     }
     interface Bank {
-        playSound (target: RenderedTarget, id: string): Promise<unknown>;
+        playSound (target: RenderedTarget, id: string | undefined): Promise<unknown>;
+        setEffects (target: RenderedTarget): void;
+        stop (target: RenderedTarget, id: string | undefined): void;
+        stopAllSounds (target?: RenderedTarget): void;
         removeSoundPlayer? (id: string): void;
         dispose (): void;
     }

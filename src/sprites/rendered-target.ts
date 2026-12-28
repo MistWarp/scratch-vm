@@ -96,6 +96,7 @@ class RenderedTarget extends Target<RenderedTarget.Runtime> {
     currentCostume: number;
     rotationStyle: string;
     volume: number;
+    soundEffects?: Target.CustomStates['Scratch.sound']['effects'];
     tempo: number;
     videoTransparency: number;
     videoState: string;

@@ -1,9 +1,46 @@
-const Cast = require('../util/cast');
-const Clone = require('../util/clone');
-const uid = require('../util/uid');
-const StageLayering = require('../engine/stage-layering');
-const getMonitorIdForBlockWithArgs = require('../util/get-monitor-id');
-const MathUtil = require('../util/math-util');
+import type Target = require('../sprites/rendered-target');
+type Input = string | number | boolean;
+type Fields = Record<string, {value: string}>;
+import type BaseTarget = require('../engine/target');
+type Bubble = BaseTarget.CustomStates['Scratch.looks'];
+type Thread = {status: number};
+interface HatStarter {
+    startHats (opcode: 'event_whenbackdropswitchesto', match: {BACKDROP: string}): Thread[];
+}
+interface Util extends HatStarter {
+    target: Target;
+    stackFrame: {startedThreads?: Thread[]};
+    yield (): void;
+    yieldTick (): void;
+}
+interface Runtime extends HatStarter {
+    targets: Target[];
+    threads: Thread[];
+    isWaitingThread (thread: Thread): boolean;
+    getTargetForStage (): Target;
+    requestRedraw (): void;
+    on (event: 'PROJECT_STOP_ALL', listener: () => void): void;
+    on (event: 'targetWasRemoved', listener: (target: Target) => void): void;
+    on (event: 'SAY', listener: (target: Target, type: Bubble['type'], text: Input) => void): void;
+    emit (event: 'SAY', target: Target, type: Bubble['type'], message: Input): void;
+    renderer: {
+        createDrawable (layer: string): number;
+        destroyDrawable (id: number, layer: string): void;
+        destroySkin (id: number): void;
+        getCurrentSkinSize (id: number): number[];
+        getNativeSize (): number[];
+        updateDrawablePosition (id: number, position: number[]): void;
+        updateDrawableSkinId (id: number, skin: number): void;
+        updateTextSkin (skin: number, type: Bubble['type'], text: string, right: boolean, center: number[]): void;
+        createTextSkin (type: Bubble['type'], text: string, right: boolean, center: number[]): number;
+    };
+}
+
+import Cast = require('../util/cast');
+import uid = require('../util/uid');
+import StageLayering = require('../engine/stage-layering');
+import getMonitorIdForBlockWithArgs = require('../util/get-monitor-id');
+import MathUtil = require('../util/math-util');
 
 /**
  * @typedef {object} BubbleState - the bubble state associated with a particular target.
@@ -16,7 +53,10 @@ const MathUtil = require('../util/math-util');
  */
 
 class Scratch3LooksBlocks {
-    constructor (runtime) {
+    runtime: Runtime;
+    _bubbleTimeout?: ReturnType<typeof setTimeout> | null;
+
+    constructor (runtime: Runtime) {
         /**
          * The runtime instantiating this block package.
          * @type {Runtime}
@@ -40,7 +80,7 @@ class Scratch3LooksBlocks {
      * The default bubble state, to be used when a target has no existing bubble state.
      * @type {BubbleState}
      */
-    static get DEFAULT_BUBBLE_STATE () {
+    static get DEFAULT_BUBBLE_STATE (): Bubble {
         return {
             drawableId: null,
             onSpriteRight: true,
@@ -56,7 +96,7 @@ class Scratch3LooksBlocks {
      * @type {string}
      */
     static get STATE_KEY () {
-        return 'Scratch.looks';
+        return 'Scratch.looks' as const;
     }
 
     /**
@@ -66,7 +106,7 @@ class Scratch3LooksBlocks {
     static get SAY_OR_THINK () {
         // There are currently many places in the codebase which explicitly refer to this event by the string 'SAY',
         // so keep this as the string 'SAY' for now rather than changing it to 'SAY_OR_THINK' and breaking things.
-        return 'SAY';
+        return 'SAY' as const;
     }
 
     /**
@@ -98,10 +138,10 @@ class Scratch3LooksBlocks {
      * @returns {BubbleState} the mutable bubble state associated with that target. This will be created if necessary.
      * @private
      */
-    _getBubbleState (target) {
+    _getBubbleState (target: Target) {
         let bubbleState = target.getCustomState(Scratch3LooksBlocks.STATE_KEY);
         if (!bubbleState) {
-            bubbleState = Clone.simple(Scratch3LooksBlocks.DEFAULT_BUBBLE_STATE);
+            bubbleState = Scratch3LooksBlocks.DEFAULT_BUBBLE_STATE;
             target.setCustomState(Scratch3LooksBlocks.STATE_KEY, bubbleState);
         }
         return bubbleState;
@@ -112,7 +152,7 @@ class Scratch3LooksBlocks {
      * @param {RenderedTarget} target - the target which has moved.
      * @private
      */
-    _onTargetChanged (target) {
+    _onTargetChanged (target: Target) {
         const bubbleState = this._getBubbleState(target);
         if (bubbleState.drawableId) {
             this._positionBubble(target);
@@ -124,7 +164,7 @@ class Scratch3LooksBlocks {
      * @param {RenderedTarget} target - the target.
      * @private
      */
-    _onTargetWillExit (target) {
+    _onTargetWillExit (target: Target) {
         const bubbleState = target.getCustomState(Scratch3LooksBlocks.STATE_KEY);
         if (bubbleState && bubbleState.drawableId && bubbleState.skinId) {
             this.runtime.renderer.destroyDrawable(bubbleState.drawableId, StageLayering.SPRITE_LAYER);
@@ -146,7 +186,7 @@ class Scratch3LooksBlocks {
             bubbleState.text = '';
             this._onTargetWillExit(this.runtime.targets[n]);
         }
-        clearTimeout(this._bubbleTimeout);
+        clearTimeout(this._bubbleTimeout ?? undefined);
     }
 
     /**
@@ -154,13 +194,13 @@ class Scratch3LooksBlocks {
      * @param {!Target} target Target whose bubble needs positioning.
      * @private
      */
-    _positionBubble (target) {
+    _positionBubble (target: Target) {
         if (!target.visible) return;
         const bubbleState = this._getBubbleState(target);
-        const [bubbleWidth, bubbleHeight] = this.runtime.renderer.getCurrentSkinSize(bubbleState.drawableId);
-        let targetBounds;
+        const [bubbleWidth, bubbleHeight] = this.runtime.renderer.getCurrentSkinSize(bubbleState.drawableId!);
+        let targetBounds: NonNullable<ReturnType<Target['getBoundsForBubble']>>;
         try {
-            targetBounds = target.getBoundsForBubble();
+            targetBounds = target.getBoundsForBubble()!;
         } catch (error_) {
             // Bounds calculation could fail (e.g. on empty costumes), in that case
             // use the x/y position of the target.
@@ -187,7 +227,7 @@ class Scratch3LooksBlocks {
             bubbleState.onSpriteRight = true;
             this._renderBubble(target);
         } else {
-            this.runtime.renderer.updateDrawablePosition(bubbleState.drawableId, [
+            this.runtime.renderer.updateDrawablePosition(bubbleState.drawableId!, [
                 bubbleState.onSpriteRight ? (
                     Math.max(
                         stageBounds.left, // Bubble should not extend past left edge of stage
@@ -214,7 +254,7 @@ class Scratch3LooksBlocks {
      * @return {undefined} Early return if text is empty string.
      * @private
      */
-    _renderBubble (target) { // used by compiler
+    _renderBubble (target: Target) { // used by compiler
         if (!this.runtime.renderer) return;
 
         const bubbleState = this._getBubbleState(target);
@@ -244,7 +284,7 @@ class Scratch3LooksBlocks {
      * @return {string} The formatted text
      * @private
      */
-    _formatBubbleText (text) {
+    _formatBubbleText (text: Input) {
         if (text === '') return text;
 
         // Non-integers should be rounded to 2 decimal places (no more, no less), unless they're small enough that
@@ -269,7 +309,7 @@ class Scratch3LooksBlocks {
      * @param {!string} text The text for the bubble, empty string clears the bubble.
      * @private
      */
-    _updateBubble (target, type, text) {
+    _updateBubble (target: Target, type: Bubble['type'], text: Input) {
         const bubbleState = this._getBubbleState(target);
         bubbleState.type = type;
         bubbleState.text = this._formatBubbleText(text);
@@ -315,32 +355,32 @@ class Scratch3LooksBlocks {
         return {
             looks_size: {
                 isSpriteSpecific: true,
-                getId: targetId => `${targetId}_size`
+                getId: (targetId: string) => `${targetId}_size`
             },
             looks_costumenumbername: {
                 isSpriteSpecific: true,
-                getId: (targetId, fields) => getMonitorIdForBlockWithArgs(`${targetId}_costumenumbername`, fields)
+                getId: (targetId: string, fields: Fields) => getMonitorIdForBlockWithArgs(`${targetId}_costumenumbername`, fields)
             },
             looks_backdropnumbername: {
-                getId: (_, fields) => getMonitorIdForBlockWithArgs('backdropnumbername', fields)
+                getId: (_: string, fields: Fields) => getMonitorIdForBlockWithArgs('backdropnumbername', fields)
             }
         };
     }
 
-    say (args, util) {
+    say (args: {MESSAGE: Input}, util: Util) {
         // @TODO in 2.0 calling say/think resets the right/left bias of the bubble
         const message = args.MESSAGE;
         this._say(message, util.target);
     }
-    _say (message, target) { // used by compiler
+    _say (message: Input, target: Target) { // used by compiler
         this.runtime.emit(Scratch3LooksBlocks.SAY_OR_THINK, target, 'say', message);
     }
 
-    sayforsecs (args, util) {
+    sayforsecs (args: {MESSAGE: Input; SECS: string | number}, util: Util) {
         this.say(args, util);
         const target = util.target;
         const usageId = this._getBubbleState(target).usageId;
-        return new Promise(resolve => {
+        return new Promise<void>(resolve => {
             this._bubbleTimeout = setTimeout(() => {
                 this._bubbleTimeout = null;
                 // Clear say bubble if it hasn't been changed and proceed.
@@ -348,22 +388,22 @@ class Scratch3LooksBlocks {
                     this._updateBubble(target, 'say', '');
                 }
                 resolve();
-            }, 1000 * args.SECS);
+            }, 1000 * Number(args.SECS));
         });
     }
 
-    think (args, util) {
+    think (args: {MESSAGE: Input}, util: Util) {
         this._think(args.MESSAGE, util.target);
     }
-    _think (message, target) { // used by compiler
+    _think (message: Input, target: Target) { // used by compiler
         this.runtime.emit(Scratch3LooksBlocks.SAY_OR_THINK, target, 'think', message);
     }
 
-    thinkforsecs (args, util) {
+    thinkforsecs (args: {MESSAGE: Input; SECS: string | number}, util: Util) {
         this.think(args, util);
         const target = util.target;
         const usageId = this._getBubbleState(target).usageId;
-        return new Promise(resolve => {
+        return new Promise<void>(resolve => {
             this._bubbleTimeout = setTimeout(() => {
                 this._bubbleTimeout = null;
                 // Clear think bubble if it hasn't been changed and proceed.
@@ -371,16 +411,16 @@ class Scratch3LooksBlocks {
                     this._updateBubble(target, 'think', '');
                 }
                 resolve();
-            }, 1000 * args.SECS);
+            }, 1000 * Number(args.SECS));
         });
     }
 
-    show (args, util) {
+    show (args: unknown, util: Util) {
         util.target.setVisible(true);
         this._renderBubble(util.target);
     }
 
-    hide (args, util) {
+    hide (args: unknown, util: Util) {
         util.target.setVisible(false);
         this._renderBubble(util.target);
     }
@@ -393,7 +433,7 @@ class Scratch3LooksBlocks {
      * @param {boolean=} optZeroIndex Set to zero-index the requestedCostume.
      * @return {Array.<!Thread>} Any threads started by this switch.
      */
-    _setCostume (target, requestedCostume, optZeroIndex) { // used by compiler
+    _setCostume (target: Target, requestedCostume: Input, optZeroIndex?: boolean) { // used by compiler
         if (typeof requestedCostume === 'number') {
             // Numbers should be treated as costume indices, always
             target.setCostume(optZeroIndex ? requestedCostume : requestedCostume - 1);
@@ -410,7 +450,7 @@ class Scratch3LooksBlocks {
             // Try to cast the string to a number (and treat it as a costume index)
             // Pure whitespace should not be treated as a number
             // Note: isNaN will cast the string to a number before checking if it's NaN
-            } else if (!(isNaN(requestedCostume) || Cast.isWhiteSpace(requestedCostume))) {
+            } else if (!(Number.isNaN(Number(requestedCostume)) || Cast.isWhiteSpace(requestedCostume))) {
                 target.setCostume(optZeroIndex ? Number(requestedCostume) : Number(requestedCostume) - 1);
             }
         }
@@ -428,7 +468,7 @@ class Scratch3LooksBlocks {
      * @param {BlockUtility=} util The calling block's utility, so starting hats keeps it on the calling thread.
      * @return {Array.<!Thread>} Any threads started by this switch.
      */
-    _setBackdrop (stage, requestedBackdrop, optZeroIndex, util) { // used by compiler
+    _setBackdrop (stage: Target, requestedBackdrop: Input, optZeroIndex?: boolean, util?: Partial<HatStarter>) { // used by compiler
         if (typeof requestedBackdrop === 'number') {
             // Numbers should be treated as backdrop indices, always
             stage.setCostume(optZeroIndex ? requestedBackdrop : requestedBackdrop - 1);
@@ -458,32 +498,33 @@ class Scratch3LooksBlocks {
             // Try to cast the string to a number (and treat it as a costume index)
             // Pure whitespace should not be treated as a number
             // Note: isNaN will cast the string to a number before checking if it's NaN
-            } else if (!(isNaN(requestedBackdrop) || Cast.isWhiteSpace(requestedBackdrop))) {
+            } else if (!(Number.isNaN(Number(requestedBackdrop)) || Cast.isWhiteSpace(requestedBackdrop))) {
                 stage.setCostume(optZeroIndex ? Number(requestedBackdrop) : Number(requestedBackdrop) - 1);
             }
         }
 
         const newName = stage.getCostumes()[stage.currentCostume].name;
-        return (util && util.startHats ? util : this.runtime).startHats('event_whenbackdropswitchesto', {
+        const starter = util && util.startHats ? util : this.runtime;
+        return starter.startHats!('event_whenbackdropswitchesto', {
             BACKDROP: newName
         });
     }
 
-    switchCostume (args, util) {
+    switchCostume (args: {COSTUME: Input}, util: Util) {
         this._setCostume(util.target, args.COSTUME); // used by compiler
     }
 
-    nextCostume (args, util) {
+    nextCostume (args: unknown, util: Util) {
         this._setCostume(
             util.target, util.target.currentCostume + 1, true
         );
     }
 
-    switchBackdrop (args, util) {
+    switchBackdrop (args: {BACKDROP: Input}, util: Util) {
         this._setBackdrop(this.runtime.getTargetForStage(), args.BACKDROP, false, util);
     }
 
-    switchBackdropAndWait (args, util) {
+    switchBackdropAndWait (args: {BACKDROP: Input}, util: Util) {
         // Have we run before, starting threads?
         if (!util.stackFrame.startedThreads) {
             // No - switch the backdrop.
@@ -521,14 +562,14 @@ class Scratch3LooksBlocks {
         }
     }
 
-    nextBackdrop (args, util) {
+    nextBackdrop (args: unknown, util: Util) {
         const stage = this.runtime.getTargetForStage();
         this._setBackdrop(
             stage, stage.currentCostume + 1, true, util
         );
     }
 
-    clampEffect (effect, value) { // used by compiler
+    clampEffect (effect: string, value: number) { // used by compiler
         let clampedValue = value;
         switch (effect) {
         case 'ghost':
@@ -545,7 +586,7 @@ class Scratch3LooksBlocks {
         return clampedValue;
     }
 
-    changeEffect (args, util) {
+    changeEffect (args: {CHANGE: Input; EFFECT: Input}, util: Util) {
         const effect = Cast.toString(args.EFFECT).toLowerCase();
         const change = Cast.toNumber(args.CHANGE);
         if (!Object.prototype.hasOwnProperty.call(util.target.effects, effect)) return;
@@ -554,28 +595,28 @@ class Scratch3LooksBlocks {
         util.target.setEffect(effect, newValue);
     }
 
-    setEffect (args, util) {
+    setEffect (args: {EFFECT: Input; VALUE: Input}, util: Util) {
         const effect = Cast.toString(args.EFFECT).toLowerCase();
         let value = Cast.toNumber(args.VALUE);
         value = this.clampEffect(effect, value);
         util.target.setEffect(effect, value);
     }
 
-    clearEffects (args, util) {
+    clearEffects (args: unknown, util: Util) {
         util.target.clearEffects();
     }
 
-    changeSize (args, util) {
+    changeSize (args: {CHANGE: Input}, util: Util) {
         const change = Cast.toNumber(args.CHANGE);
         util.target.setSize(util.target.size + change);
     }
 
-    setSize (args, util) {
+    setSize (args: {SIZE: Input}, util: Util) {
         const size = Cast.toNumber(args.SIZE);
         util.target.setSize(size);
     }
 
-    goToFrontBack (args, util) {
+    goToFrontBack (args: {FRONT_BACK: Input}, util: Util) {
         if (!util.target.isStage) {
             if (args.FRONT_BACK === 'front') {
                 util.target.goToFront();
@@ -585,7 +626,7 @@ class Scratch3LooksBlocks {
         }
     }
 
-    goForwardBackwardLayers (args, util) {
+    goForwardBackwardLayers (args: {FORWARD_BACKWARD: Input; NUM: Input}, util: Util) {
         if (!util.target.isStage) {
             if (args.FORWARD_BACKWARD === 'forward') {
                 util.target.goForwardLayers(Cast.toNumber(args.NUM));
@@ -595,15 +636,15 @@ class Scratch3LooksBlocks {
         }
     }
 
-    getSize (args, util) {
+    getSize (args: unknown, util: Util) {
         return Math.round(util.target.size);
     }
 
-    getCostumes (args, util) {
+    getCostumes (args: unknown, util: Util) {
         return JSON.stringify(util.target.getCostumes().map(costume => costume.name));
     }
 
-    getBackdropNumberName (args) {
+    getBackdropNumberName (args: {NUMBER_NAME: Input}) {
         const stage = this.runtime.getTargetForStage();
         if (args.NUMBER_NAME === 'number') {
             return stage.currentCostume + 1;
@@ -612,7 +653,7 @@ class Scratch3LooksBlocks {
         return stage.getCostumes()[stage.currentCostume].name;
     }
 
-    getCostumeNumberName (args, util) {
+    getCostumeNumberName (args: {NUMBER_NAME: Input}, util: Util) {
         if (args.NUMBER_NAME === 'number') {
             return util.target.currentCostume + 1;
         }
@@ -621,4 +662,4 @@ class Scratch3LooksBlocks {
     }
 }
 
-module.exports = Scratch3LooksBlocks;
+export = Scratch3LooksBlocks;

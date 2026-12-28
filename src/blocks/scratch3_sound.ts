@@ -1,6 +1,20 @@
-const MathUtil = require('../util/math-util');
-const Cast = require('../util/cast');
-const Clone = require('../util/clone');
+import type Target = require('../sprites/rendered-target');
+import type BaseTarget = require('../engine/target');
+type Input = string | number | boolean;
+type SoundState = BaseTarget.CustomStates['Scratch.sound'];
+type Util = {target: Target};
+interface Runtime {
+    targets: Target[] | null;
+    runtimeOptions: {miscLimits: boolean};
+    requestRedraw (): void;
+    on (event: 'PROJECT_STOP_ALL' | 'PROJECT_START', listener: () => void): void;
+    on (event: 'STOP_FOR_TARGET', listener: (target: Target) => void): void;
+    on (event: 'targetWasCreated', listener: (target: Target, source?: Target) => void): void;
+}
+
+import MathUtil = require('../util/math-util');
+import Cast = require('../util/cast');
+import Clone = require('../util/clone');
 
 /**
  * Occluded boolean value to make its use more understandable.
@@ -8,7 +22,7 @@ const Clone = require('../util/clone');
  */
 const STORE_WAITING = true;
 
-const copySoundState = soundState => {
+const copySoundState = (soundState: SoundState): SoundState => {
     const effects = soundState.effects;
     if (
         typeof effects === 'object' && effects !== null &&
@@ -19,11 +33,14 @@ const copySoundState = soundState => {
     ) {
         return {effects: {...effects}};
     }
-    return Clone.simple(soundState);
+    return Clone.simple(soundState) as SoundState;
 };
 
 class Scratch3SoundBlocks {
-    constructor (runtime) {
+    runtime: Runtime;
+    waitingSounds: Record<string, Set<string | undefined>>;
+
+    constructor (runtime: Runtime) {
         /**
          * The runtime instantiating this block package.
          * @type {Runtime}
@@ -54,7 +71,7 @@ class Scratch3SoundBlocks {
      * @type {string}
      */
     static get STATE_KEY () {
-        return 'Scratch.sound';
+        return 'Scratch.sound' as const;
     }
 
     /**
@@ -97,7 +114,7 @@ class Scratch3SoundBlocks {
     /** The minimum and maximum values for each sound effect.
      * @type {{effect:{min: number, max: number}}}
      */
-    static get EFFECT_RANGE () {
+    static get EFFECT_RANGE (): Record<string, {min: number; max: number}> {
         return {
             pitch: {min: -360, max: 360}, // -3 to 3 octaves
             pan: {min: -100, max: 100} // 100% left to 100% right
@@ -105,7 +122,7 @@ class Scratch3SoundBlocks {
     }
 
     /** The minimum and maximum values for sound effects when miscellaneous limits are removed. */
-    static get LARGER_EFFECT_RANGE () {
+    static get LARGER_EFFECT_RANGE (): Record<string, {min: number; max: number}> {
         return {
             // scratch-audio throws if pitch is too big because some math results in Infinity
             pitch: {min: -1000, max: 1000},
@@ -120,10 +137,10 @@ class Scratch3SoundBlocks {
      * @returns {SoundState} the mutable sound state associated with that target. This will be created if necessary.
      * @private
      */
-    _getSoundState (target) {
+    _getSoundState (target: Target) {
         let soundState = target.getCustomState(Scratch3SoundBlocks.STATE_KEY);
         if (!soundState) {
-            soundState = Clone.simple(Scratch3SoundBlocks.DEFAULT_SOUND_STATE);
+            soundState = Scratch3SoundBlocks.DEFAULT_SOUND_STATE;
             target.setCustomState(Scratch3SoundBlocks.STATE_KEY, soundState);
             target.soundEffects = soundState.effects;
         }
@@ -137,7 +154,7 @@ class Scratch3SoundBlocks {
      * @listens Runtime#event:targetWasCreated
      * @private
      */
-    _onTargetCreated (newTarget, sourceTarget) {
+    _onTargetCreated (newTarget: Target, sourceTarget: Target | undefined) {
         if (sourceTarget) {
             const soundState = sourceTarget.getCustomState(Scratch3SoundBlocks.STATE_KEY);
             if (soundState && newTarget) {
@@ -172,21 +189,21 @@ class Scratch3SoundBlocks {
         return {
             sound_volume: {
                 isSpriteSpecific: true,
-                getId: targetId => `${targetId}_volume`
+                getId: (targetId: string) => `${targetId}_volume`
             }
         };
     }
 
-    playSound (args, util) {
+    playSound (args: {SOUND_MENU: Input}, util: Util) {
         // Don't return the promise, it's the only difference for AndWait
         this._playSound(args, util);
     }
 
-    playSoundAndWait (args, util) {
+    playSoundAndWait (args: {SOUND_MENU: Input}, util: Util) {
         return this._playSound(args, util, STORE_WAITING);
     }
 
-    _playSound (args, util, storeWaiting) {
+    _playSound (args: {SOUND_MENU: Input}, util: Util, storeWaiting?: boolean) {
         const index = this._getSoundIndex(args.SOUND_MENU, util);
         if (index >= 0) {
             const {target} = util;
@@ -203,21 +220,21 @@ class Scratch3SoundBlocks {
         }
     }
 
-    _addWaitingSound (targetId, soundId) {
+    _addWaitingSound (targetId: string, soundId: string | undefined) {
         if (!this.waitingSounds[targetId]) {
             this.waitingSounds[targetId] = new Set();
         }
         this.waitingSounds[targetId].add(soundId);
     }
 
-    _removeWaitingSound (targetId, soundId) {
+    _removeWaitingSound (targetId: string, soundId: string | undefined) {
         if (!this.waitingSounds[targetId]) {
             return;
         }
         this.waitingSounds[targetId].delete(soundId);
     }
 
-    _getSoundIndex (soundName, util) {
+    _getSoundIndex (soundName: Input, util: Util) {
         // if the sprite has no sounds, return -1
         const len = util.target.sprite.sounds.length;
         if (len === 0) {
@@ -231,7 +248,7 @@ class Scratch3SoundBlocks {
         }
 
         // then try using the sound name as a 1-indexed index
-        const oneIndexedIndex = parseInt(soundName, 10);
+        const oneIndexedIndex = parseInt(String(soundName), 10);
         if (!isNaN(oneIndexedIndex)) {
             return MathUtil.wrapClamp(oneIndexedIndex - 1, 0, len - 1);
         }
@@ -240,7 +257,7 @@ class Scratch3SoundBlocks {
         return -1;
     }
 
-    getSoundIndexByName (soundName, util) {
+    getSoundIndexByName (soundName: Input, util: Util) {
         const sounds = util.target.sprite.sounds;
         for (let i = 0; i < sounds.length; i++) {
             if (sounds[i].name === soundName) {
@@ -259,7 +276,7 @@ class Scratch3SoundBlocks {
         }
     }
 
-    _stopAllSoundsForTarget (target) {
+    _stopAllSoundsForTarget (target: Target) {
         if (target.sprite.soundBank) {
             target.sprite.soundBank.stopAllSounds(target);
             if (this.waitingSounds[target.id]) {
@@ -268,7 +285,7 @@ class Scratch3SoundBlocks {
         }
     }
 
-    _stopWaitingSoundsForTarget (target) {
+    _stopWaitingSoundsForTarget (target: Target) {
         if (target.sprite.soundBank) {
             if (this.waitingSounds[target.id]) {
                 for (const soundId of this.waitingSounds[target.id].values()) {
@@ -279,15 +296,15 @@ class Scratch3SoundBlocks {
         }
     }
 
-    setEffect (args, util) {
+    setEffect (args: {EFFECT: Input; VALUE: Input}, util: Util) {
         return this._updateEffect(args, util, false);
     }
 
-    changeEffect (args, util) {
+    changeEffect (args: {EFFECT: Input; VALUE: Input}, util: Util) {
         return this._updateEffect(args, util, true);
     }
 
-    _updateEffect (args, util, change) {
+    _updateEffect (args: {EFFECT: Input; VALUE: Input}, util: Util, change: boolean) {
         const effect = Cast.toString(args.EFFECT).toLowerCase();
         const value = Cast.toNumber(args.VALUE);
 
@@ -317,18 +334,18 @@ class Scratch3SoundBlocks {
         this.runtime.requestRedraw();
     }
 
-    _syncEffectsForTarget (target) {
+    _syncEffectsForTarget (target: Target) {
         if (!target || !target.sprite.soundBank) return;
         target.soundEffects = this._getSoundState(target).effects;
 
         target.sprite.soundBank.setEffects(target);
     }
 
-    clearEffects (args, util) {
+    clearEffects (args: unknown, util: Util) {
         this._clearEffectsForTarget(util.target);
     }
 
-    _clearEffectsForTarget (target) {
+    _clearEffectsForTarget (target: Target) {
         const soundState = this._getSoundState(target);
         for (const effect in soundState.effects) {
             if (!Object.prototype.hasOwnProperty.call(soundState.effects, effect)) continue;
@@ -345,17 +362,17 @@ class Scratch3SoundBlocks {
         }
     }
 
-    setVolume (args, util) {
+    setVolume (args: {VOLUME: Input}, util: Util) {
         const volume = Cast.toNumber(args.VOLUME);
         return this._updateVolume(volume, util);
     }
 
-    changeVolume (args, util) {
+    changeVolume (args: {VOLUME: Input}, util: Util) {
         const volume = Cast.toNumber(args.VOLUME) + util.target.volume;
         return this._updateVolume(volume, util);
     }
 
-    _updateVolume (volume, util) {
+    _updateVolume (volume: number, util: Util) {
         volume = MathUtil.clamp(volume, 0, 100);
         util.target.volume = volume;
         this._syncEffectsForTarget(util.target);
@@ -367,21 +384,21 @@ class Scratch3SoundBlocks {
         this.runtime.requestRedraw();
     }
 
-    getVolume (args, util) {
+    getVolume (args: unknown, util: Util) {
         return util.target.volume;
     }
 
-    soundsMenu (args) {
+    soundsMenu (args: {SOUND_MENU: Input}) {
         return args.SOUND_MENU;
     }
 
-    beatsMenu (args) {
+    beatsMenu (args: {BEATS: Input}) {
         return args.BEATS;
     }
 
-    effectsMenu (args) {
+    effectsMenu (args: {EFFECT: Input}) {
         return args.EFFECT;
     }
 }
 
-module.exports = Scratch3SoundBlocks;
+export = Scratch3SoundBlocks;

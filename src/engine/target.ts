@@ -33,6 +33,17 @@ interface Events {
     listenerCount (event: string): number;
 }
 declare namespace Target {
+    interface CustomStates {
+        'Scratch.sound': {effects: {pitch: number; pan: number; [effect: string]: number}};
+        'Scratch.looks': {
+            drawableId: number | null;
+            skinId: number | null;
+            onSpriteRight: boolean;
+            type: 'say' | 'think';
+            text: string;
+            usageId: string | null;
+        };
+    }
     interface BlockStore {
         revision: number;
         getBlock (id: string): (Sprite.Block & {comment?: string}) | undefined;
@@ -671,6 +682,8 @@ class Target<R extends Target.Runtime = Target.Runtime> extends EventEmitter {
      * @param {string} stateId - specify which piece of state to retrieve.
      * @returns {*} the associated state, if any was found.
      */
+    getCustomState<K extends keyof Target.CustomStates> (stateId: K): Target.CustomStates[K] | undefined;
+    getCustomState (stateId: string): unknown;
     getCustomState (stateId: string) {
         return this._customState[stateId];
     }
