@@ -24,20 +24,20 @@ type Block = Omit<Partial<ExtensionBlockMetadata>, 'func' | 'text'> & {
 };
 type Info = Omit<ExtensionMetadata, 'menus' | 'blocks' | 'name'> & {
     name?: string | object;
-    blocks?: (Block | string)[];
-    menus?: Menus;
+    blocks?: (Block | string)[] | null;
+    menus?: Menus | null;
     targetTypes?: string[];
-    customFieldTypes?: Record<string, object>;
+    customFieldTypes?: Record<string, object> | null;
 };
 type Category = {id: string; name?: string | object};
 type Instance = {getInfo (): unknown; dispose? (): void};
 type Holder = {serviceName?: string | null; instance?: object | null};
-type Entry = {instance: Instance | null; serviceName: string; info: Info};
+type Entry<T = Info> = {instance: Instance | null; serviceName: string; info: T};
 type Waiting = {resolve (): void; reject (reason: unknown): void};
 type WorkerInfo = {extensionURL: string; savedURL?: string; worker: Port; workerId?: number; mode: Mode;
-    staged?: Entry[] | null; getInfoError?: unknown};
+    staged?: Entry<unknown>[] | null; getInfoError?: unknown};
 type Pending = WorkerInfo & Waiting;
-type Stage = {workerId: number; mode: Mode; worker: Port | null; workerInfo?: WorkerInfo; entries: Entry[]; script: Script};
+type Stage<T = Info> = {workerId: number; mode: Mode; worker: Port | null; workerInfo?: WorkerInfo; entries: Entry<T>[]; script: Script};
 type LocationInfo = {line?: number | null; column?: number | null};
 type Failure = LocationInfo & {message: string};
 type Unloaded = {denied: boolean; error: Failure | null};
@@ -111,10 +111,13 @@ const parse = (text: string): unknown => {
 };
 const isMetadata = (value: unknown): value is Info =>
     isRecord(value) && typeof value.id === 'string' &&
-    (value.blocks === undefined || array(value.blocks)) &&
-    (value.menus === undefined || isRecord(value.menus)) &&
-    (value.customFieldTypes === undefined || isRecord(value.customFieldTypes));
+    (!value.blocks || array(value.blocks)) &&
+    (!value.menus || isRecord(value.menus)) &&
+    (value.customFieldTypes == null || isRecord(value.customFieldTypes));
 const metadata = (value: unknown): Info => {
+    if (isRecord(value) && typeof value.id === 'number') {
+        return metadata({...value, id: String(value.id)});
+    }
     if (!isMetadata(value)) throw new Error('Invalid extension metadata');
     return value;
 };
@@ -842,7 +845,7 @@ class ExtensionManager {
     registerExtensionService (serviceName: string) {
         const workerInfo = this.pendingWorkers[workerIdOf(serviceName)];
         if (workerInfo && workerInfo.staged) {
-            return dispatch.call(serviceName, 'getInfo').then(metadata).then(info => {
+            return dispatch.call(serviceName, 'getInfo').then(info => {
                 required(workerInfo.staged).push({serviceName, info, instance: null});
             }, (error: unknown) => {
                 workerInfo.getInfoError = error;
@@ -1513,7 +1516,7 @@ class ExtensionManager {
         throw diagnosticError('load', new Error(`Invalid sandbox mode: ${mode}`));
     }
 
-    async _stageExtensionScript (source: string, mode: Mode): Promise<Stage> {
+    async _stageExtensionScript (source: string, mode: Mode): Promise<Stage<unknown>> {
         const url = toDataURL(source);
         if (mode === 'unsandboxed') {
             const {load} = require('./tw-unsandboxed-extension-runner');
@@ -1550,7 +1553,7 @@ class ExtensionManager {
         return {workerId: required(workerInfo.workerId), mode, worker, workerInfo, entries: required(workerInfo.staged), script: null};
     }
 
-    _discardStage (stage: Stage | null) {
+    _discardStage (stage: Stage<unknown> | null) {
         if (!stage) return;
         for (const {instance, serviceName} of stage.entries) {
             if (instance && dispatch.services[serviceName] === instance) delete dispatch.services[serviceName];
@@ -1585,10 +1588,10 @@ class ExtensionManager {
         scratchRuntime._fillExtensionCategory(category, prepared);
     }
 
-    _validateStage (stage: Stage) {
+    _validateStage (stage: Stage<unknown>): asserts stage is Stage {
         const ids: string[] = [];
         for (const {info} of stage.entries) {
-            if (!info || typeof info !== 'object' || typeof info.id !== 'string' || !/^[a-z0-9]+$/i.test(info.id)) {
+            if (!isRecord(info) || typeof info.id !== 'string' || !/^[a-z0-9]+$/i.test(info.id)) {
                 throw diagnosticError('contract', new Error(
                     'The extension id must be a string of only letters and numbers.'
                 ));
@@ -1603,7 +1606,7 @@ class ExtensionManager {
                 throw diagnosticError('contract', new Error('getInfo().menus must be an object.'));
             }
             const fields = info.customFieldTypes === undefined ? {} : info.customFieldTypes;
-            if (typeof fields !== 'undefined' && (fields === null || typeof fields !== 'object')) {
+            if (!isRecord(fields)) {
                 throw diagnosticError('contract', new Error('getInfo().customFieldTypes must be an object.'));
             }
             for (const fieldName of Object.keys(fields || {})) {
@@ -1612,8 +1615,8 @@ class ExtensionManager {
                 }
             }
             for (const menuName of Object.keys(info.menus || {})) {
-                const menu = required(info.menus)[menuName];
-                const items = menu && typeof menu === 'object' && !Array.isArray(menu) ? menu.items : menu;
+                const menu = member(info.menus, menuName);
+                const items = isRecord(menu) && !array(menu) ? menu.items : menu;
                 if (typeof items === 'string' || typeof items === 'function') continue;
                 try {
                     this.runtime._convertMenuItems(items);
@@ -1625,12 +1628,11 @@ class ExtensionManager {
         }
         for (const entry of stage.entries) {
             try {
-                this._dryBuild(entry);
+                this._dryBuild({...entry, info: metadata(entry.info)});
             } catch (error) {
                 throw diagnosticError('getInfo', error);
             }
         }
-        return ids;
     }
 
     _registerStaged (stage: Stage, url: string, source: string, keepURL: boolean) {
@@ -1753,12 +1755,13 @@ class ExtensionManager {
         const ticket = ++this._reloadCounter;
         for (const oldId of oldIds) this._reloadSequence.set(oldId, ticket);
         const isNewest = () => oldIds.every(oldId => this._reloadSequence.get(oldId) === ticket);
-        let stage: Stage | null = null;
+        let stage: Stage<unknown> | null = null;
         let stagedCompilers: Compilers | null = null;
         try {
             stage = await this._stageExtensionScript(source, mode);
             if (!isNewest()) throw diagnosticError('load', new Error('A newer edit replaced this one.'));
-            const newIds = this._validateStage(stage);
+            this._validateStage(stage);
+            const newIds = stage.entries.map(entry => entry.info.id);
             const currentIds = this._loadedExtensions.has(id) ? this._siblingIds(required(this._workerIdFor(id))) : [];
             if (newIds.length !== currentIds.length || newIds.some(newId => !currentIds.includes(newId))) {
                 throw diagnosticError('contract', new Error(
@@ -2000,14 +2003,15 @@ class ExtensionManager {
             }
             mode = await this.securityManager.getSandboxMode(url);
         }
-        let stage: Stage | null = null;
+        let stage: Stage<unknown> | null = null;
         let ids: string[];
         try {
             stage = await this._stageExtensionScript(source, mode);
             if (this._reloadSequence.get(id) !== ticket) {
                 throw diagnosticError('load', new Error('A newer edit replaced this one.'));
             }
-            ids = this._validateStage(stage);
+            this._validateStage(stage);
+            ids = stage.entries.map(entry => entry.info.id);
             if (!ids.includes(id)) {
                 throw diagnosticError('contract', new Error(
                     `The script must register ${id}, but it registered ${ids.join(', ') || 'nothing'}.`
@@ -2044,11 +2048,12 @@ class ExtensionManager {
             throw diagnosticError('load', new Error('Running this extension without the sandbox was not allowed.'));
         }
         const mode = unsandboxed ? 'unsandboxed' : 'iframe';
-        let stage: Stage | null = null;
+        let stage: Stage<unknown> | null = null;
         let ids: string[];
         try {
             stage = await this._stageExtensionScript(source, mode);
-            ids = this._validateStage(stage);
+            this._validateStage(stage);
+            ids = stage.entries.map(entry => entry.info.id);
             const taken = ids.find(id => this._loadedExtensions.has(id));
             if (taken) {
                 throw diagnosticError('contract', new Error(`Another extension already uses the id ${taken}.`));

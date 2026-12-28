@@ -874,3 +874,44 @@ test('reloading with a new address saves the project with that address', async (
     assert.strictEqual(manager.getExtensionURLs().hot, url, 'a version that does not load is not saved');
     vm.quit();
 });
+
+test('null optional metadata loads and refreshes', async () => {
+    const vm = makeVM();
+    const manager = vm.extensionManager;
+    const extension = {
+        getInfo: () => ({id: 'nullable', blocks: null, menus: null, customFieldTypes: null})
+    };
+    const service = manager._registerInternalExtension(extension);
+    manager._loadedExtensions.set('nullable', service);
+    extension.getInfo = () => ({
+        id: 'nullable', menus: null, customFieldTypes: null,
+        blocks: [{opcode: 'ping', blockType: 'reporter', text: 'ping'}]
+    });
+    extension.ping = () => 'pong';
+    await manager.refreshBlocks('nullable');
+    assert.strictEqual(vm.runtime.getOpcodeFunction('nullable_ping')({}, null), 'pong');
+    vm.quit();
+});
+
+test('sandboxed creation reports a contract error for invalid blocks', async () => {
+    const vm = makeVM();
+    ProtocolWorker.created.length = 0;
+    vm.extensionManager._getWorkerClass = () => Promise.resolve(ProtocolWorker);
+    const failed = assert.rejects(vm.extensionManager.createExtension('invalid'), error => {
+        assert.strictEqual(error.diagnostics[0].kind, 'contract');
+        assert.strictEqual(error.message, 'getInfo().blocks must be an array.');
+        return true;
+    });
+    await tick();
+    const worker = ProtocolWorker.created[0];
+    worker.send({service: 'extensions', method: 'allocateWorker', responseId: 'a', args: []});
+    await tick();
+    const [id] = worker.response('a').result;
+    const service = `extension.${id}.invalidMetadata`;
+    worker.send({service: 'dispatch', method: 'setService', responseId: 's', args: [service]});
+    worker.send({service: 'extensions', method: 'registerExtensionService', responseId: 'r', args: [service]});
+    await worker.answer(service, 'getInfo', {id: 'invalid', blocks: {}});
+    worker.send({service: 'extensions', method: 'onWorkerInit', responseId: 'i', args: [id]});
+    await failed;
+    vm.quit();
+});
