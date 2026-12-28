@@ -87,7 +87,7 @@ try {
         "execute(sequencer, thread);",
         "const pointerX: number = utility.ioQuery('mouse', 'getScratchX');",
         "const lastKey: string = utility.ioQuery('keyboard', 'getLastKeyPressed');",
-        "const procedure: [string[], string[], (string | boolean | number)[]] | null = utility.getProcedureParamNamesIdsAndDefaults('custom');",
+        "const procedure: [string[], string[], unknown[]] | null = utility.getProcedureParamNamesIdsAndDefaults('custom');",
         "import Looks = require('scratch-vm/src/blocks/scratch3_looks');",
         "import Sensing = require('scratch-vm/src/blocks/scratch3_sensing');",
         "import Sound = require('scratch-vm/src/blocks/scratch3_sound');",
