@@ -1,10 +1,7 @@
 type IdMap = Record<string, string>;
 type CommentData = {text?: unknown; blockId?: string | null} | undefined | null;
-interface MapData {
-    scripts?: Record<string, unknown>;
-    modules?: Record<string, unknown>;
-    comments?: Record<string, unknown>;
-}
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+    !!value && typeof value === 'object';
 
 const FRACTCH_MAP_COMMENT_MAGIC = '_fractch_map_';
 const RESERVED_COMMENT_MARKERS = Object.freeze({
@@ -27,22 +24,23 @@ const isReservedComment = (target: {isStage: boolean} | null | undefined, commen
 };
 
 const remapMapCommentText = (text: string, blockIds: IdMap, commentIds: IdMap = {}) => {
-    let data: MapData;
+    let data: unknown;
     try {
-        data = JSON.parse(text.slice(FRACTCH_MAP_COMMENT_MAGIC.length));
+        const parsed: unknown = JSON.parse(text.slice(FRACTCH_MAP_COMMENT_MAGIC.length));
+        data = parsed;
     } catch (e) {
         return text;
     }
-    if (!data || typeof data !== 'object') return text;
+    if (!isRecord(data)) return text;
     for (const key of ['scripts', 'modules'] as const) {
         const entries = data[key];
-        if (!entries || typeof entries !== 'object') continue;
+        if (!isRecord(entries)) continue;
         const remapped: Record<string, unknown> = {};
         for (const id of Object.keys(entries)) remapped[hasOwn(blockIds, id) ? blockIds[id] : id] = entries[id];
         data[key] = remapped;
     }
     const comments = data.comments;
-    if (comments && typeof comments === 'object' && !Array.isArray(comments)) {
+    if (isRecord(comments) && !Array.isArray(comments)) {
         const remapped: Record<string, unknown> = {};
         for (const id of Object.keys(comments)) {
             let entry = comments[id];

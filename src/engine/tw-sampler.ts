@@ -30,7 +30,7 @@ class Sampler {
         this.enableBasic = false;
         this.enableCommands = false;
         this.locations = [];
-        this.blockLocations = new Map();
+        this.blockLocations = new Map<string, Map<string, number>>();
     }
 
     isAvailable () {
@@ -55,7 +55,7 @@ class Sampler {
     blockToLocation (spriteId: string, blockId: string) {
         let spriteLocations = this.blockLocations.get(spriteId);
         if (!spriteLocations) {
-            spriteLocations = new Map();
+            spriteLocations = new Map<string, number>();
             this.blockLocations.set(spriteId, spriteLocations);
         }
 

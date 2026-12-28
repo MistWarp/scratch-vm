@@ -24,7 +24,7 @@ type Failure = Error | string | ValidationFailure;
 type Callback<T> = (error: Failure | null, result?: T) => void;
 type Unpacked = [string, Archive | null];
 type Progress = (stage: 'unzipping' | 'parsing' | 'checking', loaded: number, total: number) => void;
-type Validator = { (input: Project): boolean; errors?: unknown };
+type Validator = { (input: unknown): input is Project; errors?: unknown };
 type SchemaName = keyof typeof schemas.SCHEMAS;
 interface Registry {
     compile (schema: object): Validator;
@@ -35,9 +35,9 @@ type ReaderClass = new () => {readProject (input: unknown[]): {outputJson (): Pr
 declare function require (name: '@turbowarp/jszip'): {loadAsync (input: Binary): Promise<Archive>};
 declare function require (name: 'scratch-parser/lib/unpack'):
     (input: Input, isSprite: boolean, callback: Callback<Unpacked>, progress: Progress) => void;
-declare function require (name: 'scratch-parser/lib/parse'): (input: string, callback: Callback<Project>) => void;
+declare function require (name: 'scratch-parser/lib/parse'): (input: string, callback: Callback<unknown>) => void;
 declare function require (name: '../scsf-bundle.js'): {Reader: ReaderClass};
-declare function require (name: '@turbowarp/sb3fix'): {fixJSON (input: Project): Project};
+declare function require (name: '@turbowarp/sb3fix'): {fixJSON (input: unknown): unknown};
 declare function require (name: 'ajv'): (options: {meta: false; validateSchema: false}) => Registry;
 declare function require (name: `./validators/${SchemaName}.generated.js`): Validator;
 
@@ -67,7 +67,7 @@ const {SCHEMAS, prepareAjv} = schemas;
 let ajv: Registry | null = null;
 const lazyValidator = (name: SchemaName) => {
     let validate: Validator | null = null;
-    const run: Validator = input => {
+    const run: Validator = (input: unknown): input is Project => {
         if (!validate) {
             try {
                 validate = require(`./validators/${name}.generated.js`);
@@ -88,7 +88,7 @@ const validateSprite3 = lazyValidator('sprite3');
 const validateSb2 = lazyValidator('sb2');
 const validateSprite2 = lazyValidator('sprite2');
 
-const validateOnce = function (isSprite: boolean, input: Project, callback: Callback<Project>) {
+const validateOnce = function (isSprite: boolean, input: unknown, callback: Callback<Project>) {
     const validate3 = isSprite ? validateSprite3 : validateSb3;
     if (validate3(input)) {
         input.projectVersion = 3;
@@ -108,7 +108,7 @@ const validateOnce = function (isSprite: boolean, input: Project, callback: Call
     });
 };
 
-const validateWithFix = function (isSprite: boolean, input: Project, callback: Callback<Project>) {
+const validateWithFix = function (isSprite: boolean, input: unknown, callback: Callback<Project>) {
     validateOnce(isSprite, input, (err, result) => {
         if (!err) {
             callback(null, result);
@@ -132,12 +132,13 @@ const validateWithFix = function (isSprite: boolean, input: Project, callback: C
     });
 };
 
-const parseProject = function (input: string, callback: Callback<Project>) {
+const parseProject = function (input: string, callback: Callback<unknown>) {
     const hasBackspaceEscape = typeof input === 'string' &&
         (input.indexOf('\\b') !== -1 || input.indexOf('\\u0008') !== -1);
     if (typeof input === 'string' && !hasBackspaceEscape) {
         try {
-            return callback(null, JSON.parse(input));
+            const parsed: unknown = JSON.parse(input);
+            return callback(null, parsed);
         } catch (e) {
             // Fall through for non-standard JSON supported by scratch-parser.
         }
@@ -154,7 +155,7 @@ const tryConvertScsf = function (content: string) {
         if (content[i] !== '[') return content;
     }
     try {
-        const parsed = JSON.parse(content);
+        const parsed: unknown = JSON.parse(content);
         const Reader = Array.isArray(parsed) && getScsfReader();
         if (Reader) {
             const reader = new Reader();
@@ -180,7 +181,7 @@ const SCSF_JSON_RE = /^([^/]*\/)?scsf\.json$/;
  */
 const looksLikeZip = function (input: Input) {
     if (typeof input === 'string') return false;
-    let bytes = null;
+    let bytes: Uint8Array | null = null;
     if (input instanceof ArrayBuffer) {
         bytes = new Uint8Array(input, 0, Math.min(2, input.byteLength));
     } else if (ArrayBuffer.isView(input)) {
@@ -318,7 +319,7 @@ const unzipProject = function (input: Binary, isSprite: boolean, callback: Callb
                 callback(null, [text, zip]);
             });
         })
-        .catch(error => {
+        .catch((error: unknown) => {
             callback(`Failed to unzip and extract project.json, with error: ${error}`);
         });
 };
@@ -355,7 +356,7 @@ export = function (input: Input, isSprite: boolean, callback: Callback<[Project,
                     return;
                 }
                 onProgress('checking', 0, size);
-                validateWithFix(isSprite, parsedProject!, (validationError, validatedProject) => {
+                validateWithFix(isSprite, parsedProject, (validationError, validatedProject) => {
                     if (validationError) {
                         callback(validationError);
                         return;

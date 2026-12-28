@@ -52,7 +52,7 @@ const createAssetOnce = function (file: ZipEntry, storage: Storage, assetType: K
     }
     let byType = byFile.get(file);
     if (!byType) {
-        byType = new Map();
+        byType = new Map<string, Promise<Asset>>();
         byFile.set(file, byType);
     }
     const assetTypeName = assetType && assetType.name ? assetType.name : String(assetType);
@@ -112,7 +112,7 @@ const deserializeSound = function (sound: Media, runtime: Runtime, zip?: Zip | n
         soundFile = zip.file(fileMatch)[0]; // use first matching file
     }
 
-    let storedFormat = null;
+    let storedFormat: string | null = null;
     if (!soundFile) {
         soundFile = findSoundStoredWithAnotherExtension(zip, fileName);
         if (soundFile) storedFormat = extensionOf(soundFile.name);
@@ -209,7 +209,7 @@ const deserializeCostume = function (costume: Media, runtime: Runtime, zip?: Zip
         log.error(`Could not find costume file associated with the ${costume.name} costume.`);
         return Promise.resolve(null);
     }
-    let assetType = null;
+    let assetType: Kind | null = null;
     const costumeFormat = costume.dataFormat.toLowerCase();
     if (costumeFormat === 'svg') {
         assetType = storage.AssetType.ImageVector;
@@ -225,7 +225,7 @@ const deserializeCostume = function (costume: Media, runtime: Runtime, zip?: Zip
 
     // textLayerMD5 exists if there is a text layer, which is a png of text from Scratch 1.4
     // that was opened in Scratch 2.0. In this case, set costume.textLayerAsset.
-    let textLayerFilePromise;
+    let textLayerFilePromise: Promise<void | null>;
     if (costume.textLayerMD5) {
         const textLayerFile = zip.file(textLayerFileName!);
         if (!textLayerFile) {

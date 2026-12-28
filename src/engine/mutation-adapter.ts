@@ -22,16 +22,15 @@ const decodeHtml = require('decode-html');
  * @return {object} Object representing useful parts of this mutation.
  */
 const mutatorTagToObject = function (dom: Tag): Mutation {
-    const obj: Mutation = Object.create(null);
-    obj.tagName = dom.name;
-    obj.children = [];
+    const obj: Mutation = {__proto__: null, tagName: dom.name, children: []};
     for (const prop in dom.attribs) {
         if (prop === 'xmlns') continue;
         obj[prop] = decodeHtml(dom.attribs[prop]);
         // Note: the capitalization of block info in the following lines is important.
         // The lowercase is read in from xml which normalizes case. The VM uses camel case everywhere else.
         if (prop === 'blockinfo') {
-            obj.blockInfo = JSON.parse(obj.blockinfo!);
+            const blockInfo: unknown = JSON.parse(obj.blockinfo!);
+            obj.blockInfo = blockInfo;
             delete obj.blockinfo;
         }
     }
@@ -53,7 +52,7 @@ const mutatorTagToObject = function (dom: Tag): Mutation {
  * @return {object} Object representing the mutation.
  */
 const mutationAdpater = function (mutation: string | Tag) {
-    let mutationParsed;
+    let mutationParsed: Tag;
     // Check if the mutation is already parsed; if not, parse it.
     if (typeof mutation === 'object') {
         mutationParsed = mutation;

@@ -39,9 +39,9 @@ class ProjectAssetLoad<Asset, SoundBuffer, Image> {
 
     constructor (runtime: Runtime) {
         this.runtime = runtime;
-        this.assetPromises = new Map();
-        this.soundBufferPromises = new Map();
-        this.imagePromises = new Map();
+        this.assetPromises = new Map<string, Promise<Asset>>();
+        this.soundBufferPromises = new Map<string, Promise<SoundBuffer>>();
+        this.imagePromises = new Map<string, Promise<Image>>();
         this.downloadPromises = [];
         this.downloadCompleted = 0;
         this.preparationTotal = 0;
@@ -69,7 +69,7 @@ class ProjectAssetLoad<Asset, SoundBuffer, Image> {
                     this._emit('download');
                     return result;
                 },
-                error => {
+                (error: unknown) => {
                     this.downloadCompleted++;
                     this._emit('download');
                     if (this.assetPromises.get(key) === promise) this.assetPromises.delete(key);

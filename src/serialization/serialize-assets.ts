@@ -28,7 +28,7 @@ interface AssetRuntime<Data> {
 const serializeAssets = function <Data> (runtime: AssetRuntime<Data>, assetType: 'sounds' | 'costumes',
     optTargetId?: string) {
     const targets = optTargetId ? [runtime.getTargetById(optTargetId)] : runtime.targets;
-    const assetDescs = [];
+    const assetDescs: {fileName: string; fileContent: Data}[] = [];
     for (let i = 0; i < targets.length; i++) {
         const currTarget = targets[i];
         const currAssets = currTarget.sprite[assetType];

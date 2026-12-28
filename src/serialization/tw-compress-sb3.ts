@@ -20,9 +20,8 @@ interface Target {
     comments: Record<string, Comment>;
     frames?: Record<string, {blocks?: string[]}>;
 }
-interface CommentMap {
-    [name: string]: Record<string, {before?: unknown}>;
-}
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+    !!value && typeof value === 'object';
 
 const {FRACTCH_MAP_COMMENT_MAGIC, isMapComment, remapMapCommentText} = reserved;
 
@@ -45,8 +44,8 @@ class Pool {
     skippedIds: Set<string>;
 
     constructor () {
-        this.generatedIds = new Map();
-        this.references = new Map();
+        this.generatedIds = new Map<string, string>();
+        this.references = new Map<string, number>();
         this.skippedIds = new Set();
         // IDs in Object.keys(vm.runtime.monitorBlocks._blocks) already have meaning, so make sure to skip those
         // We don't bother listing many here because most would take more than ten million items to be used
@@ -103,22 +102,23 @@ const setCommentText = (comment: Comment, text: string) => {
 const mapCommentIds = (comment: Comment) => {
     const ids: {blocks: string[]; comments: string[]} = {blocks: [], comments: []};
     if (!isMapComment(comment)) return ids;
-    let data: CommentMap;
+    let data: unknown;
     try {
-        data = JSON.parse(fullCommentText(comment).slice(FRACTCH_MAP_COMMENT_MAGIC.length));
+        const parsed: unknown = JSON.parse(fullCommentText(comment).slice(FRACTCH_MAP_COMMENT_MAGIC.length));
+        data = parsed;
     } catch (e) {
         return ids;
     }
-    if (!data || typeof data !== 'object') return ids;
+    if (!isRecord(data)) return ids;
     for (const key of ['scripts', 'modules']) {
-        if (data[key] && typeof data[key] === 'object') ids.blocks.push(...Object.keys(data[key]));
+        if (isRecord(data[key])) ids.blocks.push(...Object.keys(data[key]));
     }
     const comments = data.comments;
-    if (comments && typeof comments === 'object' && !Array.isArray(comments)) {
+    if (isRecord(comments) && !Array.isArray(comments)) {
         for (const id of Object.keys(comments)) {
             ids.comments.push(id);
             const entry = comments[id];
-            if (entry && typeof entry === 'object' && typeof entry.before === 'string') ids.blocks.push(entry.before);
+            if (entry && typeof entry === 'object' && 'before' in entry && typeof entry.before === 'string') ids.blocks.push(entry.before);
         }
     }
     return ids;

@@ -62,8 +62,8 @@ interface Signature {
 interface Runtime {
     _blockInfo: Category[];
     targets: Target[];
-    getTargetForStage (): Target | null;
-    getTargetById (id: string): Target | null;
+    getTargetForStage (): Target | null | undefined;
+    getTargetById (id: string): Target | null | undefined;
     getMonitorState (): {values (): MonitorRecord[]};
 }
 interface Declarations {
@@ -137,7 +137,7 @@ const argumentOrder = (text: string, args: Record<string, Argument>) => {
 const getExtensionSignatures = (runtime: Runtime) => {
     const signatures: Record<string, Signature> = {};
     for (const category of runtime._blockInfo || []) {
-        const blocks = [];
+        const blocks: Signature['blocks'] = [];
         for (const block of category.blocks || []) {
             const info = block && block.info;
             if (!info || !info.opcode || !block.json) continue;
@@ -198,7 +198,8 @@ const collectSubtree = (blocks: Blocks, rootId: string, into: Blocks) => {
     return into;
 };
 
-const copyBlock = (block: Block): Block => JSON.parse(JSON.stringify(block));
+const parseBlockCopy: (text: string) => Block = JSON.parse;
+const copyBlock = (block: Block): Block => parseBlockCopy(JSON.stringify(block));
 
 const serializeComment = (comment: Comment) => ({
     blockId: comment.blockId || null,
@@ -303,7 +304,7 @@ const getFractchContext = (vm: {runtime: Runtime; _projectLoadGeneration?: numbe
     const runtime = vm.runtime;
     const extensionSignatures = getExtensionSignatures(runtime);
     const extensionSignatureHash = hashString(stableStringify(extensionSignatures));
-    let targets;
+    let targets: Target[];
     if (typeof targetId === 'string') {
         const target = runtime.getTargetById(targetId);
         if (!target || !target.isOriginal) throw new Error(`No target with id ${targetId}`);
@@ -346,7 +347,7 @@ const getCodeStateHash = (runtime: Runtime, target: Target) => {
         .map(id => [id, serializeComment(target.comments[id])]);
     const variables = Object.keys(target.variables).sort()
         .map(id => declarationSummary(target.variables[id]));
-    const stageReferences = [];
+    const stageReferences: ReturnType<typeof declarationSummary>[] = [];
     const stage = runtime.getTargetForStage();
     if (!target.isStage && stage) {
         for (const id of Array.from(referencedDeclarationIds(live)).sort()) {

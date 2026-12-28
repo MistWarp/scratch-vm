@@ -38,7 +38,7 @@ const findCompressedPrototype = () => {
         .generateAsync({type: 'uint8array'})
         .then(data => JSZip.loadAsync(data))
         .then(zip => {
-            compressedPrototype = Object.getPrototypeOf(zip.files.a._data);
+            compressedPrototype = Reflect.getPrototypeOf(zip.files.a._data);
         })
         .catch(() => {});
 };
@@ -81,7 +81,8 @@ const reuseCompressedAsset = (file: ZipFile, data: unknown) => {
     if (!cached) {
         rememberCompression(file, data);
     } else if (compressedPrototype) {
-        file._data = Object.assign(Object.create(compressedPrototype), cached);
+        const createObject: (prototype: object) => object = Object.create;
+        file._data = Object.assign(createObject(compressedPrototype), cached);
         file._dataBinary = true;
     }
 };

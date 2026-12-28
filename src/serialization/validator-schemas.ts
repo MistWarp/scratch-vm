@@ -8,6 +8,7 @@ interface SchemaRegistry {
     getSchema (id: string): unknown;
     addSchema (schema: object): unknown;
 }
+declare function require (name: 'scratch-parser/lib/sb3_definitions.json'): Definitions;
 declare function require (name: `scratch-parser/lib/${string}.json`): object;
 
 // The project schemas, shared by validate-project.js and tools/generate-validators.js.
@@ -25,7 +26,8 @@ let sb3Definitions: Definitions | null = null;
 const getSb3Definitions = () => {
     if (!sb3Definitions) {
         // Copy so that removing the list item type does not change scratch-parser's own copy.
-        sb3Definitions = JSON.parse(JSON.stringify(require('scratch-parser/lib/sb3_definitions.json'))) as Definitions;
+        const parseCopy: (text: string) => Definitions = JSON.parse;
+        sb3Definitions = parseCopy(JSON.stringify(require('scratch-parser/lib/sb3_definitions.json')));
         const list = sb3Definitions.definitions && sb3Definitions.definitions.list;
         if (list && Array.isArray(list.items) && list.items[1]) {
             delete list.items[1].items;
