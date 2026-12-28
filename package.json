@@ -34,7 +34,7 @@
     "./src/*": "./dist/src/*.js"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node scripts/check-types.mjs",
     "emit:vm": "node scripts/emit-vm.mjs",
     "prepack": "npm run emit:vm",
     "pack:vm": "npm run emit:vm && node scripts/stage-package.mjs && npm pack ./dist/package --pack-destination dist",

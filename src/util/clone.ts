@@ -1,4 +1,5 @@
 type Plain = string | number | boolean | null | Plain[] | {[key: string]: Plain};
+const parsePlain: (text: string) => Plain = JSON.parse;
 
 /** Returned by copyPlain when a value needs JSON's own rules. */
 const NOT_PLAIN = Symbol('not plain');
@@ -21,7 +22,7 @@ const copyPlain = (value: unknown, depth: number): Plain | typeof NOT_PLAIN => {
     case 'object': {
         if (value === null) return null;
         if (depth > 64) return NOT_PLAIN;
-        const proto = Object.getPrototypeOf(value);
+        const proto = Reflect.getPrototypeOf(value);
         if (proto === Array.prototype) {
             const array = value as unknown[];
             const copy = new Array<Plain>(array.length);
@@ -61,7 +62,7 @@ class Clone {
     }
 
     static isRecordOf (value: object, keyCount: number) {
-        return Object.getPrototypeOf(value) === Object.prototype && Object.keys(value).length === keyCount;
+        return Reflect.getPrototypeOf(value) === Object.prototype && Object.keys(value).length === keyCount;
     }
 
     /**
@@ -73,7 +74,7 @@ class Clone {
     static simple (original: unknown): Plain {
         // Every new clone copies its extensions' state through here, so skip the JSON text when the data is plain.
         const copy = copyPlain(original, 0);
-        return copy === NOT_PLAIN ? JSON.parse(JSON.stringify(original)) : copy;
+        return copy === NOT_PLAIN ? parsePlain(JSON.stringify(original)) : copy;
     }
 }
 

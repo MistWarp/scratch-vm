@@ -9,6 +9,22 @@ import xmlEscape = require('../util/xml-escape');
 type VariableKind = '' | 'list' | 'broadcast_msg';
 type Scalar = string | boolean | number;
 
+interface ListSearchIndex {
+    array: Scalar[] | null;
+    length: number;
+    indexed: number;
+    scanned: number;
+    patience: number;
+    hits: number;
+    numbers: Map<number, number> | null;
+    strings: Map<string, number> | null;
+    snapshot: Scalar[] | null;
+    texts: number;
+    saved: number;
+    epochs: number;
+    epoch: number;
+}
+
 class Variable {
     id: string;
     name: string;
@@ -16,7 +32,7 @@ class Variable {
     isCloud: boolean | undefined;
     value: Scalar | Scalar[];
     _monitorUpToDate?: boolean | number;
-    _searchIndex?: object | null;
+    _searchIndex?: ListSearchIndex | null;
 
     /**
      * Do not new() this class directly - use Variable.create instead.

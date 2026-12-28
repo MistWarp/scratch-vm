@@ -22,7 +22,7 @@ class MonitorState {
         /**
          * @type {Map<string, MonitorRecord>}
          */
-        this.map = new Map();
+        this.map = new Map<string, MonitorRecord>();
 
         /**
          * True if modified.

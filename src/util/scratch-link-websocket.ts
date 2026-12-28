@@ -1,3 +1,8 @@
+interface LinkSocket extends WebSocket {
+    onopen: ((this: WebSocket, event: Event) => void) | null;
+    onerror: ((this: WebSocket, event: Event) => void) | null;
+}
+
 /**
  * This class provides a ScratchLinkSocket implementation using WebSockets,
  * attempting to connect with the locally installed Scratch-Link.
@@ -17,7 +22,7 @@ class ScratchLinkWebSocket {
     _onClose: WebSocket['onclose'];
     _onError: WebSocket['onerror'];
     _handleMessage: ((message: unknown) => void) | null;
-    _ws: WebSocket | null;
+    _ws: LinkSocket | null;
 
     constructor (type: string) {
         this._type = type;
@@ -34,7 +39,7 @@ class ScratchLinkWebSocket {
             throw new Error('Must set open, close, message and error handlers before calling open on the socket');
         }
 
-        let pathname;
+        let pathname: string;
         switch (this._type) {
         case 'BLE':
             pathname = 'scratch/ble';
@@ -132,7 +137,7 @@ class ScratchLinkWebSocket {
     }
 
     _onMessage (e: MessageEvent<string>) {
-        const json = JSON.parse(e.data);
+        const json: unknown = JSON.parse(e.data);
         this._handleMessage!(json);
     }
 }
