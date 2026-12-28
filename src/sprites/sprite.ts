@@ -4,7 +4,7 @@ declare namespace Sprite {
         assetId?: string;
         dataFormat?: string;
         md5?: string;
-        asset?: {assetId: string; dataFormat: string; data: Uint8Array};
+        asset?: {assetId: string; dataFormat: string; data: Uint8Array} | null;
     }
     interface Costume extends Media {
         skinId?: number;
@@ -20,7 +20,7 @@ declare namespace Sprite {
         format?: string;
     }
     interface Bank {
-        play (target: RenderedTarget, id: string): Promise<unknown>;
+        playSound (target: RenderedTarget, id: string): Promise<unknown>;
         removeSoundPlayer? (id: string): void;
         dispose (): void;
     }

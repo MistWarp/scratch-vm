@@ -57,6 +57,21 @@ declare namespace RenderedTarget {
     }
 }
 interface TargetState {
+    on <Args extends unknown[]>(event: string, listener: (...args: Args) => void): this;
+    off <Args extends unknown[]>(event: string, listener: (...args: Args) => void): this;
+    emit (event: string, ...args: unknown[]): boolean;
+    getCustomState (id: string): unknown;
+    setCustomState (id: string, value: unknown): void;
+    lookupVariableById (id: string): Variable | undefined;
+    lookupVariableByNameAndType (name: string, type?: Variable['type'], skipStage?: boolean): Variable | null | undefined;
+    lookupOrCreateList (id: string, name: string): Variable;
+    lookupOrCreateVariable (id: string, name: string): Variable;
+    getAllVariableNamesInScopeByType (type?: Variable['type'], skipStage?: boolean): string[];
+    createVariable (id: string, name: string, type: Variable['type'], isCloud?: boolean): void;
+    deleteVariable (id: string): void;
+    renameVariable (id: string, name: string): void;
+    updateComment (id: string, change: Partial<Omit<Comment, 'id' | 'toXML'>>): boolean;
+    deleteComment (id: string, blockId?: string | null): void;
     runtime: RenderedTarget.Runtime;
     id: string;
     blocks: Sprite.BlockStore;
@@ -310,7 +325,7 @@ class RenderedTarget extends Target {
         /* eslint-enable no-console */
         const bank = this.sprite.soundBank;
         const audioPlayerProxy = {
-            playSound: (soundId: string) => bank!.play(this, soundId)
+            playSound: (soundId: string) => bank!.playSound(this, soundId)
         };
 
         Object.defineProperty(this, 'audioPlayer', {
