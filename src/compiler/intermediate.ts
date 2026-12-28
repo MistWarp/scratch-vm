@@ -1,8 +1,29 @@
-// @ts-check
+import Cast = require('../util/cast');
+import enums = require('./enums.js');
+const {InputOpcode, InputType} = enums;
+import type Target = require('../sprites/rendered-target');
+type Reporter = typeof InputOpcode[keyof typeof InputOpcode];
+type Command = typeof enums.StackOpcode[keyof typeof enums.StackOpcode];
+type Scalar = string | number | boolean;
+type Constant = Scalar | number[];
+type InputValue = Constant | IntermediateInput | IntermediateStack | null | undefined |
+    InputValue[] | {[key: string]: InputValue};
+interface Inputs {
+    [name: string]: InputValue;
+}
+interface AnalysisState {
+    variables: Record<string, number>;
+    cleared: boolean;
+    clone (): AnalysisState;
+    clear (): boolean;
+}
+type Procedure = (...args: Scalar[]) => Scalar | void | Generator<unknown, Scalar | void, unknown>;
+type Factory = (target: Target, procedures: Record<string, Procedure>, checks: (() => boolean)[]) => Procedure;
+const numeric = <T>(value: T): number => +value;
+const isTypeName = (name: string): name is keyof typeof InputType =>
+    Object.prototype.hasOwnProperty.call(InputType, name);
 
-const Cast = require('../util/cast');
-const {InputOpcode, InputType} = require('./enums.js');
-const log = require('../util/log');
+import log = require('../util/log');
 
 /**
  * @fileoverview Common intermediates shared amongst parts of the compiler.
@@ -12,12 +33,20 @@ const log = require('../util/log');
  * Describes a 'stackable' block (eg. show)
  */
 class IntermediateStackBlock {
+    opcode: Command;
+    inputs: Inputs;
+    yields: boolean;
+    blockId: string | null;
+    ignoreState: boolean;
+    entryState: AnalysisState | null;
+    exitState: AnalysisState | null;
+
     /**
      * @param {import("./enums").StackOpcode} opcode
      * @param {Object} inputs
      * @param {boolean} yields
      */
-    constructor (opcode, inputs = {}, yields = false) {
+    constructor (opcode: Command, inputs: Inputs = {}, yields = false) {
         /**
          * The type of the stackable block.
          * @type {import("./enums").StackOpcode}
@@ -61,8 +90,13 @@ class IntermediateStackBlock {
  * This could be a constant, variable or math operation.
  */
 class IntermediateInput {
+    opcode: Reporter;
+    type: number;
+    inputs: Inputs;
+    yields: boolean;
 
-    static getNumberInputType (number) {
+
+    static getNumberInputType (number: number) {
         if (typeof number !== 'number') throw new Error('Expected a number.');
         if (number === Infinity) return InputType.NUMBER_POS_INF;
         if (number === -Infinity) return InputType.NUMBER_NEG_INF;
@@ -79,7 +113,7 @@ class IntermediateInput {
      * @param {Object} inputs
      * @param {boolean} yields
      */
-    constructor (opcode, type, inputs = {}, yields = false) {
+    constructor (opcode: Reporter, type: number, inputs: Inputs = {}, yields = false) {
         /**
          * @type {InputOpcode}
          */
@@ -106,10 +140,10 @@ class IntermediateInput {
      * @param {*} value The value
      * @returns {boolean}
      */
-    isConstant (value) {
+    isConstant (value: Constant) {
         if (this.opcode !== InputOpcode.CONSTANT) return false;
         let equal = this.inputs.value === value;
-        if (!equal && typeof value === 'number') equal = (+this.inputs.value) === value;
+        if (!equal && typeof value === 'number') equal = (numeric(this.inputs.value)) === value;
         return equal;
     }
 
@@ -118,7 +152,7 @@ class IntermediateInput {
      * @param {InputType} type
      * @returns {boolean}
      */
-    isAlwaysType (type) {
+    isAlwaysType (type: number) {
         return (this.type & type) === this.type;
     }
 
@@ -127,7 +161,7 @@ class IntermediateInput {
      * @param {InputType} type
      * @returns
      */
-    isSometimesType (type) {
+    isSometimesType (type: number) {
         return (this.type & type) !== 0;
     }
 
@@ -138,8 +172,8 @@ class IntermediateInput {
      * @param {InputType} targetType
      * @returns {IntermediateInput} An input with the new type.
      */
-    toType (targetType) {
-        let castOpcode;
+    toType (targetType: number): IntermediateInput {
+        let castOpcode: Reporter;
         switch (targetType) {
         case InputType.BOOLEAN:
             castOpcode = InputOpcode.CAST_BOOLEAN;
@@ -180,7 +214,7 @@ class IntermediateInput {
                     this.type = InputType.NUMBER;
                     this.inputs.value = +Cast.toBoolean(this.inputs.value);
                 }
-                const numberValue = +this.inputs.value;
+                const numberValue = numeric(this.inputs.value);
                 if (numberValue) {
                     this.inputs.value = numberValue;
                 } else /* numberValue is one of 0, -0, or NaN */ if (Object.is(numberValue, -0)) {
@@ -215,10 +249,11 @@ class IntermediateInput {
  * @param {InputType} type
  * @returns {string}
  */
-const stringifyType = type => {
-    let formatFlags = [];
+const stringifyType = (type: number) => {
+    let formatFlags: (keyof typeof InputType)[] = [];
 
     for (const enumValue in InputType) {
+        if (!isTypeName(enumValue)) continue;
         const testFormat = InputType[enumValue];
 
         if ((testFormat & type) === testFormat) {
@@ -233,7 +268,7 @@ const stringifyType = type => {
         }
     }
 
-    let str = null;
+    let str: string | null = null;
 
     for (const formatFlag of formatFlags) {
         if (str === null) {
@@ -255,10 +290,12 @@ const stringifyType = type => {
  * of a C block.
  */
 class IntermediateStack {
+    blocks: IntermediateStackBlock[];
+
     /**
      * @param {IntermediateStackBlock[]} [blocks]
      */
-    constructor (blocks) {
+    constructor (blocks?: IntermediateStackBlock[] | null) {
         /** @type {IntermediateStackBlock[]} */
         this.blocks = blocks ?? [];
     }
@@ -269,6 +306,20 @@ class IntermediateStack {
  * Scripts do not necessarily have hats.
  */
 class IntermediateScript {
+    topBlockId: string | null;
+    stack: IntermediateStack | null;
+    isProcedure: boolean;
+    procedureVariant: string;
+    procedureCode: string;
+    arguments: string[];
+    isWarp: boolean;
+    yields: boolean;
+    warpTimer: boolean;
+    dependedProcedures: string[];
+    cachedCompileResult: Factory | null;
+    cachedAnalysisEndState: AnalysisState | null;
+    executableHat: boolean;
+
     constructor () {
         /**
          * The ID of the top block of this script.
@@ -357,12 +408,15 @@ class IntermediateScript {
  * An IntermediateRepresentation contains scripts.
  */
 class IntermediateRepresentation {
+    entry: IntermediateScript;
+    procedures: Record<string, IntermediateScript>;
+
     /**
      *
      * @param {IntermediateScript} entry
      * @param {Object.<string, IntermediateScript>} procedures
      */
-    constructor (entry, procedures) {
+    constructor (entry: IntermediateScript, procedures: Record<string, IntermediateScript>) {
         /**
          * The entry point of this IR.
          * @type {IntermediateScript}
@@ -381,12 +435,12 @@ class IntermediateRepresentation {
      * @param {string} proccode
      * @returns {IntermediateScript | undefined}
      */
-    getProcedure (proccode) {
+    getProcedure (proccode: string) {
         return Object.values(this.procedures).find(procedure => procedure.procedureCode === proccode);
     }
 }
 
-module.exports = {
+export = {
     IntermediateStackBlock,
     IntermediateInput,
     IntermediateStack,
