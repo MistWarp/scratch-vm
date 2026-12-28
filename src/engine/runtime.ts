@@ -103,11 +103,11 @@ type Addon = {
     hidden?: boolean;
     callback (args: Dict<unknown> | null, util: BlockUtility): unknown;
 };
-type Products = Dict<unknown>[];
+type Products = unknown[];
 type ProjectSettings = {
     framerate?: number; turbo?: boolean; hq?: boolean; width?: number; height?: number;
     runtimeOptions?: Partial<RuntimeOptions>; interpolation?: boolean; products?: Products;
-    items?: Products; categoryOrder?: string[]; testEntitlements?: Dict<string[]>; mistwarpTheme?: unknown;
+    items?: Products; categoryOrder?: string[]; testEntitlements?: Dict<unknown>; mistwarpTheme?: unknown;
 };
 type IoDevices = {
     clock: Clock; cloud: Cloud; keyboard: Keyboard; mouse: Mouse; mouseWheel: MouseWheel;
@@ -163,12 +163,6 @@ const member = (object: object, key: string) => {
 const isArray = (value: unknown): value is unknown[] => Array.isArray(value);
 const isCompiler = (value: unknown): value is NonNullable<Descriptor['compFunc']> => typeof value === 'function';
 const isRecord = (value: unknown): value is Dict<unknown> => !!value && typeof value === 'object';
-const isProducts = (value: unknown): value is Products => Array.isArray(value) && value.every(isRecord);
-const isEntitlements = (value: unknown): value is Dict<string[]> => isRecord(value) &&
-    Object.values(value).every(users => Array.isArray(users) && users.every((user: unknown) => typeof user === 'string'));
-const isRuntimeOptions = (value: unknown): value is Partial<RuntimeOptions> => isRecord(value) &&
-    (value.maxClones === undefined || typeof value.maxClones === 'number') &&
-    ['miscLimits', 'fencing', 'caseSensitiveLists'].every(k => value[k] === undefined || typeof value[k] === 'boolean');
 const isPackageName = (key: string): key is keyof typeof defaultBlockPackages =>
     Object.prototype.hasOwnProperty.call(defaultBlockPackages, key);
 const isPrimitive = (value: unknown): value is NonNullable<Fill[0]['_primitives'][string]> =>
@@ -436,7 +430,7 @@ class Runtime extends EventEmitter {
     _storedProjectOptions?: Dict<unknown> | null;
     _products?: Products;
     _items?: Products;
-    _testEntitlements?: Dict<string[]>;
+    _testEntitlements?: Dict<unknown>;
     extensionButtons: Map<string, () => void>;
     fontManager: FontManager;
     assetManager: AssetManager;
@@ -1702,7 +1696,7 @@ class Runtime extends EventEmitter {
      * @param {?boolean} opts.updateMonitor true if the script should update a monitor value
      * @return {!Thread} The newly created thread.
      */
-    _pushThread (id: string, target: Target, opts?: ThreadOptions) {
+    _pushThread (id: string, target: Target | null, opts?: ThreadOptions) {
         const stackClick = Boolean(opts && opts.stackClick);
         const updateMonitor = Boolean(opts && opts.updateMonitor);
         const thread = new Thread(id, true);
@@ -1711,12 +1705,12 @@ class Runtime extends EventEmitter {
         thread.updateMonitor = updateMonitor;
         thread.blockContainer = updateMonitor ?
             this.monitorBlocks :
-            target.blocks;
+            required(target).blocks;
 
         thread.threadIndex = this.threads.push(thread) - 1;
         thread.inThreadList = true;
         if (!stackClick && !updateMonitor) {
-            const state = Thread.scriptStateFor(target, id);
+            const state = Thread.scriptStateFor(required(target), id);
             state.thread = thread;
             thread.scriptState = state;
             this._threadMapStale = true;
@@ -1865,7 +1859,7 @@ class Runtime extends EventEmitter {
             return;
         }
         // Otherwise add it.
-        this._monitorThreads.set(topBlockId, this._pushThread(topBlockId, required(optTarget), {updateMonitor: true}));
+        this._monitorThreads.set(topBlockId, this._pushThread(topBlockId, optTarget, {updateMonitor: true}));
     }
 
     /**
@@ -2881,17 +2875,17 @@ class Runtime extends EventEmitter {
         if (!isRecord(parsed)) return;
         this._storedProjectOptions = parsed;
 
-        if (isProducts(parsed.products)) {
+        if (isArray(parsed.products)) {
             this._products = parsed.products;
         } else {
             this._products = [];
         }
-        if (isProducts(parsed.items)) {
+        if (isArray(parsed.items)) {
             this._items = parsed.items;
         } else {
             this._items = [];
         }
-        if (isEntitlements(parsed.testEntitlements)) {
+        if (isRecord(parsed.testEntitlements)) {
             this._testEntitlements = parsed.testEntitlements;
         } else {
             this._testEntitlements = {};
@@ -2906,8 +2900,8 @@ class Runtime extends EventEmitter {
         if (parsed.interpolation) {
             this.setInterpolation(true);
         }
-        if (isRuntimeOptions(parsed.runtimeOptions)) {
-            this.setRuntimeOptions(parsed.runtimeOptions);
+        if (parsed.runtimeOptions) {
+            this.setRuntimeOptions(Object.assign({}, parsed.runtimeOptions));
         }
         if (parsed.hq && this.renderer) {
             this.renderer.setUseHighQualityRender(true);
@@ -3037,7 +3031,7 @@ class Runtime extends EventEmitter {
 
     getProducts () {
         if (Array.isArray(this._products)) return this._products;
-        if (this._storedProjectOptions && isProducts(this._storedProjectOptions.products)) {
+        if (this._storedProjectOptions && isArray(this._storedProjectOptions.products)) {
             return this._storedProjectOptions.products;
         }
         return [];
@@ -3051,7 +3045,7 @@ class Runtime extends EventEmitter {
 
     getItems () {
         if (Array.isArray(this._items)) return this._items;
-        if (this._storedProjectOptions && isProducts(this._storedProjectOptions.items)) {
+        if (this._storedProjectOptions && isArray(this._storedProjectOptions.items)) {
             return this._storedProjectOptions.items;
         }
         return [];
@@ -3067,13 +3061,13 @@ class Runtime extends EventEmitter {
         if (this._testEntitlements && typeof this._testEntitlements === 'object') {
             return this._testEntitlements;
         }
-        if (this._storedProjectOptions && isEntitlements(this._storedProjectOptions.testEntitlements)) {
+        if (this._storedProjectOptions && isRecord(this._storedProjectOptions.testEntitlements)) {
             return this._storedProjectOptions.testEntitlements;
         }
         return {};
     }
 
-    setTestEntitlements (entitlements: Dict<string[]>) {
+    setTestEntitlements (entitlements: Dict<unknown>) {
         this._testEntitlements = (entitlements && typeof entitlements === 'object') ? entitlements : {};
         this.storeProjectOptions({testEntitlements: this._testEntitlements});
         this.emit(RuntimeEvents.ENTITLEMENTS_CHANGED, this._testEntitlements);
@@ -3085,7 +3079,7 @@ class Runtime extends EventEmitter {
             .toLowerCase();
         if (!pid || !user) return false;
         const entitlements = {...this.getTestEntitlements()};
-        const currentList = Array.isArray(entitlements[pid]) ? [...entitlements[pid]] : [];
+        const currentList = isArray(entitlements[pid]) ? [...entitlements[pid]] : [];
         if (!currentList.includes(user)) {
             currentList.push(user);
             entitlements[pid] = currentList;
@@ -3100,8 +3094,8 @@ class Runtime extends EventEmitter {
             .toLowerCase();
         if (!pid || !user) return false;
         const entitlements = {...this.getTestEntitlements()};
-        if (!Array.isArray(entitlements[pid])) return false;
-        const filtered = entitlements[pid].filter(u => u.toLowerCase() !== user);
+        if (!isArray(entitlements[pid])) return false;
+        const filtered = entitlements[pid].filter(u => typeof u !== 'string' || u.toLowerCase() !== user);
         entitlements[pid] = filtered;
         this.setTestEntitlements(entitlements);
         return true;
@@ -3113,8 +3107,8 @@ class Runtime extends EventEmitter {
             .toLowerCase();
         if (!pid || !user) return false;
         const entitlements = this.getTestEntitlements();
-        const list = Array.isArray(entitlements[pid]) ? entitlements[pid] : [];
-        return list.some(u => u.toLowerCase() === user);
+        const list = isArray(entitlements[pid]) ? entitlements[pid] : [];
+        return list.some(u => typeof u === 'string' && u.toLowerCase() === user);
     }
 
     /**

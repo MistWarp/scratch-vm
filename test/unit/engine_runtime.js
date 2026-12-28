@@ -357,3 +357,19 @@ test('moving a target in the execution order places it like a splice for any dis
         }
     }
 });
+
+test('stage monitors can run before an editing target is selected', () => {
+    const runtime = new Runtime();
+    const stage = new Target(runtime);
+    stage.isStage = true;
+    runtime.addTarget(stage);
+    runtime.monitorBlocks.createBlock({
+        id: 'monitor', opcode: 'sensing_timer', inputs: {}, fields: {}, isMonitored: true
+    });
+    let stepped = false;
+    runtime.addStepListener({after: () => {
+        stepped = true;
+    }});
+    runtime._step();
+    assert.strictEqual(stepped, true);
+});
