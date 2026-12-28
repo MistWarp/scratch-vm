@@ -48,7 +48,7 @@ interface ReusedValue {
     variable: VariableRef | null;
 }
 interface Inputs {
-    fields?: Record<string, Scalar>;
+    fields?: Record<string, unknown>;
     mutation?: {itemcount?: string | number};
     effect?: string;
     format?: string;

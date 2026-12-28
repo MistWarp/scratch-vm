@@ -672,7 +672,7 @@ class ScriptTreeGenerator {
         case 'sensing_mousey':
             return new IntermediateInput(InputOpcode.SENSING_MOUSE_Y, InputType.NUMBER);
         case 'sensing_of': {
-            const property = block.fields.PROPERTY.value;
+            const property = String(block.fields.PROPERTY.value);
             const object = this.descendInputOfBlock(block, 'OBJECT').toType(InputType.STRING);
 
             if (object.opcode !== InputOpcode.CONSTANT) {
@@ -1084,7 +1084,7 @@ class ScriptTreeGenerator {
             });
         case 'motion_setrotationstyle':
             return new IntermediateStackBlock(StackOpcode.MOTION_ROTATION_STYLE_SET, {
-                style: block.fields.STYLE.value
+                style: String(block.fields.STYLE.value)
             });
         case 'motion_setx':
             return new IntermediateStackBlock(StackOpcode.MOTION_X_SET, {
@@ -1516,7 +1516,7 @@ class ScriptTreeGenerator {
      */
     descendCompatLayerInput (block: Block): Input {
         const inputs: Record<string, Input> = {};
-        const fields: Record<string, string | number | boolean> = {};
+        const fields: Record<string, unknown> = {};
         for (const name of Object.keys(block.inputs)) {
             inputs[name] = this.descendInputOfBlock(block, name, true);
         }
@@ -1576,7 +1576,7 @@ class ScriptTreeGenerator {
         for (const name of Object.keys(block.inputs)) {
             inputs[name] = this.descendInputOfBlock(block, name, true);
         }
-        const fields: Record<string, string | number | boolean> = {};
+        const fields: Record<string, unknown> = {};
         for (const name of Object.keys(block.fields)) {
             fields[name] = block.fields[name].value;
         }
@@ -1615,7 +1615,7 @@ class ScriptTreeGenerator {
             if (name.startsWith('SUBSTACK')) continue;
             inputs[name] = this.descendInputOfBlock(block, name, true);
         }
-        const fields: Record<string, string | number | boolean> = {};
+        const fields: Record<string, unknown> = {};
         for (const name of Object.keys(block.fields)) {
             fields[name] = block.fields[name].value;
         }
@@ -1656,7 +1656,7 @@ class ScriptTreeGenerator {
             }
         }
 
-        const fields: Record<string, string | number | boolean> = {};
+        const fields: Record<string, unknown> = {};
         for (const name of Object.keys(block.fields)) {
             fields[name] = block.fields[name].value;
         }

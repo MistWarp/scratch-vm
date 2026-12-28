@@ -2,7 +2,7 @@ import type Variable = require('../engine/variable');
 
 type Kind = '' | 'list';
 type Id = string | null | undefined;
-type Field = {id?: string | null; value: string | number | boolean};
+type Field = {id?: string | null; value: unknown};
 type Variables = Record<string, Variable>;
 interface Block {
     opcode: string;

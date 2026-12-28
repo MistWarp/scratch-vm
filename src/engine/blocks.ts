@@ -50,10 +50,10 @@ type EditorEvent = (({blockId: string} & (
     {type: 'frame_delete'; frameId: string}
 ) & BlockEvent;
 interface Mutation extends ReturnType<typeof mutationAdapter> {
-    proccode?: string; warp?: boolean | string; return?: boolean | string; itemcount?: string | number;
+    proccode?: string; warp?: unknown; return?: boolean | string; itemcount?: string | number;
     argumentids?: string; argumentnames?: string; argumentdefaults?: string;
 }
-type Field = {id?: string | null; name: string; value: string | number | boolean; variableType?: string};
+type Field = {id?: string | null; name: string; value: unknown; variableType?: string};
 type Block = Blocks.Data;
 type Result = ReturnType<typeof compile>;
 type ParametersList = [string[], string[], unknown[]];

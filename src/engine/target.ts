@@ -1,7 +1,7 @@
 import type Sprite = require('../sprites/sprite');
 type Kind = Variable['type'];
 type Variables = Record<string, Variable>;
-type Reference = {type: Kind; referencingField: {id?: string | null; value: string | number | boolean}};
+type Reference = {type: Kind; referencingField: {id?: string | null; value: unknown}};
 type References = Record<string, Reference[]>;
 type CommentChange = Partial<Pick<Comment, 'text' | 'x' | 'y' | 'width' | 'height' | 'minimized' | 'blockId'>>;
 const emptyDictionary = <T> (): Record<string, T> => {

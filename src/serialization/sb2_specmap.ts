@@ -43,7 +43,7 @@ import Variable = require('../engine/variable');
  */
 type Kind = Variable['type'];
 type Argument =
-    | {type: 'input'; inputOp: string; inputName: string; variableType?: Kind}
+    | {type: 'input'; inputOp?: string; inputName: string; variableType?: Kind}
     | {type: 'field'; fieldName: string; variableType?: Kind}
     | {type?: never};
 interface BlockInfo {

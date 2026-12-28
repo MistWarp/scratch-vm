@@ -21,8 +21,6 @@ type State = {expectedArg?: Arg};
 const isArray = (value: unknown): value is unknown[] => Array.isArray(value);
 const isBlockList = (value: object): value is RawBlock[] => isArray(value) && Array.isArray(value[0]);
 const isBlock = (value: object): value is RawBlock => isArray(value) && typeof value[0] === 'string';
-const fieldScalar = (value: unknown) =>
-    typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? value : '';
 type RawBlock = [string, ...unknown[]];
 type Parsed = Blocks.Data & {children?: Parsed[]};
 type Monitor = {
@@ -160,9 +158,15 @@ const parseProcedureArgMap = function (procCode: string) {
             const argType = part.substring(1, 2);
             const arg: Arg = {
                 type: 'input',
-                inputName: INPUT_PREFIX + (inputCount++),
-                inputOp: argType === 'n' ? 'math_number' : argType === 's' ? 'text' : 'boolean'
+                inputName: INPUT_PREFIX + (inputCount++)
             };
+            if (argType === 'n') {
+                arg.inputOp = 'math_number';
+            } else if (argType === 's') {
+                arg.inputOp = 'text';
+            } else if (argType === 'b') {
+                arg.inputOp = 'boolean';
+            }
             argMap.push(arg);
         }
     }
@@ -1119,6 +1123,7 @@ const parseBlock = function (sb2block: RawBlock, addBroadcastMsg: Broadcast | nu
                     commentIndex = parsedBlockDesc[1];
                 } else {
                     innerBlocks = [];
+                    commentIndex++;
                 }
                 parseState.expectedArg = parentExpectedArg;
 
@@ -1225,7 +1230,7 @@ const parseBlock = function (sb2block: RawBlock, addBroadcastMsg: Broadcast | nu
             const fields: Blocks.Data['fields'] = {};
             fields[fieldName] = {
                 name: fieldName,
-                value: fieldScalar(fieldValue)
+                value: fieldValue
             };
             // event_broadcast_menus have some extra properties to add to the
             // field and a different value than the rest
@@ -1261,7 +1266,7 @@ const parseBlock = function (sb2block: RawBlock, addBroadcastMsg: Broadcast | nu
             // Add as a field on this block.
             activeBlock.fields[expectedArg.fieldName] = {
                 name: expectedArg.fieldName,
-                value: fieldScalar(providedArg)
+                value: providedArg
             };
 
             if (expectedArg.fieldName === 'CURRENTMENU') {
@@ -1375,7 +1380,7 @@ const parseBlock = function (sb2block: RawBlock, addBroadcastMsg: Broadcast | nu
                 argumentnames: JSON.stringify(procData[1]), // e.g. ['arg1', 'arg2']
                 argumentids: JSON.stringify(parseProcedureArgIds(text(procData[0]))),
                 argumentdefaults: JSON.stringify(procData[2]), // e.g., [1, 'abc']
-                warp: typeof procData[3] === 'boolean' || typeof procData[3] === 'string' ? procData[3] : undefined, // Warp mode, e.g., true/false.
+                warp: procData[3], // Warp mode, e.g., true/false.
                 children: []
             }
         }];
