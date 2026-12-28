@@ -21,11 +21,11 @@ interface Storage {
 interface Media {
     name: string;
     md5: string;
-    assetId: string;
+    assetId?: string;
     dataFormat: string;
-    asset?: Asset;
+    asset?: Asset | null;
     textLayerMD5?: string;
-    textLayerAsset?: Asset;
+    textLayerAsset?: Asset | null;
 }
 interface Runtime {
     storage?: Storage;

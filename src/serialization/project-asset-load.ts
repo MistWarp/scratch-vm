@@ -52,12 +52,12 @@ class ProjectAssetLoad<Asset, SoundBuffer, Image> {
         });
     }
 
-    static key (assetType: AssetType, assetId: string, dataFormat: string) {
-        const type = assetType && assetType.name ? assetType.name : String(assetType);
+    static key (assetType: AssetType | string, assetId: string, dataFormat: string) {
+        const type = typeof assetType !== 'string' && assetType && assetType.name ? assetType.name : String(assetType);
         return `${type}\0${assetId || ''}\0${String(dataFormat || '').toLowerCase()}`;
     }
 
-    loadAsset (assetType: AssetType, assetId: string, dataFormat: string, loader: Loader<Asset>) {
+    loadAsset (assetType: AssetType | string, assetId: string, dataFormat: string, loader: Loader<Asset>) {
         const key = ProjectAssetLoad.key(assetType, assetId, dataFormat);
         let promise = this.assetPromises.get(key);
         if (!promise) {
@@ -80,7 +80,7 @@ class ProjectAssetLoad<Asset, SoundBuffer, Image> {
         return promise;
     }
 
-    prepareReference<T, Result> (assetPromise: Promise<T>, prepare: (asset: Promise<T>) => Result) {
+    prepareReference<T, Result> (assetPromise: Promise<T>, prepare: (asset: Promise<T>) => Result | PromiseLike<Result>) {
         this.preparationTotal++;
         return this.preparationBarrier
             .then(() => prepare(assetPromise))

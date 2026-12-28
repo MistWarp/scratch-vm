@@ -4,35 +4,118 @@
  * JSON and then generates all needed scratch-vm runtime structures.
  */
 
-const RuntimeEvents = require('../engine/runtime-events');
-const Blocks = require('../engine/blocks');
-const Sprite = require('../sprites/sprite');
-const Variable = require('../engine/variable');
-const Comment = require('../engine/comment');
-const Frame = require('../engine/frame');
-const MonitorRecord = require('../engine/monitor-record');
-const StageLayering = require('../engine/stage-layering');
-const log = require('../util/log');
-const uid = require('../util/uid');
-const MathUtil = require('../util/math-util');
-const StringUtil = require('../util/string-util');
-const VariableUtil = require('../util/variable-util');
-const compress = require('./tw-compress-sb3');
+import RuntimeEvents = require('../engine/runtime-events');
+import Blocks = require('../engine/blocks');
+import Sprite = require('../sprites/sprite');
+import Variable = require('../engine/variable');
+import Comment = require('../engine/comment');
+import Frame = require('../engine/frame');
+import MonitorRecord = require('../engine/monitor-record');
+import StageLayering = require('../engine/stage-layering');
+import log = require('../util/log');
+import uid = require('../util/uid');
+import MathUtil = require('../util/math-util');
+import StringUtil = require('../util/string-util');
+import VariableUtil = require('../util/variable-util');
+import compress = require('./tw-compress-sb3');
 
-const {loadCostume} = require('../import/load-costume.js');
-const {loadSound} = require('../import/load-sound.js');
-const {deserializeCostume, deserializeSound} = require('./deserialize-assets.js');
-const ProjectAssetLoad = require('./project-asset-load');
-const {CORE_OPCODE_PREFIXES} = require('../extension-support/core-extensions');
-const {getExtensionStorage} = require('../extension-support/mw-penguinmod-extensions');
+import costumeLoader = require('../import/load-costume.js');
+const {loadCostume} = costumeLoader;
+import soundLoader = require('../import/load-sound.js');
+const {loadSound} = soundLoader;
+import assetsLoader = require('./deserialize-assets.js');
+const {deserializeCostume, deserializeSound} = assetsLoader;
+import ProjectAssetLoad = require('./project-asset-load');
+import coreExtensions = require('../extension-support/core-extensions');
+const {CORE_OPCODE_PREFIXES} = coreExtensions;
+import penguin = require('../extension-support/mw-penguinmod-extensions');
+const {getExtensionStorage} = penguin;
+
+import type RenderedTarget = require('../sprites/rendered-target');
+import type ExtensionManager = require('../extension-support/extension-manager');
+import type FontManager = require('../engine/tw-font-manager');
+import type AssetManager = require('../engine/mw-asset-manager');
+import type MonitorState = require('../engine/tw-monitor-state');
+
+type Dict<T> = Record<string, T>;
+type Live = Dict<Blocks.Data>;
+type Input = Blocks.Data['inputs'][string];
+type Operand = Pick<Input, 'block' | 'shadow'>;
+type Primitive = [number, unknown, (string | null)?, number?, number?];
+type Reference = string | Primitive | null;
+type PackedInput = [1 | 2, Reference] | [3, Reference, Reference];
+type PackedField = [unknown, (string | null)?];
+type PackedBlock = Omit<Blocks.Data, 'id' | 'fields' | 'inputs'> & {
+    inputs: Dict<PackedInput>;
+    fields: Dict<PackedField>;
+};
+type Packed = Dict<PackedBlock | Primitive>;
+type Ids = Dict<Dict<Partial<Operand>>>;
+type Payload = {blocks: Blocks.Data[]; frames?: Frame[]; extensionURLs?: Dict<string>};
+type Constant = {name: string; value: number | string};
+type Flat = ReturnType<RenderedTarget['toJSON']> & {layerOrder?: number};
+type Extensions = {extensionIDs: Set<string>; extensionURLs: Map<string, string>};
+type Monitor = {
+    id: string; opcode: string; mode: string; params: Dict<unknown> | null; spriteName: string | null;
+    targetId?: string | null; visible: boolean; width: number; height: number; x: number; y: number;
+    value: unknown; sliderMin?: number; sliderMax?: number; isDiscrete?: boolean;
+};
+type SavedComment = Pick<Comment, 'blockId' | 'x' | 'y' | 'width' | 'height' | 'text' | 'minimized'> & {extraText?: string};
+type SavedFrame = Pick<Frame, 'title' | 'x' | 'y' | 'width' | 'height' | 'collapsed'> & {blocks?: string[]};
+type SavedMedia = {name: string; assetId?: string; md5ext?: string; dataFormat: string};
+type SavedCostume = SavedMedia & Pick<Sprite.Costume, 'bitmapResolution' | 'rotationCenterX' | 'rotationCenterY' |
+    'asset'> & {assetType?: {runtimeFormat: string}};
+type SavedSound = SavedMedia & Pick<Sprite.Sound, 'format' | 'rate' | 'sampleCount'>;
+type Platform = {name: string; url?: string};
+type Shared = {
+    extensions?: string[]; extensionURLs?: Dict<string>; extensionStorage?: Dict<unknown>;
+    customFonts?: ReturnType<FontManager['serializeJSON']>; customAssets?: ReturnType<AssetManager['serializeJSON']>;
+    meta?: {semver: string; vm: string; agent: string; platform: Platform; origin?: string};
+};
+type SavedTarget = Shared & ReturnType<typeof serializeVariables> & Pick<Flat, 'isStage' | 'name' | 'currentCostume'> &
+    Partial<Pick<Flat, 'tempo' | 'volume' | 'videoState' | 'videoTransparency' | 'textToSpeechLanguage' |
+        'visible' | 'x' | 'y' | 'direction' | 'size' | 'rotationStyle' | 'draggable' | 'layerOrder'>> & {
+        blocks: Packed; frames?: Dict<SavedFrame>; comments: Dict<SavedComment>;
+        costumes: SavedCostume[]; sounds: SavedSound[]; customVars?: unknown;
+    };
+type Project = Shared & {targets: SavedTarget[]; monitors?: Monitor[]};
+type Zip = Parameters<typeof assetsLoader.deserializeCostume>[2];
+type Asset = NonNullable<Sprite.Costume['asset']>;
+type Load = ProjectAssetLoad<Asset | null, AudioBuffer, ImageBitmap | HTMLImageElement>;
+type Runtime = {
+    targets: RenderedTarget[]; getTargetById (id: string): RenderedTarget | undefined;
+    storage?: {load (kind: {name: string}, id: string, format: string): Promise<Asset | null>} | null;
+} & ConstructorParameters<typeof Blocks>[0] & ConstructorParameters<typeof Sprite>[1] &
+    ConstructorParameters<typeof ProjectAssetLoad>[0] & Parameters<typeof assetsLoader.deserializeCostume>[1] &
+    Parameters<typeof costumeLoader.loadCostume>[2] & Parameters<typeof soundLoader.loadSound>[1] & {
+        monitorBlockInfo: Dict<{getId (id: string | null | undefined, fields: Blocks.Data['fields']): string}>;
+        monitorBlocks: Blocks; requestAddMonitor (record: MonitorRecord): void;
+        requestTargetsUpdate (target: RenderedTarget): void;
+        canAddCloudVariable (): boolean; addCloudVariable (): void;
+        fontManager: FontManager; assetManager: AssetManager; extensionManager?: ExtensionManager;
+        getMonitorState (): MonitorState; stageWidth: number; stageHeight: number;
+        extensionStorage: Dict<unknown>; extendableOperators: boolean;
+        platform: Platform; origin: string | null; listenerCount (name: string): number;
+        emit (name: string, platform: Platform, done: () => void): void;
+    };
+const dictionary = <T extends object>(value: T): T => {
+    Reflect.setPrototypeOf(value, null);
+    return value;
+};
+const owns = <T, K extends keyof T>(object: T, key: K): object is T & Required<Pick<T, K>> =>
+    Object.prototype.hasOwnProperty.call(object, key);
+const required = <T>(value: T | null | undefined): T => {
+    if (value == null) throw new TypeError('Missing project data');
+    return value;
+};
 
 const hasOwnProperty = Object.prototype.hasOwnProperty;
 
-const getOrderedExtensionIDs = (extensions, runtime) => {
+const getOrderedExtensionIDs = (extensions: Set<string>, runtime: Runtime) => {
     const loadedExtensions = runtime.extensionManager && runtime.extensionManager._loadedExtensions;
     if (!loadedExtensions) return Array.from(extensions);
 
-    const ordered = [];
+    const ordered: string[] = [];
     for (const extensionId of loadedExtensions.keys()) {
         if (extensions.has(extensionId)) ordered.push(extensionId);
     }
@@ -86,7 +169,7 @@ const LIST_PRIMITIVE = 13;
 
 // Map block opcodes to the above primitives and the name of the field we can use
 // to find the value of the field
-const primitiveOpcodeInfoMap = {
+const primitiveOpcodeInfoMap: Dict<[number, string]> = dictionary({
     math_number: [MATH_NUM_PRIMITIVE, 'NUM'],
     math_positive_number: [POSITIVE_NUM_PRIMITIVE, 'NUM'],
     math_whole_number: [WHOLE_NUM_PRIMITIVE, 'NUM'],
@@ -97,13 +180,12 @@ const primitiveOpcodeInfoMap = {
     event_broadcast_menu: [BROADCAST_PRIMITIVE, 'BROADCAST_OPTION'],
     data_variable: [VAR_PRIMITIVE, 'VARIABLE'],
     data_listcontents: [LIST_PRIMITIVE, 'LIST']
-};
+});
 
 // We don't enforce this limit, but Scratch does, so we need to handle it for compatibility.
 const UPSTREAM_MAX_COMMENT_LENGTH = 8000;
 
-const EXTENDABLE_OPERATORS = {
-    __proto__: null,
+const EXTENDABLE_OPERATORS: Dict<string> = dictionary({
     operator_add: 'NUM',
     operator_subtract: 'NUM',
     operator_multiply: 'NUM',
@@ -112,24 +194,22 @@ const EXTENDABLE_OPERATORS = {
     operator_and: 'OPERAND',
     operator_or: 'OPERAND',
     operator_join: 'STRING'
-};
+});
 
 // Blocks that vanilla Scratch has no opcode for, but which are constant enough to be saved as a
 // stage variable holding the value. Vanilla runs them as an ordinary variable reporter; MistWarp
 // turns them back into blocks on load. The id is the name so the same variable is reused forever.
-const VANILLA_CONSTANTS = {
-    __proto__: null,
+const VANILLA_CONSTANTS: Dict<Constant> = dictionary({
     operator_pi: {name: 'mistwarp.pi', value: Math.PI},
     operator_newline: {name: 'mistwarp.newline', value: '\n'}
-};
+});
 
-const CONSTANT_OPCODE_BY_NAME = Object.create(null);
+const CONSTANT_OPCODE_BY_NAME: Dict<string> = dictionary({});
 for (const opcode in VANILLA_CONSTANTS) {
     CONSTANT_OPCODE_BY_NAME[VANILLA_CONSTANTS[opcode].name] = opcode;
 }
 
-const MIST_PATCHING_OPCODES = {
-    __proto__: null,
+const MIST_PATCHING_OPCODES: Dict<[string, number]> = dictionary({
     mistsutils_patchreporter: ['patching_jsreporter', 1],
     mistsutils_patchreporter2: ['patching_jsreporter', 2],
     mistsutils_patchreporter3: ['patching_jsreporter', 3],
@@ -137,15 +217,15 @@ const MIST_PATCHING_OPCODES = {
     mistsutils_patchcommand: ['patching_jscommand', 1],
     mistsutils_patchcommand2: ['patching_jscommand', 2],
     mistsutils_patchcommand3: ['patching_jscommand', 3]
-};
+});
 
-const collapseConstants = function (blocks) {
+const collapseConstants = function (blocks: Live) {
     for (const id in blocks) {
         if (!hasOwnProperty.call(blocks, id)) continue;
         const block = blocks[id];
         if (!block || Array.isArray(block) || block.opcode !== 'data_variable') continue;
         const variable = block.fields && block.fields.VARIABLE;
-        const opcode = variable && CONSTANT_OPCODE_BY_NAME[variable.value];
+        const opcode = variable && CONSTANT_OPCODE_BY_NAME[String(variable.value)];
         if (!opcode) continue;
         block.opcode = opcode;
         block.fields = {};
@@ -153,24 +233,24 @@ const collapseConstants = function (blocks) {
     return blocks;
 };
 
-const getOperatorItemCount = block => {
+const getOperatorItemCount = (block: Blocks.Data) => {
     const mutation = block.mutation;
     if (mutation && mutation.itemcount) {
-        const count = parseInt(mutation.itemcount, 10);
+        const count = parseInt(String(mutation.itemcount), 10);
         if (count >= 2) return count;
     }
     return 2;
 };
 
-const OPERATOR_SHADOWS = {
+const OPERATOR_SHADOWS: Dict<[string, string]> = dictionary({
     NUM: ['math_number', 'NUM'],
     STRING: ['text', 'TEXT']
-};
+});
 
-const repairOperatorInputs = function (blocks, id, block) {
+const repairOperatorInputs = function (blocks: Live, id: string, block: Blocks.Data) {
     const prefix = EXTENDABLE_OPERATORS[block.opcode];
     const count = getOperatorItemCount(block);
-    const exists = blockId => !!blockId && !!blocks[blockId] && !Array.isArray(blocks[blockId]);
+    const exists = (blockId: string | null): blockId is string => !!blockId && !!blocks[blockId] && !Array.isArray(blocks[blockId]);
     const inputs = Object.assign({}, block.inputs);
     let changed = false;
     for (const name of Object.keys(inputs)) {
@@ -213,17 +293,17 @@ const repairOperatorInputs = function (blocks, id, block) {
     return changed ? inputs : null;
 };
 
-const makeItemCountMutation = count => ({
+const makeItemCountMutation = (count: number) => ({
     tagName: 'mutation',
     children: [],
     itemcount: String(count)
 });
 
-const collapseOperators = function (blocks) {
-    const renameInput = (input, name) => (
+const collapseOperators = function (blocks: Live) {
+    const renameInput = (input: Input, name: string) => (
         input ? {name, block: input.block, shadow: input.shadow} : {name, block: null, shadow: null}
     );
-    const reparentInput = (input, parentId) => {
+    const reparentInput = (input: Input, parentId: string) => {
         if (input.block && blocks[input.block]) blocks[input.block].parent = parentId;
         if (input.shadow && input.shadow !== input.block && blocks[input.shadow]) {
             blocks[input.shadow].parent = parentId;
@@ -233,7 +313,7 @@ const collapseOperators = function (blocks) {
     // its own: its parent absorbs the whole chain top-down. Collapsing an inner block first would
     // delete it (and its obscuredHeadShadows annotation) when the parent later merges it, losing
     // the shadows of every level below the outermost. Only start from chain tops.
-    const isHeadChildOfSameOp = new Set();
+    const isHeadChildOfSameOp = new Set<string>();
     for (const id in blocks) {
         if (!hasOwnProperty.call(blocks, id)) continue;
         const block = blocks[id];
@@ -255,7 +335,7 @@ const collapseOperators = function (blocks) {
         if (!block || Array.isArray(block) || !block.inputs) continue;
         const prefix = EXTENDABLE_OPERATORS[block.opcode];
         if (!prefix) continue;
-        const obscured = [];
+        const obscured: (string | null)[] = [];
         for (;;) {
             const count = getOperatorItemCount(block);
             const headInput = block.inputs[`${prefix}1`];
@@ -264,9 +344,9 @@ const collapseOperators = function (blocks) {
             if (!child || Array.isArray(child) || child.opcode !== block.opcode) break;
             if (child.shadow || child.comment) break;
             const childCount = getOperatorItemCount(child);
-            const tail = [];
+            const tail: Input[] = [];
             for (let i = 2; i <= count; i++) tail.push(block.inputs[`${prefix}${i}`]);
-            const newInputs = {};
+            const newInputs: Blocks.Data['inputs'] = {};
             for (let i = 1; i <= childCount; i++) {
                 const name = `${prefix}${i}`;
                 newInputs[name] = renameInput(child.inputs[`${prefix}${i}`], name);
@@ -291,14 +371,14 @@ const collapseOperators = function (blocks) {
     return blocks;
 };
 
-const expandOperators = function (blocks, usedConstants) {
-    const result = {};
+const expandOperators = function (blocks: Live, usedConstants: Set<Constant>) {
+    const result: Live = {};
     for (const id in blocks) {
         if (hasOwnProperty.call(blocks, id)) result[id] = blocks[id];
     }
-    const cloneBlock = id => {
+    const cloneBlock = (id: string) => {
         const original = result[id];
-        if (!original || Array.isArray(original)) return original;
+        if (!original) return original;
         const copy = Object.assign({}, original);
         if (original.inputs) {
             copy.inputs = {};
@@ -309,7 +389,7 @@ const expandOperators = function (blocks, usedConstants) {
         result[id] = copy;
         return copy;
     };
-    const reparent = (childId, parentId) => {
+    const reparent = (childId: string | null, parentId: string) => {
         if (childId && result[childId] && !Array.isArray(result[childId])) {
             cloneBlock(childId).parent = parentId;
         }
@@ -347,11 +427,11 @@ const expandOperators = function (blocks, usedConstants) {
         }
         const opcode = orig.opcode;
         const P = cloneBlock(id);
-        const operands = [];
+        const operands: Operand[] = [];
         for (let i = 1; i <= count; i++) {
             operands.push(P.inputs[`${prefix}${i}`] || {block: null, shadow: null});
         }
-        const makeOp = (in1, in2) => {
+        const makeOp = (in1: Operand, in2: Operand) => {
             const newId = uid();
             result[newId] = {
                 id: newId,
@@ -375,7 +455,7 @@ const expandOperators = function (blocks, usedConstants) {
         // Shadows collapseOperators had to set aside, outermost first. Each nested head input it
         // rebuilds gets its own back; the innermost merge is the last one recorded.
         const obscured = orig.obscuredHeadShadows || [];
-        const obscuredAt = index => {
+        const obscuredAt = (index: number) => {
             const shadowId = obscured[index];
             return shadowId && result[shadowId] ? shadowId : null;
         };
@@ -405,7 +485,7 @@ const expandOperators = function (blocks, usedConstants) {
  * @return {array} An array representing the information in the block,
  * or null if the given block is not one of the primitives described above.
  */
-const serializePrimitiveBlock = function (block) {
+const serializePrimitiveBlock = function (block: Blocks.Data) {
     // Returns an array represeting a primitive block or null if not one of
     // the primitive types above
     if (hasOwnProperty.call(primitiveOpcodeInfoMap, block.opcode)) {
@@ -414,14 +494,14 @@ const serializePrimitiveBlock = function (block) {
         const fieldName = primitiveInfo[1];
         const field = block.fields && block.fields[fieldName];
         if (!field) return null;
-        const primitiveDesc = [primitiveConstant, field.value];
+        const primitiveDesc: Primitive = [primitiveConstant, field.value];
         if (block.opcode === 'event_broadcast_menu') {
             primitiveDesc.push(field.id);
         } else if (block.opcode === 'data_variable' || block.opcode === 'data_listcontents') {
             primitiveDesc.push(field.id);
             if (block.topLevel) {
-                primitiveDesc.push(block.x ? Math.round(block.x) : 0);
-                primitiveDesc.push(block.y ? Math.round(block.y) : 0);
+                primitiveDesc.push(block.x ? Math.round(Number(block.x)) : 0);
+                primitiveDesc.push(block.y ? Math.round(Number(block.y)) : 0);
             }
         }
         return primitiveDesc;
@@ -439,8 +519,8 @@ const serializePrimitiveBlock = function (block) {
  * @param {object} inputs The inputs to serialize
  * @return {object} An object representing the serialized inputs
  */
-const serializeInputs = function (inputs) {
-    const obj = {};
+const serializeInputs = function (inputs: Blocks.Data['inputs']) {
+    const obj: Dict<PackedInput> = {};
     for (const inputName in inputs) {
         if (!hasOwnProperty.call(inputs, inputName)) continue;
         // if block and shadow refer to the same block, only serialize one
@@ -473,8 +553,8 @@ const serializeInputs = function (inputs) {
  * @param {object} fields The fields object to serialize
  * @return {object} An object representing the serialized fields
  */
-const serializeFields = function (fields) {
-    const obj = {};
+const serializeFields = function (fields: Blocks.Data['fields']) {
+    const obj: Dict<PackedField> = {};
     for (const fieldName in fields) {
         if (!hasOwnProperty.call(fields, fieldName)) continue;
         obj[fieldName] = [fields[fieldName].value];
@@ -493,24 +573,22 @@ const serializeFields = function (fields) {
  * array if the block is one of the primitive types described above or an object,
  * if not.
  */
-const serializeBlock = function (block) {
+const serializeBlock = function (block: Blocks.Data) {
     const serializedPrimitive = serializePrimitiveBlock(block);
     if (serializedPrimitive) return serializedPrimitive;
     // If serializedPrimitive is null, proceed with serializing a non-primitive block
-    const obj = {};
-    obj.opcode = block.opcode;
-    // NOTE: this is extremely important to serialize even if null;
-    // not serializing `next: null` results in strange behavior with block
-    // execution
-    obj.next = block.next;
-    obj.parent = block.parent;
-    obj.inputs = serializeInputs(block.inputs);
-    obj.fields = serializeFields(block.fields);
-    obj.shadow = block.shadow;
+    const obj: PackedBlock = {
+        opcode: block.opcode,
+        next: block.next,
+        parent: block.parent,
+        inputs: serializeInputs(block.inputs),
+        fields: serializeFields(block.fields),
+        shadow: block.shadow
+    };
     if (block.topLevel) {
         obj.topLevel = true;
-        obj.x = block.x ? Math.round(block.x) : 0;
-        obj.y = block.y ? Math.round(block.y) : 0;
+        obj.x = block.x ? Math.round(Number(block.x)) : 0;
+        obj.y = block.y ? Math.round(Number(block.y)) : 0;
     } else {
         obj.topLevel = false;
     }
@@ -551,9 +629,10 @@ const serializeBlock = function (block) {
  * @param {objec} blocks The object containing all the blocks currently getting serialized
  * @return {object} The serialized block with compressed inputs
  */
-const compressInputTree = function (block, blocks) {
+const compressInputTree = function (block: PackedBlock | Primitive, blocks: Packed) {
     // This is the second pass on the block
     // so the inputs field should be an object of key - array pairs
+    if (Array.isArray(block)) return block;
     const serializedInputs = block.inputs;
     for (const inputName in serializedInputs) {
         // don't need to check for hasOwnProperty because of how we constructed
@@ -566,6 +645,7 @@ const compressInputTree = function (block, blocks) {
             const blockOrShadowID = currInput[i];
             // replace element of currInput directly
             // (modifying input block directly)
+            if (typeof blockOrShadowID !== 'string') continue;
             const blockOrShadow = blocks[blockOrShadowID];
             if (Array.isArray(blockOrShadow)) {
                 currInput[i] = blockOrShadow;
@@ -584,7 +664,7 @@ const compressInputTree = function (block, blocks) {
  * @param {!string} opcode The opcode to examine for extension.
  * @return {?string} The extension ID, if it exists and is not a core extension.
  */
-const getExtensionIdForOpcode = function (opcode) {
+const getExtensionIdForOpcode = function (opcode: string) {
     // Allowed ID characters are those matching the regular expression [\w-]: A-Z, a-z, 0-9, and hyphen ("-").
     const index = opcode.indexOf('_');
     const forbiddenSymbols = /[^\w-]/g;
@@ -599,7 +679,7 @@ const getExtensionIdForOpcode = function (opcode) {
  * @param {Runtime} runtime
  * @returns {Record<string, string>|null} extension ID -> URL map, or null if no custom extensions.
  */
-const getExtensionURLsToSave = (extensionIDs, runtime) => {
+const getExtensionURLsToSave = (extensionIDs: Set<string>, runtime: Runtime) => {
     // Extension manager only exists when runtime is wrapped by VirtualMachine
     if (!runtime.extensionManager) {
         return null;
@@ -614,7 +694,7 @@ const getExtensionURLsToSave = (extensionIDs, runtime) => {
     // is being loaded. For example, if the extension is eventually converted to a builtin extension
     // or if it is already loaded, then it doesn't need to fetch the script again.
     const extensionURLs = runtime.extensionManager.getExtensionURLs();
-    const toSave = {};
+    const toSave: Dict<string> = {};
     for (const extension of extensionIDs) {
         const url = extensionURLs[extension];
         if (typeof url === 'string') {
@@ -635,12 +715,12 @@ const getExtensionURLsToSave = (extensionIDs, runtime) => {
  * compressed primitives and the list of all extension IDs present
  * in the serialized blocks.
  */
-const serializeBlocks = function (blocks) {
-    const obj = Object.create(null);
-    const extensionIDs = new Set();
+const serializeBlocks = function (blocks: Live): [Packed, string[]] {
+    const obj: Packed = dictionary({});
+    const extensionIDs = new Set<string>();
     for (const blockID in blocks) {
         if (!Object.prototype.hasOwnProperty.call(blocks, blockID)) continue;
-        obj[blockID] = serializeBlock(blocks[blockID], blocks);
+        obj[blockID] = serializeBlock(blocks[blockID]);
         const extensionID = getExtensionIdForOpcode(blocks[blockID].opcode);
         if (extensionID) {
             extensionIDs.add(extensionID);
@@ -676,7 +756,7 @@ const serializeBlocks = function (blocks) {
     return [obj, Array.from(extensionIDs)];
 };
 
-const convertMistPatchingBlock = block => {
+const convertMistPatchingBlock = (block: {opcode: string; inputs: Dict<Input | PackedInput>; mutation?: Blocks.Data['mutation']}) => {
     if (!Object.prototype.hasOwnProperty.call(MIST_PATCHING_OPCODES, block.opcode)) return;
     const [opcode, itemCount] = MIST_PATCHING_OPCODES[block.opcode];
     block.opcode = opcode;
@@ -692,9 +772,13 @@ const convertMistPatchingBlock = block => {
  * @param {unknown} payload Output of serializeStandaloneBlocks
  * @returns {{blocks: Block[], frames: object[], extensionURLs: Map<string, string>}}
  */
-const deserializeStandaloneBlocks = payload => {
+const deserializeStandaloneBlocks = (original: Payload | Blocks.Data[]) => {
     // deep clone to ensure it's safe to modify later
-    payload = JSON.parse(JSON.stringify(payload));
+    const cloned: unknown = JSON.parse(JSON.stringify(original));
+    const isPayload = (value: unknown): value is Payload | Blocks.Data[] =>
+        Array.isArray(value) || (!!value && typeof value === 'object' && 'blocks' in value && Array.isArray(value.blocks));
+    if (!isPayload(cloned)) throw new TypeError('Missing standalone blocks');
+    const payload = cloned;
     for (const block of Array.isArray(payload) ? payload : payload.blocks) convertMistPatchingBlock(block);
 
     // Vanilla Scratch format is just a list of block objects
@@ -702,11 +786,11 @@ const deserializeStandaloneBlocks = payload => {
         return {
             blocks: payload,
             frames: [],
-            extensionURLs: new Map()
+            extensionURLs: new Map<string, string>()
         };
     }
 
-    const extensionURLs = new Map();
+    const extensionURLs = new Map<string, string>();
     for (const [id, url] of Object.entries(payload.extensionURLs || {})) {
         extensionURLs.set(id, url);
     }
@@ -722,10 +806,10 @@ const deserializeStandaloneBlocks = payload => {
  * @param {Runtime} runtime Runtime
  * @returns {object} Something that can be understood by deserializeStandaloneBlocks
  */
-const serializeStandaloneBlocks = (payload, runtime) => {
+const serializeStandaloneBlocks = (payload: Payload | Blocks.Data[], runtime: Runtime) => {
     const blocks = Array.isArray(payload) ? payload : payload.blocks;
     const frames = Array.isArray(payload) ? null : payload.frames;
-    const extensionIDs = new Set();
+    const extensionIDs = new Set<string>();
     for (const block of blocks) {
         const extensionID = getExtensionIdForOpcode(block.opcode);
         if (extensionID) {
@@ -734,7 +818,7 @@ const serializeStandaloneBlocks = (payload, runtime) => {
     }
     const extensionURLs = getExtensionURLsToSave(extensionIDs, runtime);
     if (extensionURLs || (frames && frames.length)) {
-        const serialized = {blocks};
+        const serialized: Payload = {blocks};
         if (extensionURLs) {
             // same format as project.json
             serialized.extensionURLs = extensionURLs;
@@ -754,27 +838,17 @@ const serializeStandaloneBlocks = (payload, runtime) => {
  * @param {object} costume The costume to be serialized.
  * @return {object} A serialized representation of the costume.
  */
-const serializeCostume = function (costume) {
-    const obj = Object.create(null);
-    obj.name = costume.name;
-
+const serializeCostume = function (costume: Sprite.Costume) {
     const costumeToSerialize = costume.broken || costume;
-
-    obj.bitmapResolution = costumeToSerialize.bitmapResolution;
-    obj.dataFormat = costumeToSerialize.dataFormat.toLowerCase();
-
-    obj.assetId = costumeToSerialize.assetId;
-
-    // serialize this property with the name 'md5ext' because that's
-    // what it's actually referring to. TODO runtime objects need to be
-    // updated to actually refer to this as 'md5ext' instead of 'md5'
-    // but that change should be made carefully since it is very
-    // pervasive
-    obj.md5ext = costumeToSerialize.md5;
-
-    obj.rotationCenterX = costumeToSerialize.rotationCenterX;
-    obj.rotationCenterY = costumeToSerialize.rotationCenterY;
-
+    const obj: SavedCostume = dictionary({
+        name: costume.name,
+        bitmapResolution: costumeToSerialize.bitmapResolution,
+        dataFormat: required(costumeToSerialize.dataFormat).toLowerCase(),
+        assetId: costumeToSerialize.assetId,
+        md5ext: costumeToSerialize.md5,
+        rotationCenterX: costumeToSerialize.rotationCenterX,
+        rotationCenterY: costumeToSerialize.rotationCenterY
+    });
     return obj;
 };
 
@@ -783,23 +857,17 @@ const serializeCostume = function (costume) {
  * @param {object} sound The sound to be serialized.
  * @return {object} A serialized representation of the sound.
  */
-const serializeSound = function (sound) {
-    const obj = Object.create(null);
-    obj.name = sound.name;
-
+const serializeSound = function (sound: Sprite.Sound) {
     const soundToSerialize = sound.broken || sound;
-
-    obj.assetId = soundToSerialize.assetId;
-    obj.dataFormat = soundToSerialize.dataFormat.toLowerCase();
-    obj.format = soundToSerialize.format;
-    obj.rate = soundToSerialize.rate;
-    obj.sampleCount = soundToSerialize.sampleCount;
-    // serialize this property with the name 'md5ext' because that's
-    // what it's actually referring to. TODO runtime objects need to be
-    // updated to actually refer to this as 'md5ext' instead of 'md5'
-    // but that change should be made carefully since it is very
-    // pervasive
-    obj.md5ext = soundToSerialize.md5;
+    const obj: SavedSound = dictionary({
+        name: sound.name,
+        assetId: soundToSerialize.assetId,
+        dataFormat: required(soundToSerialize.dataFormat).toLowerCase(),
+        format: soundToSerialize.format,
+        rate: soundToSerialize.rate,
+        sampleCount: soundToSerialize.sampleCount,
+        md5ext: soundToSerialize.md5
+    });
     return obj;
 };
 
@@ -810,13 +878,13 @@ const serializeSound = function (sound) {
  * separated by type to compress the representation of each given variable and
  * reduce duplicate information.
  */
-const serializeVariables = function (variables) {
-    const obj = Object.create(null);
-    // separate out variables into types at the top level so we don't have
-    // keep track of a type for each
-    obj.variables = Object.create(null);
-    obj.lists = Object.create(null);
-    obj.broadcasts = Object.create(null);
+type Variables = {
+    variables: Dict<[string, Variable['value'], boolean?]>;
+    lists: Dict<[string, Variable['value']]>;
+    broadcasts: Dict<Variable['value']>;
+};
+const serializeVariables = function (variables: Flat['variables']) {
+    const obj: Variables = dictionary({variables: dictionary({}), lists: dictionary({}), broadcasts: dictionary({})});
     for (const varId in variables) {
         const v = variables[varId];
         if (v.type === Variable.BROADCAST_MESSAGE_TYPE) {
@@ -836,20 +904,21 @@ const serializeVariables = function (variables) {
     return obj;
 };
 
-const serializeComments = function (comments) {
-    const obj = Object.create(null);
+const serializeComments = function (comments: Flat['comments']) {
+    const obj: Dict<SavedComment> = dictionary({});
     for (const commentId in comments) {
         if (!Object.prototype.hasOwnProperty.call(comments, commentId)) continue;
         const comment = comments[commentId];
 
-        const serializedComment = Object.create(null);
-        serializedComment.blockId = comment.blockId;
-        serializedComment.x = comment.x;
-        serializedComment.y = comment.y;
-        serializedComment.width = comment.width;
-        serializedComment.height = comment.height;
-        serializedComment.minimized = comment.minimized;
-
+        const serializedComment: SavedComment = dictionary({
+            blockId: comment.blockId,
+            x: comment.x,
+            y: comment.y,
+            width: comment.width,
+            height: comment.height,
+            minimized: comment.minimized,
+            text: comment.text
+        });
         if (comment.text.length > UPSTREAM_MAX_COMMENT_LENGTH) {
             // Upstream's scratch-parser will refuse to load projects if the text is too long, so to maximize
             // compatibility and minimize redundancy we'll store a truncated version in .text and the rest in
@@ -865,19 +934,20 @@ const serializeComments = function (comments) {
     return obj;
 };
 
-const serializeFrames = function (frames) {
-    const obj = Object.create(null);
+const serializeFrames = function (frames: Flat['frames']) {
+    const obj: Dict<SavedFrame> = dictionary({});
     for (const frameId in frames) {
         if (!Object.prototype.hasOwnProperty.call(frames, frameId)) continue;
         const frame = frames[frameId];
 
-        const serializedFrame = Object.create(null);
-        serializedFrame.title = frame.title;
-        serializedFrame.x = frame.x;
-        serializedFrame.y = frame.y;
-        serializedFrame.width = frame.width;
-        serializedFrame.height = frame.height;
-        serializedFrame.collapsed = frame.collapsed;
+        const serializedFrame: SavedFrame = dictionary({
+            title: frame.title,
+            x: frame.x,
+            y: frame.y,
+            width: frame.width,
+            height: frame.height,
+            collapsed: frame.collapsed
+        });
         if (frame.collapsed && frame.blocks.length) {
             serializedFrame.blocks = frame.blocks;
         }
@@ -894,21 +964,20 @@ const serializeFrames = function (frames) {
  * @param {Set} extensions A set of extensions to add extension IDs to
  * @return {object} A serialized representation of the given target.
  */
-const serializeTarget = function (target, extensions, usedConstants) {
-    const obj = Object.create(null);
-    let targetExtensions = [];
-    obj.isStage = target.isStage;
-    obj.name = obj.isStage ? 'Stage' : target.name;
+const serializeTarget = function (target: Flat, extensions: Set<string>, usedConstants: Set<Constant>) {
     const vars = serializeVariables(target.variables);
-    obj.variables = vars.variables;
-    obj.lists = vars.lists;
-    obj.broadcasts = vars.broadcasts;
-    [obj.blocks, targetExtensions] = serializeBlocks(expandOperators(target.blocks, usedConstants));
-    obj.comments = serializeComments(target.comments);
-    if (target.frames && Object.keys(target.frames).length > 0) {
-        obj.frames = serializeFrames(target.frames);
-    }
-
+    const [blocks, targetExtensions] = serializeBlocks(expandOperators(target.blocks, usedConstants));
+    const obj: SavedTarget = dictionary({
+        isStage: target.isStage,
+        name: target.isStage ? 'Stage' : target.name,
+        ...vars,
+        blocks,
+        comments: serializeComments(target.comments),
+        ...(target.frames && Object.keys(target.frames).length ? {frames: serializeFrames(target.frames)} : {}),
+        currentCostume: target.currentCostume,
+        costumes: [],
+        sounds: []
+    });
     // TODO remove this check/patch when (#1901) is fixed
     if (target.currentCostume < 0 || target.currentCostume >= target.costumes.length) {
         log.warn(`currentCostume property for target ${target.name} is out of range`);
@@ -955,8 +1024,8 @@ const serializeTarget = function (target, extensions, usedConstants) {
  * @param {Set<string>} extensions extension IDs
  * @returns {Record<string, unknown>|null}
  */
-const serializeExtensionStorage = (extensionStorage, extensions) => {
-    const result = {};
+const serializeExtensionStorage = (extensionStorage: Dict<unknown>, extensions: Set<string>) => {
+    const result: Dict<unknown> = {};
     let isEmpty = true;
     for (const [key, value] of Object.entries(extensionStorage)) {
         if (extensions.has(key) && value !== null && typeof value !== 'undefined') {
@@ -970,12 +1039,12 @@ const serializeExtensionStorage = (extensionStorage, extensions) => {
     return result;
 };
 
-const getSimplifiedLayerOrdering = function (targets) {
-    const layerOrders = targets.map(t => t.getLayerOrder());
+const getSimplifiedLayerOrdering = function (targets: RenderedTarget[]) {
+    const layerOrders = targets.map(t => t.getLayerOrder() ?? 0);
     return MathUtil.reducedSortOrdering(layerOrders);
 };
 
-const serializeMonitors = function (monitors, runtime, extensions) {
+const serializeMonitors = function (monitors: MonitorState, runtime: Runtime, extensions: Set<string>) {
     // Monitors position is always stored as position from top-left corner in 480x360 stage.
     const xOffset = (runtime.stageWidth - 480) / 2;
     const yOffset = (runtime.stageHeight - 360) / 2;
@@ -983,7 +1052,7 @@ const serializeMonitors = function (monitors, runtime, extensions) {
         // Don't include hidden monitors from extensions
         // https://github.com/LLK/scratch-vm/issues/2331
         .filter(monitorData => {
-            const extensionID = getExtensionIdForOpcode(monitorData.opcode);
+            const extensionID = getExtensionIdForOpcode(required(monitorData.opcode));
             if (!extensionID) {
                 // Native block, always safe
                 return true;
@@ -995,17 +1064,17 @@ const serializeMonitors = function (monitors, runtime, extensions) {
             return false;
         })
         .map(monitorData => {
-            const serializedMonitor = {
-                id: monitorData.id,
+            const serializedMonitor: Monitor = {
+                id: required(monitorData.id),
                 mode: monitorData.mode,
-                opcode: monitorData.opcode,
+                opcode: required(monitorData.opcode),
                 params: monitorData.params,
                 spriteName: monitorData.spriteName,
                 value: Array.isArray(monitorData.value) ? [] : 0,
                 width: monitorData.width,
                 height: monitorData.height,
-                x: monitorData.x - xOffset,
-                y: monitorData.y - yOffset,
+                x: Number(monitorData.x) - xOffset,
+                y: Number(monitorData.y) - yOffset,
                 visible: monitorData.visible
             };
             if (monitorData.mode !== 'list') {
@@ -1023,19 +1092,23 @@ const serializeMonitors = function (monitors, runtime, extensions) {
  * @param {string=} targetId Optional target id if serializing only a single target
  * @return {object} Serialized runtime instance.
  */
-const serialize = function (runtime, targetId, {allowOptimization = true} = {}) {
+type Options = {allowOptimization?: boolean};
+function serialize (runtime: Runtime, targetId?: null | undefined, options?: Options): Project;
+function serialize (runtime: Runtime, targetId: string, options?: Options): SavedTarget;
+function serialize (runtime: Runtime, targetId?: string | null, options?: Options): Project | SavedTarget;
+function serialize (runtime: Runtime, targetId?: string | null, {allowOptimization = true}: Options = {}) {
     // Fetch targets
-    const obj = Object.create(null);
-    // Create extension set to hold extension ids found while serializing targets
-    const extensions = new Set();
 
-    const originalTargetsToSerialize = targetId ?
-        [runtime.getTargetById(targetId)] :
+    // Create extension set to hold extension ids found while serializing targets
+    const extensions = new Set<string>();
+
+    const originalTargetsToSerialize: RenderedTarget[] = targetId ?
+        [required(runtime.getTargetById(targetId))] :
         runtime.targets.filter(target => target.isOriginal);
 
     const layerOrdering = getSimplifiedLayerOrdering(originalTargetsToSerialize);
 
-    const flattenedOriginalTargets = originalTargetsToSerialize.map(t => t.toJSON());
+    const flattenedOriginalTargets: Flat[] = originalTargetsToSerialize.map(t => t.toJSON());
 
     // If the renderer is attached, and we're serializing a whole project (not a sprite)
     // add a temporary layerOrder property to each target.
@@ -1045,7 +1118,7 @@ const serialize = function (runtime, targetId, {allowOptimization = true} = {}) 
         });
     }
 
-    const usedConstants = new Set();
+    const usedConstants = new Set<Constant>();
 
     const extensionManager = runtime.extensionManager;
     if (!targetId && extensionManager && typeof extensionManager.getBelongingExtensionIds === 'function') {
@@ -1103,11 +1176,10 @@ const serialize = function (runtime, targetId, {allowOptimization = true} = {}) 
     }
 
     const globalExtensionStorage = serializeExtensionStorage(runtime.extensionStorage, extensions);
-    if (globalExtensionStorage) {
-        obj.extensionStorage = globalExtensionStorage;
-    }
-
-    obj.targets = serializedTargets;
+    const obj: Project = dictionary({
+        ...(globalExtensionStorage ? {extensionStorage: globalExtensionStorage} : {}),
+        targets: serializedTargets
+    });
 
     obj.monitors = serializeMonitors(runtime.getMonitorState(), runtime, extensions);
 
@@ -1126,23 +1198,13 @@ const serialize = function (runtime, targetId, {allowOptimization = true} = {}) 
     }
 
     // Assemble metadata
-    const meta = Object.create(null);
-    meta.semver = '3.0.0';
-    // TW: There isn't a good reason to put the full version number in the json, so we don't.
-    meta.vm = '0.2.0';
-    if (runtime.origin) {
-        meta.origin = runtime.origin;
-    }
-
-    // Attach full user agent string to metadata if available
-    meta.agent = '';
-    // TW: Never include full user agent to slightly improve user privacy
-    // if (typeof navigator !== 'undefined') meta.agent = navigator.userAgent;
-
-    // TW: Attach copy of platform information
-    meta.platform = Object.assign({}, runtime.platform);
-
-    // Assemble payload and return
+    const meta: NonNullable<Shared['meta']> = dictionary({
+        semver: '3.0.0',
+        vm: '0.2.0',
+        ...(runtime.origin ? {origin: runtime.origin} : {}),
+        agent: '',
+        platform: Object.assign({}, runtime.platform)
+    });
     obj.meta = meta;
 
     if (allowOptimization) {
@@ -1150,7 +1212,7 @@ const serialize = function (runtime, targetId, {allowOptimization = true} = {}) 
     }
 
     return obj;
-};
+}
 
 /**
  * Deserialize a block input descriptors. This is either a
@@ -1162,15 +1224,13 @@ const serialize = function (runtime, targetId, {allowOptimization = true} = {}) 
  * @param {object} blocks The entire blocks object currently in the process of getting serialized.
  * @return {object} The deserialized input descriptor.
  */
-const deserializeInputDesc = function (inputDescOrId, parentId, isShadow, blocks, forcedId) {
+const deserializeInputDesc = function (inputDescOrId: Reference, parentId: string | null, isShadow: boolean, blocks: Dict<PackedBlock | Primitive | Blocks.Data>, forcedId?: string | null) {
     if (!Array.isArray(inputDescOrId)) return inputDescOrId;
-    const primitiveObj = Object.create(null);
+
     const newId = typeof forcedId === 'string' && !hasOwnProperty.call(blocks, forcedId) ? forcedId : uid();
-    primitiveObj.id = newId;
-    primitiveObj.next = null;
-    primitiveObj.parent = parentId;
-    primitiveObj.shadow = isShadow;
-    primitiveObj.inputs = Object.create(null);
+    const primitiveObj: Blocks.Data = dictionary({
+        id: newId, next: null, parent: parentId, shadow: isShadow, inputs: dictionary({}), opcode: '', fields: {}
+    });
     // need a reference to parent id
     switch (inputDescOrId[0]) {
     case MATH_NUM_PRIMITIVE: {
@@ -1314,10 +1374,10 @@ const deserializeInputDesc = function (inputDescOrId, parentId, isShadow, blocks
  * in the process of getting deserialized.
  * @return {object} The deserialized and uncompressed inputs.
  */
-const deserializeInputs = function (inputs, parentId, blocks, primitiveIds) {
+const deserializeInputs = function (inputs: Dict<PackedInput> | Blocks.Data['inputs'], parentId: string, blocks: Dict<PackedBlock | Primitive | Blocks.Data>, primitiveIds?: Ids) {
     // Explicitly not using Object.create(null) here
     // because we call prototype functions later in the vm
-    const obj = {};
+    const obj: Blocks.Data['inputs'] = {};
     const knownIds = primitiveIds && hasOwnProperty.call(primitiveIds, parentId) ? primitiveIds[parentId] : null;
     for (const inputName in inputs) {
         if (!hasOwnProperty.call(inputs, inputName)) continue;
@@ -1325,8 +1385,8 @@ const deserializeInputs = function (inputs, parentId, blocks, primitiveIds) {
         // If this block has already been deserialized (it's not an array) skip it
         if (!Array.isArray(inputDescArr)) continue;
         const ids = knownIds && hasOwnProperty.call(knownIds, inputName) ? knownIds[inputName] : {};
-        let block = null;
-        let shadow = null;
+        let block: string | null = null;
+        let shadow: string | null = null;
         const blockShadowInfo = inputDescArr[0];
         if (blockShadowInfo === INPUT_SAME_BLOCK_SHADOW) {
             // block and shadow are the same id, and only one is provided
@@ -1335,7 +1395,7 @@ const deserializeInputs = function (inputs, parentId, blocks, primitiveIds) {
             block = deserializeInputDesc(inputDescArr[1], parentId, false, blocks, ids.block);
         } else { // assume INPUT_DIFF_BLOCK_SHADOW
             block = deserializeInputDesc(inputDescArr[1], parentId, false, blocks, ids.block);
-            shadow = deserializeInputDesc(inputDescArr[2], parentId, true, blocks, ids.shadow);
+            shadow = deserializeInputDesc(inputDescArr[2] ?? null, parentId, true, blocks, ids.shadow);
         }
         obj[inputName] = {
             name: inputName,
@@ -1351,10 +1411,10 @@ const deserializeInputs = function (inputs, parentId, blocks, primitiveIds) {
  * @param {object} fields The fields to be deserialized
  * @return {object} The deserialized and uncompressed block fields.
  */
-const deserializeFields = function (fields) {
+const deserializeFields = function (fields: Dict<PackedField> | Blocks.Data['fields']) {
     // Explicitly not using Object.create(null) here
     // because we call prototype functions later in the vm
-    const obj = {};
+    const obj: Blocks.Data['fields'] = {};
     for (const fieldName in fields) {
         if (!hasOwnProperty.call(fields, fieldName)) continue;
         const fieldDescArr = fields[fieldName];
@@ -1387,7 +1447,8 @@ const deserializeFields = function (fields) {
  * @param {object} blocks Serialized SB3 "blocks" property of a target. Will be mutated.
  * @return {object} input is modified and returned
  */
-const deserializeBlocks = function (blocks, primitiveIds) {
+function deserializeBlocks (blocks: Packed, primitiveIds?: Ids): Live;
+function deserializeBlocks (blocks: Dict<PackedBlock | Primitive | Blocks.Data>, primitiveIds?: Ids) {
     for (const blockId in blocks) {
         if (!Object.prototype.hasOwnProperty.call(blocks, blockId)) {
             continue;
@@ -1402,20 +1463,20 @@ const deserializeBlocks = function (blocks, primitiveIds) {
             continue;
         }
         convertMistPatchingBlock(block);
-        block.id = blockId; // add id back to block since it wasn't serialized
+        Object.assign(block, {id: blockId}); // add id back to block since it wasn't serialized
         block.inputs = deserializeInputs(block.inputs, blockId, blocks, primitiveIds);
         block.fields = deserializeFields(block.fields);
     }
     for (const blockId in blocks) {
         if (!Object.prototype.hasOwnProperty.call(blocks, blockId)) continue;
         const block = blocks[blockId];
-        if (block.opcode === 'operator_not' && block.parent &&
+        if (!Array.isArray(block) && 'id' in block && block.opcode === 'operator_not' && block.parent &&
             Object.values(block.inputs).every(input => !input.block && !input.shadow)) {
             block.booleanToggle = true;
         }
     }
     return blocks;
-};
+}
 
 
 /**
@@ -1430,23 +1491,24 @@ const deserializeBlocks = function (blocks, primitiveIds) {
  * Object of arrays of promises for asset objects used in Sprites. As well as a
  * SoundBank for the sound assets. null for unsupported objects.
  */
-const parseScratchAssets = function (object, runtime, zip, assetLoad) {
-    if (!Object.prototype.hasOwnProperty.call(object, 'name')) {
+const parseScratchAssets = function (object: SavedTarget, runtime: Runtime, zip: Zip, assetLoad: Load) {
+    if (!owns(object, 'name')) {
         // Watcher/monitor - skip this object until those are implemented in VM.
         // @todo
         return Promise.resolve(null);
     }
 
-    const assets = {
-        costumePromises: null,
-        soundPromises: null,
-        soundBank: runtime.audioEngine && runtime.audioEngine.createBank()
+    const assets: {costumePromises: Promise<Sprite.Costume>[]; soundPromises: Promise<Sprite.Sound>[];
+        soundBank: Sprite.Bank | null} = {
+        costumePromises: [],
+        soundPromises: [],
+        soundBank: runtime.audioEngine ? runtime.audioEngine.createBank() : null
     };
 
     // Costumes from JSON.
     assets.costumePromises = (object.costumes || []).map((costumeSource, referenceIndex) => {
         // @todo: Make sure all the relevant metadata is being pulled out.
-        const costume = {
+        const costume: Sprite.Costume = {
             // costumeSource only has an asset if an image is being uploaded as
             // a sprite
             asset: costumeSource.asset,
@@ -1462,7 +1524,7 @@ const parseScratchAssets = function (object, runtime, zip, assetLoad) {
             (costumeSource.assetType && costumeSource.assetType.runtimeFormat) || // older format
             'png'; // if all else fails, guess that it might be a PNG
         const costumeMd5Ext = Object.prototype.hasOwnProperty.call(costumeSource, 'md5ext') ?
-            costumeSource.md5ext : `${costumeSource.assetId}.${dataFormat}`;
+            required(costumeSource.md5ext) : `${costumeSource.assetId}.${dataFormat}`;
         costume.md5 = costumeMd5Ext;
         costume.dataFormat = dataFormat;
         // deserializeCostume should be called on the costume object we're
@@ -1476,10 +1538,10 @@ const parseScratchAssets = function (object, runtime, zip, assetLoad) {
         const assetId = costumeSource.assetId || StringUtil.splitFirst(costumeMd5Ext, '.')[0] ||
             `embedded:${object.name}:${referenceIndex}`;
         const assetPromise = assetLoad.loadAsset(assetType || 'costume', assetId, dataFormat, () => {
-            const descriptor = Object.assign({}, costume);
+            const descriptor = {...costume, md5: costumeMd5Ext, dataFormat};
             return deserializeCostume(descriptor, runtime, zip).then(() => {
                 if (descriptor.asset || !storage) return descriptor.asset || null;
-                return storage.load(assetType, assetId, dataFormat.toLowerCase());
+                return storage.load(required(assetType), assetId, dataFormat.toLowerCase());
             });
         });
         return assetLoad.prepareReference(assetPromise,
@@ -1489,7 +1551,7 @@ const parseScratchAssets = function (object, runtime, zip, assetLoad) {
     });
     // Sounds from JSON
     assets.soundPromises = (object.sounds || []).map(soundSource => {
-        const sound = {
+        const sound: Omit<Sprite.Sound, 'asset'> & {md5: string; data: null; dataFormat: string} = {
             assetId: soundSource.assetId,
             format: soundSource.format,
             rate: soundSource.rate,
@@ -1498,7 +1560,7 @@ const parseScratchAssets = function (object, runtime, zip, assetLoad) {
             // TODO we eventually want this property to be called md5ext,
             // but there are many things relying on this particular name at the
             // moment, so this translation is very important
-            md5: soundSource.md5ext,
+            md5: required(soundSource.md5ext),
             dataFormat: soundSource.dataFormat,
             data: null
         };
@@ -1512,10 +1574,10 @@ const parseScratchAssets = function (object, runtime, zip, assetLoad) {
         const assetId = sound.assetId || StringUtil.splitFirst(sound.md5, '.')[0];
         const assetType = storage && storage.AssetType.Sound;
         const assetPromise = assetLoad.loadAsset(assetType || 'sound', assetId, dataFormat, () => {
-            const descriptor = Object.assign({}, sound);
+            const descriptor: typeof sound & {asset?: Asset | null} = {...sound, dataFormat};
             return deserializeSound(descriptor, runtime, zip).then(() => {
                 if (descriptor.asset || !storage) return descriptor.asset || null;
-                return storage.load(assetType, assetId, dataFormat.toLowerCase());
+                return storage.load(required(assetType), assetId, dataFormat.toLowerCase());
             });
         });
         return assetLoad.prepareReference(assetPromise,
@@ -1531,7 +1593,7 @@ const parseScratchAssets = function (object, runtime, zip, assetLoad) {
  * Fix various backwards-incompatible changes that Scratch made in the spork migration.
  * @param {object} blocks Blocks, mutated in-place.
  */
-const fixSporkCompatibility = function (blocks) {
+const fixSporkCompatibility = function (blocks: Live) {
     for (const blockId in blocks) {
         if (!Object.prototype.hasOwnProperty.call(blocks, blockId)) continue;
 
@@ -1548,7 +1610,7 @@ const fixSporkCompatibility = function (blocks) {
         // For completeness with the above, set the argument reporter generators to be shadow: true as well.
         case 'argument_reporter_string_number':
         case 'argument_reporter_boolean': {
-            const parent = blocks[block.parent];
+            const parent = blocks[String(block.parent)];
             if (parent && parent.opcode === 'procedures_prototype') {
                 block.shadow = true;
             }
@@ -1585,8 +1647,8 @@ const fixSporkCompatibility = function (blocks) {
  *   into costumes and sounds
  * @return {!Promise.<Target>} Promise for the target created (stage or sprite), or null for unsupported objects.
  */
-const parseScratchObject = function (object, runtime, extensions, zip, assets) {
-    if (!Object.prototype.hasOwnProperty.call(object, 'name')) {
+const parseScratchObject = function (object: SavedTarget, runtime: Runtime, extensions: Extensions, zip: Zip, assets: ReturnType<typeof parseScratchAssets>) {
+    if (!owns(object, 'name')) {
         // Watcher/monitor - skip this object until those are implemented in VM.
         // @todo
         return Promise.resolve(null);
@@ -1598,25 +1660,25 @@ const parseScratchObject = function (object, runtime, extensions, zip, assets) {
     const sprite = new Sprite(blocks, runtime);
 
     // Sprite/stage name from JSON.
-    if (Object.prototype.hasOwnProperty.call(object, 'name')) {
+    if (owns(object, 'name')) {
         sprite.name = object.name;
     }
-    if (Object.prototype.hasOwnProperty.call(object, 'blocks')) {
-        deserializeBlocks(object.blocks);
-        collapseConstants(object.blocks);
+    if (owns(object, 'blocks')) {
+        const live = deserializeBlocks(object.blocks);
+        collapseConstants(live);
         if (runtime.extendableOperators) {
-            collapseOperators(object.blocks);
+            collapseOperators(live);
         }
-        for (const blockId of Object.keys(object.blocks)) {
-            const block = object.blocks[blockId];
+        for (const blockId of Object.keys(live)) {
+            const block = live[blockId];
             if (!block || Array.isArray(block) || !block.inputs || !EXTENDABLE_OPERATORS[block.opcode]) continue;
-            const repaired = repairOperatorInputs(object.blocks, blockId, block);
+            const repaired = repairOperatorInputs(live, blockId, block);
             if (repaired) block.inputs = repaired;
         }
         // Take a second pass to create objects and add extensions
-        for (const blockId in object.blocks) {
-            if (!Object.prototype.hasOwnProperty.call(object.blocks, blockId)) continue;
-            const blockJSON = object.blocks[blockId];
+        for (const blockId in live) {
+            if (!Object.prototype.hasOwnProperty.call(live, blockId)) continue;
+            const blockJSON = live[blockId];
             blocks.createBlock(blockJSON);
 
             // If the block is from an extension, record it.
@@ -1626,31 +1688,32 @@ const parseScratchObject = function (object, runtime, extensions, zip, assets) {
             }
         }
         // Take a third pass to fix various things that spork broke.
-        fixSporkCompatibility(object.blocks);
+        fixSporkCompatibility(live);
     }
     // Costumes from JSON.
+    if (!('costumePromises' in assets)) throw new TypeError('Missing target assets');
     const {costumePromises} = assets;
     // Sounds from JSON
     const {soundBank, soundPromises} = assets;
     // Create the first clone, and load its run-state from JSON.
     const target = sprite.createClone(object.isStage ? StageLayering.BACKGROUND_LAYER : StageLayering.SPRITE_LAYER);
     // Load target properties from JSON.
-    if (Object.prototype.hasOwnProperty.call(object, 'tempo')) {
+    if (owns(object, 'tempo')) {
         target.tempo = object.tempo;
     }
-    if (Object.prototype.hasOwnProperty.call(object, 'volume')) {
+    if (owns(object, 'volume')) {
         target.volume = object.volume;
     }
-    if (Object.prototype.hasOwnProperty.call(object, 'videoTransparency')) {
+    if (owns(object, 'videoTransparency')) {
         target.videoTransparency = object.videoTransparency;
     }
-    if (Object.prototype.hasOwnProperty.call(object, 'videoState')) {
+    if (owns(object, 'videoState')) {
         target.videoState = object.videoState;
     }
-    if (Object.prototype.hasOwnProperty.call(object, 'textToSpeechLanguage')) {
+    if (owns(object, 'textToSpeechLanguage')) {
         target.textToSpeechLanguage = object.textToSpeechLanguage;
     }
-    if (Object.prototype.hasOwnProperty.call(object, 'variables')) {
+    if (owns(object, 'variables')) {
         for (const varId in object.variables) {
             const variable = object.variables[varId];
             // Every reference to it just became a block again, so don't recreate the variable.
@@ -1672,7 +1735,7 @@ const parseScratchObject = function (object, runtime, extensions, zip, assets) {
             target.variables[newVariable.id] = newVariable;
         }
     }
-    if (Object.prototype.hasOwnProperty.call(object, 'lists')) {
+    if (owns(object, 'lists')) {
         for (const listId in object.lists) {
             const list = object.lists[listId];
             const newList = Variable.create(
@@ -1685,12 +1748,12 @@ const parseScratchObject = function (object, runtime, extensions, zip, assets) {
             target.variables[newList.id] = newList;
         }
     }
-    if (Object.prototype.hasOwnProperty.call(object, 'broadcasts')) {
+    if (owns(object, 'broadcasts')) {
         for (const broadcastId in object.broadcasts) {
             const broadcast = object.broadcasts[broadcastId];
             const newBroadcast = Variable.create(
                 broadcastId,
-                broadcast,
+                String(broadcast),
                 Variable.BROADCAST_MESSAGE_TYPE,
                 false
             );
@@ -1699,7 +1762,7 @@ const parseScratchObject = function (object, runtime, extensions, zip, assets) {
             target.variables[newBroadcast.id] = newBroadcast;
         }
     }
-    if (Object.prototype.hasOwnProperty.call(object, 'comments')) {
+    if (owns(object, 'comments')) {
         for (const commentId in object.comments) {
             const comment = object.comments[commentId];
             const newComment = new Comment(
@@ -1718,7 +1781,7 @@ const parseScratchObject = function (object, runtime, extensions, zip, assets) {
             target.comments[newComment.id] = newComment;
         }
     }
-    if (Object.prototype.hasOwnProperty.call(object, 'frames')) {
+    if (owns(object, 'frames')) {
         for (const frameId in object.frames) {
             const frame = object.frames[frameId];
             target.frames[frameId] = new Frame(
@@ -1733,36 +1796,36 @@ const parseScratchObject = function (object, runtime, extensions, zip, assets) {
             );
         }
     }
-    if (Object.prototype.hasOwnProperty.call(object, 'x')) {
+    if (owns(object, 'x')) {
         target.x = object.x;
     }
-    if (Object.prototype.hasOwnProperty.call(object, 'y')) {
+    if (owns(object, 'y')) {
         target.y = object.y;
     }
-    if (Object.prototype.hasOwnProperty.call(object, 'direction')) {
+    if (owns(object, 'direction')) {
         // Sometimes the direction can be outside of the range: LLK/scratch-gui#5806
         // wrapClamp it (like we do on RenderedTarget.setDirection)
         target.direction = MathUtil.wrapClamp(object.direction, -179, 180);
     }
-    if (Object.prototype.hasOwnProperty.call(object, 'size')) {
+    if (owns(object, 'size')) {
         target.size = object.size;
     }
-    if (Object.prototype.hasOwnProperty.call(object, 'visible')) {
+    if (owns(object, 'visible')) {
         target.visible = object.visible;
     }
-    if (Object.prototype.hasOwnProperty.call(object, 'currentCostume')) {
+    if (owns(object, 'currentCostume')) {
         target.currentCostume = MathUtil.clamp(object.currentCostume, 0, object.costumes.length - 1);
     }
-    if (Object.prototype.hasOwnProperty.call(object, 'rotationStyle')) {
+    if (owns(object, 'rotationStyle')) {
         target.rotationStyle = object.rotationStyle;
     }
-    if (Object.prototype.hasOwnProperty.call(object, 'isStage')) {
+    if (owns(object, 'isStage')) {
         target.isStage = object.isStage;
     }
-    if (Object.prototype.hasOwnProperty.call(object, 'draggable')) {
+    if (owns(object, 'draggable')) {
         target.draggable = object.draggable;
     }
-    if (Object.prototype.hasOwnProperty.call(object, 'extensionStorage')) {
+    if (owns(object, 'extensionStorage')) {
         target.extensionStorage = object.extensionStorage;
     }
     Promise.all(costumePromises).then(costumes => {
@@ -1775,10 +1838,10 @@ const parseScratchObject = function (object, runtime, extensions, zip, assets) {
         // Make sure if soundBank is undefined, sprite.soundBank is then null.
         sprite.soundBank = soundBank || null;
     });
-    return Promise.all(costumePromises.concat(soundPromises)).then(() => target);
+    return Promise.all([...costumePromises, ...soundPromises]).then(() => target);
 };
 
-const deserializeMonitor = function (monitorData, runtime, targets, extensions) {
+const deserializeMonitor = function (monitorData: Monitor, runtime: Runtime, targets: (RenderedTarget | null)[], extensions: Extensions) {
     // Monitors position is always stored as position from top-left corner in 480x360 stage.
     const xOffset = (runtime.stageWidth - 480) / 2;
     const yOffset = (runtime.stageHeight - 360) / 2;
@@ -1789,9 +1852,9 @@ const deserializeMonitor = function (monitorData, runtime, targets, extensions) 
     // by name in the given list of targets and update the monitor's targetId
     // to match the sprite's id.
     if (monitorData.spriteName) {
-        const filteredTargets = targets.filter(t => t.sprite.name === monitorData.spriteName);
+        const filteredTargets = targets.filter(t => required(t).sprite.name === monitorData.spriteName);
         if (filteredTargets && filteredTargets.length > 0) {
-            monitorData.targetId = filteredTargets[0].id;
+            monitorData.targetId = required(filteredTargets[0]).id;
         } else {
             log.warn(`Tried to deserialize sprite specific monitor ${
                 monitorData.opcode} but could not find sprite ${monitorData.spriteName}.`);
@@ -1806,18 +1869,18 @@ const deserializeMonitor = function (monitorData, runtime, targets, extensions) 
     // with an outdated/incorrect LIST parameter. Fix it up to use the current name of the actual corresponding list.
     if (monitorData.opcode === 'data_listcontents') {
         const listTarget = monitorData.targetId ?
-            targets.find(t => t.id === monitorData.targetId) :
-            targets.find(t => t.isStage);
+            targets.find(t => required(t).id === monitorData.targetId) :
+            targets.find(t => required(t).isStage);
         if (
             listTarget &&
             Object.prototype.hasOwnProperty.call(listTarget.variables, monitorData.id)
         ) {
-            monitorData.params.LIST = listTarget.variables[monitorData.id].name;
+            required(monitorData.params).LIST = listTarget.variables[monitorData.id].name;
         }
     }
 
     // Convert the serialized monitorData params into the block fields structure
-    const fields = {};
+    const fields: Blocks.Data['fields'] = {};
     for (const paramKey in monitorData.params) {
         const field = {
             name: paramKey,
@@ -1838,7 +1901,7 @@ const deserializeMonitor = function (monitorData, runtime, targets, extensions) 
         // These would have come from projects that were originally 2.0 projects
         // that had unsafe characters in the variable name (and then the name was
         // used as part of the variable ID when importing the project).
-        monitorData.id = StringUtil.replaceUnsafeChars(monitorData.id);
+        monitorData.id = String(StringUtil.replaceUnsafeChars(monitorData.id));
     }
 
     // If the runtime already has a monitor block for this monitor's id,
@@ -1855,8 +1918,8 @@ const deserializeMonitor = function (monitorData, runtime, targets, extensions) 
         // If a monitor block doesn't already exist for this monitor,
         // construct a monitor block to add to the monitor blocks container
         const monitorBlock = {
-            id: monitorData.id,
-            opcode: monitorData.opcode,
+            id: required(monitorData.id),
+            opcode: required(monitorData.opcode),
             inputs: {}, // Assuming that monitor blocks don't have droppable fields
             fields: fields,
             topLevel: true,
@@ -1898,7 +1961,7 @@ const deserializeMonitor = function (monitorData, runtime, targets, extensions) 
 // xml-safe versions.
 // This is to fix up projects imported from 2.0 where xml-unsafe names
 // were getting added to the variable ids.
-const replaceUnsafeCharsInVariableIds = function (targets) {
+const replaceUnsafeCharsInVariableIds = function (targets: (RenderedTarget | null)[]) {
     // Fast path: most projects already have safe IDs.
     // Avoid the expensive full-project reference scan unless we actually need it.
     let needsFix = false;
@@ -1918,11 +1981,12 @@ const replaceUnsafeCharsInVariableIds = function (targets) {
     }
     if (!needsFix) return targets;
 
-    const allVarRefs = VariableUtil.getAllVarRefsForTargets(targets, true);
+    const allVarRefs = VariableUtil.getAllVarRefsForTargets(targets.map(required), true);
     // Re-id the variables in the actual targets
-    targets.forEach(t => {
+    targets.forEach(target => {
+        const t = required(target);
         Object.keys(t.variables).forEach(id => {
-            const newId = StringUtil.replaceUnsafeChars(id);
+            const newId = String(StringUtil.replaceUnsafeChars(id));
             if (newId === id) return;
             t.variables[id].id = newId;
             t.variables[newId] = t.variables[id];
@@ -1932,7 +1996,7 @@ const replaceUnsafeCharsInVariableIds = function (targets) {
 
     // Replace the IDs in the blocks refrencing variables or lists
     for (const id in allVarRefs) {
-        const newId = StringUtil.replaceUnsafeChars(id);
+        const newId = String(StringUtil.replaceUnsafeChars(id));
         if (id === newId) continue; // ID was already safe, skip
         // We're calling this on the stage target because we need a
         // target to call on but this shouldn't matter because we're passing
@@ -1947,7 +2011,7 @@ const replaceUnsafeCharsInVariableIds = function (targets) {
  * @param {Runtime} runtime
  * @returns {void|Promise<void>} Resolves when the user has acknowledged any compatibilities, if any exist.
  */
-const checkPlatformCompatibility = (json, runtime) => {
+const checkPlatformCompatibility = (json: Project | SavedTarget, runtime: Runtime) => {
     if (!json.meta || !json.meta.platform) {
         return;
     }
@@ -1962,8 +2026,8 @@ const checkPlatformCompatibility = (json, runtime) => {
         return;
     }
 
-    return new Promise(resolve => {
-        runtime.emit(RuntimeEvents.PLATFORM_MISMATCH, json.meta.platform, () => {
+    return new Promise<void>(resolve => {
+        runtime.emit(RuntimeEvents.PLATFORM_MISMATCH, required(json.meta).platform, () => {
             pending--;
             if (pending === 0) {
                 resolve();
@@ -1980,12 +2044,12 @@ const checkPlatformCompatibility = (json, runtime) => {
  * @param {boolean} isSingleSprite - If true treat as single sprite, else treat as whole project
  * @returns {Promise.<ImportedProject>} Promise that resolves to the list of targets after the project is deserialized
  */
-const deserialize = async function (json, runtime, zip, isSingleSprite) {
+const deserialize = async function (json: Project | SavedTarget, runtime: Runtime, zip: Zip, isSingleSprite?: boolean) {
     await checkPlatformCompatibility(json, runtime);
 
     const extensions = {
-        extensionIDs: new Set(),
-        extensionURLs: new Map()
+        extensionIDs: new Set<string>(),
+        extensionURLs: new Map<string, string>()
     };
 
     // Store the origin field (e.g. project originated at CSFirst) so that we can save it again.
@@ -2017,7 +2081,7 @@ const deserialize = async function (json, runtime, zip, isSingleSprite) {
     }
 
     // Extract any custom fonts before loading costumes.
-    let fontPromise;
+    let fontPromise: Promise<void>;
     if (json.customFonts) {
         fontPromise = runtime.fontManager.deserialize(json.customFonts, zip, isSingleSprite);
     } else {
@@ -2026,21 +2090,21 @@ const deserialize = async function (json, runtime, zip, isSingleSprite) {
 
     if (json.customAssets) {
         fontPromise = fontPromise.then(() => runtime.assetManager.deserialize(
-            json.customAssets, zip, isSingleSprite));
+            json.customAssets, zip ?? null, isSingleSprite));
     }
 
     // First keep track of the current target order in the json,
     // then sort by the layer order property before parsing the targets
     // so that their corresponding render drawables can be created in
     // their layer order (e.g. back to front)
-    const targetObjects = ((isSingleSprite ? [json] : json.targets) || [])
+    const targetObjects = (isSingleSprite && 'name' in json ? [json] : ('targets' in json && json.targets) || [])
         .map((t, i) => Object.assign(t, {targetPaneOrder: i}))
-        .sort((a, b) => a.layerOrder - b.layerOrder);
+        .sort((a, b) => Number(a.layerOrder) - Number(b.layerOrder));
 
-    const monitorObjects = json.monitors || [];
+    const monitorObjects = ('monitors' in json && json.monitors) || [];
 
-    const assetLoad = new ProjectAssetLoad(runtime);
-    let layerOrder;
+    const assetLoad = new ProjectAssetLoad<Asset | null, AudioBuffer, ImageBitmap | HTMLImageElement>(runtime);
+    let layerOrder: number[];
 
     return fontPromise.then(() => {
         const assets = targetObjects.map(target => parseScratchAssets(target, runtime, zip, assetLoad));
@@ -2079,7 +2143,7 @@ const deserialize = async function (json, runtime, zip, isSingleSprite) {
         }));
 };
 
-module.exports = {
+export = {
     serialize: serialize,
     serializeVariables: serializeVariables,
     serializeMonitors: serializeMonitors,
