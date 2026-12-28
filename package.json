@@ -11,7 +11,7 @@
   },
   "main": "./dist/src/index.js",
   "browser": "./dist/src/index.js",
-  "files": ["dist/src", "scripts/install.cjs"],
+  "files": ["dist/src", "scripts/install.cjs", "scripts/emit-vm.mjs", "tsconfig.json", "src"],
   "exports": {
     ".": "./dist/src/index.js",
     "./package.json": "./package.json",
@@ -37,6 +37,7 @@
     "typecheck": "tsc --noEmit",
     "emit:vm": "node scripts/emit-vm.mjs",
     "prepack": "npm run emit:vm",
+    "pack:vm": "npm run emit:vm && node scripts/stage-package.mjs && npm pack ./dist/package --pack-destination dist",
     "build": "npm run emit:vm && webpack --progress --colors --bail",
     "docs": "jsdoc -c .jsdoc.json",
     "i18n:src": "mkdirp translations/core && format-message extract --out-file translations/core/en.json src/extensions/**/index.js",
