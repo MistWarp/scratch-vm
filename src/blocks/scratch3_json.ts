@@ -12,7 +12,7 @@ interface Util {
     target: {
         lookupVariableById (id: string): Dictionary | null | undefined;
         variables: Record<string, Dictionary>;
-        lookupVariableByNameAndType (name: string, type: '', skipStage: true): {value: unknown[]} | null;
+        lookupVariableByNameAndType (name: string | {name: string} | null | undefined, type: '', skipStage: true): {value: unknown[]} | null;
         isStage: boolean;
         sprite: {name: string};
     };
@@ -432,8 +432,8 @@ class Scratch3JsonBlocks {
      * @param {object} args - Block arguments
      * @param {object} util - Utility object
      */
-    getListAs (args: {LIST: string | {name: string}; TYPE?: string; FORMAT?: string}, util: Util) {
-        const list = util.target.lookupVariableByNameAndType(typeof args.LIST === 'string' ? args.LIST : args.LIST.name, '', true);
+    getListAs (args: {LIST?: string | {name: string} | null; TYPE?: string; FORMAT?: string}, util: Util) {
+        const list = util.target.lookupVariableByNameAndType(typeof args.LIST === 'string' ? args.LIST : args.LIST?.name || args.LIST, '', true);
         if (!list) return '';
 
         const type = String(args.TYPE || args.FORMAT || 'array').toLowerCase();
@@ -449,8 +449,8 @@ class Scratch3JsonBlocks {
      * @param {object} args - Block arguments
      * @param {object} util - Utility object
      */
-    setListToArray (args: {LIST: string | {name: string}; ARRAY?: unknown; VALUE?: unknown}, util: Util) {
-        const list = util.target.lookupVariableByNameAndType(typeof args.LIST === 'string' ? args.LIST : args.LIST.name, '', true);
+    setListToArray (args: {LIST?: string | {name: string} | null; ARRAY?: unknown; VALUE?: unknown}, util: Util) {
+        const list = util.target.lookupVariableByNameAndType(typeof args.LIST === 'string' ? args.LIST : args.LIST?.name || args.LIST, '', true);
         if (!list) return;
 
         const value = typeof args.ARRAY === 'undefined' ? args.VALUE : args.ARRAY;

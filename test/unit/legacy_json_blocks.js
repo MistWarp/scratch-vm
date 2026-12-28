@@ -15,3 +15,12 @@ test('legacy dictionary blocks round trip values and leave missing variables uni
     assert.throws(() => blocks.dictGet({JSON: 'missing', KEY: 'a'}, util), /Invalid variable type: undefined/);
     assert.equal(variables.missing, undefined);
 });
+
+test('legacy list blocks tolerate missing menu selections', () => {
+    const blocks = new JsonBlocks({});
+    const util = {target: {lookupVariableByNameAndType: () => null}};
+    assert.equal(blocks.getListAs({}, util), '');
+    assert.equal(blocks.setListToArray({}, util), undefined);
+    assert.equal(blocks.getListAs({LIST: null}, util), '');
+    assert.equal(blocks.setListToArray({LIST: null}, util), undefined);
+});
