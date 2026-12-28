@@ -7,8 +7,15 @@ interface AssetType {
 interface Asset {
     assetId: string;
     dataFormat: string;
-    data: Uint8Array<ArrayBuffer>;
+    assetType: AssetType;
+    clean: boolean;
+    data: Uint8Array;
+    decodeText (): string;
+    encodeDataURI (contentType?: string): string;
 }
+const isBlobView = (data: Uint8Array): data is Uint8Array<ArrayBuffer> =>
+    data.buffer instanceof ArrayBuffer;
+
 interface Runtime {
     storage?: {
         AssetType: {CustomAsset?: AssetType};
@@ -208,7 +215,9 @@ class AssetManager extends EventEmitter {
         if (typeof URL === 'undefined' || typeof Blob === 'undefined' || !URL.createObjectURL) {
             return '';
         }
-        const blob = new Blob([entry.asset.data], {
+        const data = entry.asset.data;
+        const bytes = isBlobView(data) ? data : new Uint8Array(data);
+        const blob = new Blob([bytes], {
             type: getContentType(entry.asset.dataFormat)
         });
         const url = URL.createObjectURL(blob);

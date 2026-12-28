@@ -197,9 +197,13 @@ function adapter (e: unknown): Block[] | undefined;
 function adapter (e: unknown) {
     // Validate input
     if (!e || typeof e !== 'object' || !('xml' in e)) return;
-    if (!e.xml || typeof e.xml !== 'object' || !('outerHTML' in e.xml) || typeof e.xml.outerHTML !== 'string') return;
+    const {xml} = e;
+    if (!xml || typeof xml !== 'object') return;
+    if (!('outerHTML' in xml)) return [];
+    const {outerHTML} = xml;
+    if (typeof outerHTML !== 'string') return [];
 
-    const dom = html.parseDOM(e.xml.outerHTML, {decodeEntities: true});
+    const dom = html.parseDOM(outerHTML, {decodeEntities: true});
     // A frame drag carries every script inside the frame, wrapped in one <xml>.
     if (dom.length === 1 && dom[0].name && dom[0].name.toLowerCase() === 'xml') {
         return domToBlocks(dom[0].children);
