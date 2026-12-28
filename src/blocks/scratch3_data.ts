@@ -14,13 +14,6 @@ interface Util {
     ioQuery (device: 'cloud', method: 'requestUpdateVariable', args: [string, Input]): void;
 }
 
-const getList = (target: Util['target'], field: Field) => {
-    const list = target.lookupOrCreateList(field.id, field.name);
-    if (!isList(list)) throw new TypeError('Expected a list variable');
-    return list;
-};
-const isList = (variable: Variable): variable is Variable & {value: Input[]} => Array.isArray(variable.value);
-
 import Cast = require('../util/cast');
 
 class Scratch3DataBlocks {
@@ -117,7 +110,7 @@ class Scratch3DataBlocks {
     }
 
     getListContents (args: {LIST: Field}, util: Util) {
-        const list = getList(util.target, args.LIST);
+        const list = util.target.lookupOrCreateList(args.LIST.id, args.LIST.name);
 
         // If block is running for monitors, return copy of list as an array if changed.
         if (util.thread.updateMonitor) {
@@ -150,13 +143,13 @@ class Scratch3DataBlocks {
     }
 
     addToList (args: {LIST: Field; ITEM: Input}, util: Util) {
-        const list = getList(util.target, args.LIST);
+        const list = util.target.lookupOrCreateList(args.LIST.id, args.LIST.name);
         list.value.push(args.ITEM);
         list._monitorUpToDate = false;
     }
 
     deleteOfList (args: {LIST: Field; INDEX: Input}, util: Util) {
-        const list = getList(util.target, args.LIST);
+        const list = util.target.lookupOrCreateList(args.LIST.id, args.LIST.name);
         const index = Cast.toListIndex(args.INDEX, list.value.length, true);
         if (index === Cast.LIST_INVALID) {
             return;
@@ -169,7 +162,7 @@ class Scratch3DataBlocks {
     }
 
     deleteAllOfList (args: {LIST: Field}, util: Util) {
-        const list = getList(util.target, args.LIST);
+        const list = util.target.lookupOrCreateList(args.LIST.id, args.LIST.name);
         list.value = [];
         list._searchIndex = null;
         return;
@@ -177,7 +170,7 @@ class Scratch3DataBlocks {
 
     insertAtList (args: {ITEM: Input; LIST: Field; INDEX: Input}, util: Util) {
         const item = args.ITEM;
-        const list = getList(util.target, args.LIST);
+        const list = util.target.lookupOrCreateList(args.LIST.id, args.LIST.name);
         const index = Cast.toListIndex(args.INDEX, list.value.length + 1, false);
         if (index === Cast.LIST_INVALID) {
             return;
@@ -188,7 +181,7 @@ class Scratch3DataBlocks {
 
     replaceItemOfList (args: {ITEM: Input; LIST: Field; INDEX: Input}, util: Util) {
         const item = args.ITEM;
-        const list = getList(util.target, args.LIST);
+        const list = util.target.lookupOrCreateList(args.LIST.id, args.LIST.name);
         const index = Cast.toListIndex(args.INDEX, list.value.length, false);
         if (index === Cast.LIST_INVALID) {
             return;
@@ -198,7 +191,7 @@ class Scratch3DataBlocks {
     }
 
     getItemOfList (args: {LIST: Field; INDEX: Input}, util: Util) {
-        const list = getList(util.target, args.LIST);
+        const list = util.target.lookupOrCreateList(args.LIST.id, args.LIST.name);
         const index = Cast.toListIndex(args.INDEX, list.value.length, false);
         if (index === Cast.LIST_INVALID) {
             return '';
@@ -208,7 +201,7 @@ class Scratch3DataBlocks {
 
     getItemNumOfList (args: {ITEM: Input; LIST: Field}, util: Util) {
         const item = args.ITEM;
-        const list = getList(util.target, args.LIST);
+        const list = util.target.lookupOrCreateList(args.LIST.id, args.LIST.name);
 
         if (this.runtime && this.runtime.runtimeOptions.caseSensitiveLists) {
             return list.value.indexOf(item) + 1;
@@ -238,18 +231,18 @@ class Scratch3DataBlocks {
     }
 
     listjson (args: {LIST: Field}, util: Util) {
-        const list = getList(util.target, args.LIST);
+        const list = util.target.lookupOrCreateList(args.LIST.id, args.LIST.name);
         return JSON.stringify(list.value);
     }
 
     lengthOfList (args: {LIST: Field}, util: Util) {
-        const list = getList(util.target, args.LIST);
+        const list = util.target.lookupOrCreateList(args.LIST.id, args.LIST.name);
         return list.value.length;
     }
 
     listContainsItem (args: {ITEM: Input; LIST: Field}, util: Util) {
         const item = args.ITEM;
-        const list = getList(util.target, args.LIST);
+        const list = util.target.lookupOrCreateList(args.LIST.id, args.LIST.name);
         if (this.runtime && this.runtime.runtimeOptions.caseSensitiveLists) {
             return list.value.indexOf(item) !== -1;
         }

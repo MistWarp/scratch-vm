@@ -55,3 +55,20 @@ test('case-sensitive list option uses exact matches', () => {
     args.ITEM = 'JUMP';
     assert.strictEqual(exactBlocks.listContainsItem(args, util), false);
 });
+
+test('read and reset lists with non-array values', () => {
+    const args = {LIST: {id: 'broken', name: 'broken'}, INDEX: 1, ITEM: 'e'};
+    const list = util.target.lookupOrCreateList('broken', 'broken');
+    list.value = 'hello';
+    assert.strictEqual(blocks.lengthOfList(args, util), 5);
+    assert.strictEqual(blocks.getItemOfList(args, util), 'h');
+    assert.strictEqual(blocks.getItemNumOfList(args, util), 2);
+    assert.strictEqual(blocks.listjson(args, util), '"hello"');
+    blocks.deleteOfList({...args, INDEX: 'all'}, util);
+    assert.deepStrictEqual(list.value, []);
+    list.value = 0;
+    assert.strictEqual(blocks.lengthOfList(args, util), undefined);
+    assert.strictEqual(blocks.getItemNumOfList(args, util), 0);
+    blocks.deleteAllOfList(args, util);
+    assert.deepStrictEqual(list.value, []);
+});

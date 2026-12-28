@@ -385,7 +385,8 @@ class Target<R extends Target.Runtime = Target.Runtime> extends EventEmitter {
     * @param {!string} name Name of the list.
     * @return {!Varible} Variable object representing the found/created list.
      */
-    lookupOrCreateList (id: string, name: string) {
+    lookupOrCreateList (id: string, name: string): Variable & {value: (string | number | boolean)[]};
+    lookupOrCreateList (id: string, name: string): Variable {
         let list: Variable | null | undefined = this.lookupVariableById(id);
         if (list) return list;
 
