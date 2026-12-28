@@ -1,4 +1,4 @@
-const _requestAnimationFrame = typeof requestAnimationFrame === 'function' ?
+const _requestAnimationFrame: (callback: () => void) => number = typeof requestAnimationFrame === 'function' ?
     requestAnimationFrame :
     (f => setTimeout(f, 1000 / 60));
 const _cancelAnimationFrame = typeof requestAnimationFrame === 'function' ?
@@ -12,8 +12,8 @@ const MIN_INTERVAL_MS = 1000 / MAX_INTERVAL_FRAMERATE;
 const MAX_REFRESH_STEP_TIME = 1000 / 60;
 const MAX_CATCH_UP_TIME = 100;
 
-const animationFrameWrapper = callback => {
-    let id;
+const animationFrameWrapper = (callback: () => void) => {
+    let id: number;
     const handle = () => {
         id = _requestAnimationFrame(handle);
         callback();
@@ -25,7 +25,7 @@ const animationFrameWrapper = callback => {
     };
 };
 
-const shouldUseNoopAnimationFrame = framerate =>
+const shouldUseNoopAnimationFrame = (framerate: number) =>
     framerate >= 30 &&
     typeof navigator === 'object' &&
     navigator.userAgent.includes('Chrome') && (
@@ -33,8 +33,27 @@ const shouldUseNoopAnimationFrame = framerate =>
         navigator.userAgent.includes('Android')
     );
 
+interface Runtime {
+    currentStepTime: number;
+    _step (): void;
+    _renderInterpolatedPositions (): void;
+}
+type Animation = ReturnType<typeof animationFrameWrapper>;
+
 class FrameLoop {
-    constructor (runtime) {
+    runtime: Runtime;
+    running: boolean;
+    framerate!: number;
+    interpolation!: boolean;
+    deferDraw: boolean;
+    _stepInterval: number | null;
+    _stepAnimation: Animation | null;
+    _noopAnimation: Animation | null;
+    _interpolationAnimation: Animation | null;
+    _lastStepTime: number;
+    _lastRefreshTime: number;
+
+    constructor (runtime: Runtime) {
         this.runtime = runtime;
         this.running = false;
 
@@ -59,12 +78,12 @@ class FrameLoop {
         return now();
     }
 
-    setFramerate (fps) {
+    setFramerate (fps: number) {
         this.framerate = fps;
         this._restart();
     }
 
-    setInterpolation (interpolation) {
+    setInterpolation (interpolation: boolean) {
         this.interpolation = interpolation;
         this._restart();
     }
@@ -140,7 +159,7 @@ class FrameLoop {
 
     stop () {
         this.running = false;
-        clearInterval(this._stepInterval);
+        clearInterval(this._stepInterval ?? undefined);
         this._stepInterval = null;
         if (this._interpolationAnimation) {
             this._interpolationAnimation.cancel();
@@ -157,4 +176,4 @@ class FrameLoop {
     }
 }
 
-module.exports = FrameLoop;
+export = FrameLoop;

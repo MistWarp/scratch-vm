@@ -23,7 +23,12 @@ let nextId = 0;
  * The mapping of names to ids.
  * @const {Object.<string, number>}
  */
-const profilerNames = {};
+const profilerNames: Record<string, number> = {};
+
+const readNumber = (value: unknown): number => {
+    if (typeof value !== 'number') throw new Error('Unable to decode Profiler records.');
+    return value;
+};
 
 /**
  * The START event identifier in Profiler records.
@@ -53,7 +58,7 @@ const STOP_SIZE = 2;
  * Stored reference to Performance instance provided by the Browser.
  * @const {Performance}
  */
-const performance = typeof window === 'object' && window.performance;
+const performance = typeof window === 'object' ? window.performance : undefined;
 
 
 /**
@@ -67,10 +72,17 @@ const performance = typeof window === 'object' && window.performance;
  * A set of information about a frame of execution that was recorded.
  */
 class ProfilerFrame {
+    id: number;
+    totalTime: number;
+    selfTime: number;
+    arg: unknown;
+    depth: number;
+    count: number;
+
     /**
      * @param {number} depth Depth of the frame in the recorded stack.
      */
-    constructor (depth) {
+    constructor (depth: number) {
         /**
          * The numeric id of a record symbol like Runtime._step or
          * blockFunction.
@@ -116,13 +128,24 @@ class ProfilerFrame {
 }
 
 class Profiler {
+    static START: typeof START;
+    static STOP: typeof STOP;
+    START: typeof START;
+    STOP: typeof STOP;
+    records: unknown[];
+    increments: ProfilerFrame[];
+    counters: ProfilerFrame[];
+    nullFrame: ProfilerFrame;
+    _stack: ProfilerFrame[];
+    onFrame: (frame: ProfilerFrame) => void;
+
     /**
      * @param {FrameCallback} onFrame a handle called for each recorded frame.
      * The passed frame value may not be stored as it'll be updated with later
      * frame information. Any information that is further stored by the handler
      * should make copies or reduce the information.
      */
-    constructor (onFrame = function () {}) {
+    constructor (onFrame: (frame: ProfilerFrame) => void = function () {}) {
         /**
          * A series of START and STOP values followed by arguments. After
          * recording is complete the full set of records is reported back by
@@ -186,22 +209,22 @@ class Profiler {
      * Runtime._step.
      * @param {?*} arg An arbitrary argument value to store with the frame.
      */
-    start (id, arg) {
-        this.records.push(START, id, arg, performance.now());
+    start (id: number, arg?: unknown) {
+        this.records.push(START, id, arg, performance!.now());
     }
 
     /**
      * Stop the current frame.
      */
     stop () {
-        this.records.push(STOP, performance.now());
+        this.records.push(STOP, performance!.now());
     }
 
     /**
      * Increment the number of times this symbol is called.
      * @param {number} id The id returned by idByName for a name symbol.
      */
-    increment (id) {
+    increment (id: number) {
         if (!this.increments[id]) {
             this.increments[id] = new ProfilerFrame(-1);
             this.increments[id].id = id;
@@ -218,7 +241,7 @@ class Profiler {
      * @return {{count: number}} A ProfilerFrame-like whose count should be
      *   incremented for each call.
      */
-    frame (id, arg) {
+    frame (id: number, arg?: unknown) {
         for (let i = 0; i < this.counters.length; i++) {
             if (this.counters[i].id === id && this.counters[i].arg === arg) {
                 return this.counters[i];
@@ -255,7 +278,7 @@ class Profiler {
 
                 // Store id, arg, totalTime, and initialize selfTime.
                 const frame = stack[depth++];
-                frame.id = this.records[i + 1];
+                frame.id = readNumber(this.records[i + 1]);
                 frame.arg = this.records[i + 2];
                 // totalTime is first set as the time recorded by this START
                 // event. Once the STOP event is reached the stored start time
@@ -266,7 +289,7 @@ class Profiler {
                 // totalTime is used this way as a convenient member to store a
                 // value between the two events without needing additional
                 // members on the Frame or in a shadow map.
-                frame.totalTime = this.records[i + 3];
+                frame.totalTime = readNumber(this.records[i + 3]);
                 // selfTime is decremented until we reach the STOP event for
                 // this frame. totalTime will be added to it then to get the
                 // time difference.
@@ -274,7 +297,7 @@ class Profiler {
 
                 i += START_SIZE;
             } else if (this.records[i] === STOP) {
-                const now = this.records[i + 1];
+                const now = readNumber(this.records[i + 1]);
 
                 const frame = stack[--depth];
                 // totalTime is the difference between the start event time
@@ -322,7 +345,7 @@ class Profiler {
      * @param {string} name The name to return an id for.
      * @return {number} The id for the passed name.
      */
-    idByName (name) {
+    idByName (name: string) {
         return Profiler.idByName(name);
     }
 
@@ -331,7 +354,7 @@ class Profiler {
      * @param {number} id The id to search for.
      * @return {string} The name for the given id.
      */
-    nameById (id) {
+    nameById (id: number) {
         return Profiler.nameById(id);
     }
 
@@ -341,7 +364,7 @@ class Profiler {
      * @param {string} name The name to return an id for.
      * @return {number} The id for the passed name.
      */
-    static idByName (name) {
+    static idByName (name: string) {
         if (typeof profilerNames[name] !== 'number') {
             profilerNames[name] = nextId++;
         }
@@ -354,7 +377,7 @@ class Profiler {
      * @param {number} id The id to search for.
      * @return {string} The name for the given id.
      */
-    static nameById (id) {
+    static nameById (id: number) {
         for (const name in profilerNames) {
             if (profilerNames[name] === id) {
                 return name;
@@ -387,4 +410,4 @@ Profiler.START = START;
  */
 Profiler.STOP = STOP;
 
-module.exports = Profiler;
+export = Profiler;
