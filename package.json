@@ -44,7 +44,7 @@
     "postinstall": "node scripts/install.cjs",
     "lint": "eslint .",
     "check:conventions": "node scripts/check-conventions.mjs",
-    "prepublish": "in-publish && npm run build || not-in-publish",
+    "prepublishOnly": "npm run build",
     "start": "node scripts/watch-vm.cjs webpack-dev-server/bin/webpack-dev-server.js",
     "test": "npm run lint && npm run test:node",
     "test:node": "npm run emit:vm && node scripts/test-node.cjs test/unit/*.js test/integration/*.js",
@@ -53,8 +53,8 @@
     "watch": "node scripts/watch-vm.cjs webpack/bin/webpack.js --progress --colors --watch",
     "version": "json -f package.json -I -e \"this.repository.sha = '$(git log -n1 --pretty=format:%H)'\"",
     "fix-js": "eslint-auto-fix",
-    "generate:opcodes": "node tools/generate-opcodes.js",
-    "generate:validators": "node tools/generate-validators.js"
+    "generate:opcodes": "npm run emit:vm && node tools/generate-opcodes.js",
+    "generate:validators": "npm run emit:vm && node tools/generate-validators.js"
   },
   "dependencies": {
     "@turbowarp/json": "^0.1.2",
@@ -99,7 +99,6 @@
     "file-loader": "2.0.0",
     "format-message-cli": "6.2.0",
     "husky": "^9.1.7",
-    "in-publish": "2.0.1",
     "js-md5": "0.7.3",
     "jsdoc": "3.6.6",
     "json": "^9.0.4",

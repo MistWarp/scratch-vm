@@ -15,7 +15,7 @@ const haveScratchBlocks = fs.existsSync(DEFAULT_SCRATCH_BLOCKS);
 test('the committed opcode table matches its sources', {skip: !haveScratchBlocks && 'scratch-blocks is not next to scratch-vm'}, () => {
     const generated = generateOpcodeTable();
     assert.strictEqual(fs.readFileSync(OUTPUT, 'utf8'), serializeOpcodeTable(generated),
-        'run node tools/generate-opcodes.js to update it');
+        'run npm run generate:opcodes to update it');
 });
 
 test('the table covers every VM primitive and hat', () => {

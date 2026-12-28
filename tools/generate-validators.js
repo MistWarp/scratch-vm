@@ -1,5 +1,4 @@
 // Precompiles the project schema validators so loading a project does not build them with ajv at runtime.
-// Run after updating scratch-parser: node tools/generate-validators.js
 const fs = require('fs');
 const path = require('path');
 const Ajv = require('ajv');
