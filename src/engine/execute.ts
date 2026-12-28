@@ -475,7 +475,11 @@ function execute (sequencer: Sequencer, thread: Thread) {
     blockUtility.thread = thread;
 
     // Current block to execute is the one on the top of the stack.
-    const currentBlockId = required(thread.peekStack());
+    const currentBlockId = thread.peekStack();
+    if (currentBlockId === null) {
+        sequencer.retireThread(thread);
+        return;
+    }
     const currentStackFrame = required(thread.peekStackFrame());
 
     let blockContainer: execute.Blocks = thread.blockContainer ?? runtime.flyoutBlocks;

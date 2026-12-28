@@ -129,3 +129,12 @@ test('execute handles promise-returning primitive and resumes', (t, done) => {
         done();
     });
 });
+
+test('executing a hat already retired by a sibling stays silent', () => {
+    const runtime = new Runtime();
+    const thread = new Thread('hat', true);
+    runtime.sequencer.retireThread(thread);
+    execute(runtime.sequencer, thread);
+    assert.strictEqual(thread.status, Thread.STATUS_DONE);
+    assert.strictEqual(thread.peekStack(), null);
+});
