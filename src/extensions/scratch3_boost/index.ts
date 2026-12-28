@@ -1,13 +1,22 @@
-const ArgumentType = require('../../extension-support/argument-type');
-const BlockType = require('../../extension-support/block-type');
-const Cast = require('../../util/cast');
+import type BlockUtility = require('../../engine/block-utility');
+type Input = BlockUtility.Input;
+declare function require (name: 'format-message'): (descriptor: {
+    id: string; default: string; description?: string
+}) => string;
+type Runtime = ConstructorParameters<typeof BLE>[0] & {
+    on (event: 'PROJECT_STOP_ALL', listener: () => void): void;
+    registerPeripheralExtension (id: string, peripheral: Boost): void;
+};
+import ArgumentType = require('../../extension-support/argument-type');
+import BlockType = require('../../extension-support/block-type');
+import Cast = require('../../util/cast');
 const formatMessage = require('format-message');
-const color = require('../../util/color');
-const BLE = require('../../io/ble');
-const Base64Util = require('../../util/base64-util');
-const MathUtil = require('../../util/math-util');
-const RateLimiter = require('../../util/rateLimiter.js');
-const log = require('../../util/log');
+import color = require('../../util/color');
+import BLE = require('../../io/ble');
+import Base64Util = require('../../util/base64-util');
+import MathUtil = require('../../util/math-util');
+import RateLimiter = require('../../util/rateLimiter.js');
+import log = require('../../util/log');
 
 /**
  * The LEGO Wireless Protocol documentation used to create this extension can be found at:
@@ -302,7 +311,7 @@ const BoostMotorState = {
  * @param {number} number - a number
  * @return {array} - a 4-byte array of Int8-values representing an INT32-number
  */
-const numberToInt32Array = function (number) {
+const numberToInt32Array = function (number: number) {
     const buffer = new ArrayBuffer(4);
     const dataview = new DataView(buffer);
     dataview.setInt32(0, number);
@@ -319,7 +328,7 @@ const numberToInt32Array = function (number) {
  * @param {Array} array - an array containing UInt8-values
  * @return {number} - a number
  */
-const int32ArrayToNumber = function (array) {
+const int32ArrayToNumber = function (array: ArrayLike<number>) {
     const i = Uint8Array.from(array);
     const d = new DataView(i.buffer);
     return d.getInt32(0, true);
@@ -329,12 +338,24 @@ const int32ArrayToNumber = function (array) {
  * Manage power, direction, position, and timers for one Boost motor.
  */
 class BoostMotor {
+    _parent: Boost;
+    _index: number;
+    _direction: number;
+    _power: number;
+    _status: number;
+    _position: number;
+    _pendingRotationDestination: number | null;
+    _pendingRotationPromise: (() => void) | null;
+    _pendingDurationTimeoutId: ReturnType<typeof setTimeout> | null;
+    _pendingDurationTimeoutStartTime: number | null;
+    _pendingDurationTimeoutDelay: number | null;
+
     /**
      * Construct a Boost Motor instance.
      * @param {Boost} parent - the Boost peripheral which owns this motor.
      * @param {int} index - the zero-based index of this motor on its parent peripheral.
      */
-    constructor (parent, index) {
+    constructor (parent: Boost, index: number) {
         /**
          * The Boost peripheral which owns this motor.
          * @type {Boost}
@@ -427,7 +448,7 @@ class BoostMotor {
     /**
      * @param {int} value - this motor's new direction: 1 for "this way" or -1 for "that way"
      */
-    set direction (value) {
+    set direction (value: number) {
         if (value < 0) {
             this._direction = -1;
         } else {
@@ -445,7 +466,7 @@ class BoostMotor {
     /**
      * @param {int} value - this motor's new power level, in the range [10,100].
      */
-    set power (value) {
+    set power (value: number) {
         /**
          * Scale the motor power to a range between 10 and 100,
          * to make sure the motors will run with something built onto them.
@@ -467,7 +488,7 @@ class BoostMotor {
     /**
      * @param {int} value - set this motor's current position.
      */
-    set position (value) {
+    set position (value: number) {
         this._position = value;
     }
 
@@ -481,7 +502,7 @@ class BoostMotor {
     /**
      * @param {BoostMotorState} value - set this motor's state.
      */
-    set status (value) {
+    set status (value: number) {
         this._clearRotationState();
         this._clearDurationTimeout();
         this._status = value;
@@ -518,7 +539,7 @@ class BoostMotor {
     /**
      * @param {function} func - function to resolve pending rotation Promise
      */
-    set pendingRotationPromise (func) {
+    set pendingRotationPromise (func: (() => void) | null) {
         this._pendingRotationPromise = func;
     }
 
@@ -552,7 +573,7 @@ class BoostMotor {
      * Turn this motor on for a specific duration.
      * @param {number} milliseconds - run the motor for this long.
      */
-    turnOnFor (milliseconds) {
+    turnOnFor (milliseconds: number) {
         milliseconds = Math.max(0, milliseconds);
         this.status = BoostMotorState.ON_FOR_TIME;
         this._turnOn();
@@ -564,7 +585,7 @@ class BoostMotor {
      * @param {number} degrees - run the motor for this amount of degrees.
      * @param {number} direction - rotate in this direction
      */
-    turnOnForDegrees (degrees, direction) {
+    turnOnForDegrees (degrees: number, direction: number) {
         degrees = Math.max(0, degrees);
 
         const cmd = this._parent.generateOutputCommand(
@@ -622,7 +643,7 @@ class BoostMotor {
      * @param {int} delay - wait this many milliseconds before calling the callback.
      * @private
      */
-    _setNewDurationTimeout (callback, delay) {
+    _setNewDurationTimeout (callback: () => void, delay: number) {
         this._clearDurationTimeout();
         const timeoutID = setTimeout(() => {
             if (this._pendingDurationTimeoutId === timeoutID) {
@@ -655,8 +676,18 @@ class BoostMotor {
  * Manage communication with a Boost peripheral over a Bluetooth Low Energy client socket.
  */
 class Boost {
+    _runtime: Runtime;
+    _extensionId: string;
+    _ports: (number | 'none')[];
+    _motors: (BoostMotor | null | undefined)[];
+    _ble: BLE | null;
+    _rateLimiter: RateLimiter;
+    _pingDeviceId: number | null;
+    _colorSamples: number[];
+    _sensors: {color: string; previousColor: string; tiltX: number; tiltY: number};
 
-    constructor (runtime, extensionId) {
+
+    constructor (runtime: Runtime, extensionId: string) {
 
         /**
          * The Scratch 3.0 runtime used to trigger the green flag button.
@@ -766,7 +797,7 @@ class Boost {
      * @param {number} index - the color index to look up.
      * @return {BoostColor} the color id for this index.
      */
-    boostColorForIndex (index) {
+    boostColorForIndex (index: number) {
         const colorForIndex = Object.keys(BoostColorIndex).find(key => BoostColorIndex[key] === index);
         return colorForIndex || BoostColor.NONE;
     }
@@ -776,7 +807,7 @@ class Boost {
      * @param {int} index - the index of the desired motor.
      * @return {BoostMotor} - the BoostMotor instance, if any, at that index.
      */
-    motor (index) {
+    motor (index: number) {
         return this._motors[index];
     }
 
@@ -799,7 +830,7 @@ class Boost {
      * @param {int} inputRGB - a 24-bit RGB color in 0xRRGGBB format.
      * @return {Promise} - a promise of the completion of the set led send operation.
      */
-    setLED (inputRGB) {
+    setLED (inputRGB: number) {
         const rgb = [
             (inputRGB >> 16) & 0x000000FF,
             (inputRGB >> 8) & 0x000000FF,
@@ -865,7 +896,7 @@ class Boost {
      * Called by the runtime when user wants to connect to a certain Boost peripheral.
      * @param {number} id - the id of the peripheral to connect to.
      */
-    connect (id) {
+    connect (id: string | number) {
         if (this._ble) {
             this._ble.connectPeripheral(id);
         }
@@ -920,13 +951,14 @@ class Boost {
      * @param {boolean} [useLimiter=true] - if true, use the rate limiter
      * @return {Promise} - a promise result of the write operation
      */
-    send (uuid, message, useLimiter = true) {
+    send (uuid: string, message: number[], useLimiter = true) {
         if (!this.isConnected()) return Promise.resolve();
 
         if (useLimiter) {
             if (!this._rateLimiter.okayToSend()) return Promise.resolve();
         }
 
+        if (!this._ble) throw new TypeError('Missing BLE connection');
         return this._ble.write(
             BoostBLE.service,
             uuid,
@@ -947,7 +979,7 @@ class Boost {
      * @param  {array}  payload    - the list of bytes to send as subcommand payload
      * @return {array}            - a generated output command.
      */
-    generateOutputCommand (portID, execution, subCommand, payload) {
+    generateOutputCommand (portID: number, execution: number, subCommand: number, payload: number[]) {
         const hubID = 0x00;
         const command = [hubID, BoostMessage.OUTPUT, portID, execution, subCommand, ...payload];
         command.unshift(command.length + 1); // Prepend payload with length byte;
@@ -969,7 +1001,7 @@ class Boost {
      * @param  {boolean} enableNotifications - whether to enable notifications.
      * @return {array}                       - a generated input command.
      */
-    generateInputCommand (portID, mode, delta, enableNotifications) {
+    generateInputCommand (portID: number, mode: number, delta: number, enableNotifications: boolean) {
         const command = [
             0x00, // Hub ID
             BoostMessage.PORT_INPUT_FORMAT_SETUP_SINGLE,
@@ -988,6 +1020,7 @@ class Boost {
      * @private
      */
     _onConnect () {
+        if (!this._ble) throw new TypeError('Missing BLE connection');
         this._ble.startNotifications(
             BoostBLE.service,
             BoostBLE.characteristic,
@@ -1014,7 +1047,7 @@ class Boost {
      * @param {object} base64 - the incoming BLE data.
      * @private
      */
-    _onMessage (base64) {
+    _onMessage (base64: string) {
         const data = Base64Util.base64ToUint8Array(base64);
 
         /**
@@ -1088,9 +1121,12 @@ class Boost {
                 }
                 break;
             case BoostIO.MOTOREXT:
-            case BoostIO.MOTORINT:
-                this.motor(portID).position = int32ArrayToNumber(data.slice(4, 8));
+            case BoostIO.MOTORINT: {
+                const motor = this.motor(portID);
+                if (!motor) throw new TypeError('Missing BOOST motor');
+                motor.position = int32ArrayToNumber(data.slice(4, 8));
                 break;
+            }
             case BoostIO.CURRENT:
             case BoostIO.VOLTAGE:
             case BoostIO.LED:
@@ -1128,6 +1164,7 @@ class Boost {
      * @private
      */
     _pingDevice () {
+        if (!this._ble) throw new TypeError('Missing BLE connection');
         this._ble.read(
             BoostBLE.service,
             BoostBLE.characteristic,
@@ -1143,7 +1180,7 @@ class Boost {
      * @param {number} type - the type ID of the sensor or motor
      * @private
      */
-    _registerSensorOrMotor (portID, type) {
+    _registerSensorOrMotor (portID: number, type: number) {
         // Record which port is connected to what type of device
         this._ports[portID] = type;
 
@@ -1196,7 +1233,7 @@ class Boost {
      * @param {number} portID - the port to clear.
      * @private
      */
-    _clearPort (portID) {
+    _clearPort (portID: number) {
         const type = this._ports[portID];
         if (type === BoostIO.TILT) {
             this._sensors.tiltX = this._sensors.tiltY = 0;
@@ -1251,6 +1288,9 @@ const BoostTiltDirection = {
  * Scratch 3.0 blocks to interact with a LEGO Boost peripheral.
  */
 class Scratch3BoostBlocks {
+    runtime: Runtime;
+    _peripheral: Boost;
+
 
     /**
      * @return {string} - the ID of this extension.
@@ -1270,7 +1310,7 @@ class Scratch3BoostBlocks {
      * Construct a set of Boost blocks.
      * @param {Runtime} runtime - the Scratch 3.0 runtime.
      */
-    constructor (runtime) {
+    constructor (runtime: Runtime) {
         /**
          * The Scratch 3.0 runtime.
          * @type {Runtime}
@@ -1701,7 +1741,7 @@ class Scratch3BoostBlocks {
                             text: formatMessage({
                                 id: 'boost.color.white',
                                 default: 'white',
-                                desription: 'the color white'
+                                description: 'the color white'
                             }),
                             value: BoostColor.WHITE
                         },
@@ -1734,11 +1774,11 @@ class Scratch3BoostBlocks {
      * @property {int} DURATION - the amount of time to run the motors.
      * @return {Promise} - a promise which will resolve at the end of the duration.
      */
-    motorOnFor (args) {
+    motorOnFor (args: {MOTOR_ID: Input; DURATION: Input}) {
         // TODO: cast args.MOTOR_ID?
         let durationMS = Cast.toNumber(args.DURATION) * 1000;
         durationMS = MathUtil.clamp(durationMS, 0, 15000);
-        return new Promise(resolve => {
+        return new Promise<void>(resolve => {
             this._forEachMotor(args.MOTOR_ID, motorIndex => {
                 const motor = this._peripheral.motor(motorIndex);
                 if (motor) motor.turnOnFor(durationMS);
@@ -1756,14 +1796,14 @@ class Scratch3BoostBlocks {
      * @property {int} ROTATION - the amount of full rotations to turn the motors.
      * @return {Promise} - a promise which will resolve at the end of the duration.
      */
-    motorOnForRotation (args) {
+    motorOnForRotation (args: {MOTOR_ID: Input; ROTATION: Input}) {
         // TODO: cast args.MOTOR_ID?
         let degrees = Cast.toNumber(args.ROTATION) * 360;
         // TODO: Clamps to 100 rotations. Consider changing.
         const sign = Math.sign(degrees);
         degrees = Math.abs(MathUtil.clamp(degrees, -360000, 360000));
 
-        const motors = [];
+        const motors: number[] = [];
         this._forEachMotor(args.MOTOR_ID, motorIndex => {
             motors.push(motorIndex);
         });
@@ -1777,7 +1817,7 @@ class Scratch3BoostBlocks {
             if (motor) {
                 // to avoid a hanging block if power is 0, return an immediately resolving promise.
                 if (motor.power === 0) return Promise.resolve();
-                return new Promise(resolve => {
+                return new Promise<void>(resolve => {
                     motor.turnOnForDegrees(degrees, sign);
                     motor.pendingRotationPromise = resolve;
                 });
@@ -1797,14 +1837,14 @@ class Scratch3BoostBlocks {
      * @property {MotorID} MOTOR_ID - the motor(s) to activate.
      * @return {Promise} - a Promise that resolves after some delay.
      */
-    motorOn (args) {
+    motorOn (args: {MOTOR_ID: Input}) {
         // TODO: cast args.MOTOR_ID?
         this._forEachMotor(args.MOTOR_ID, motorIndex => {
             const motor = this._peripheral.motor(motorIndex);
             if (motor) motor.turnOnForever();
         });
 
-        return new Promise(resolve => {
+        return new Promise<void>(resolve => {
             window.setTimeout(() => {
                 resolve();
             }, BoostBLE.sendInterval);
@@ -1817,14 +1857,14 @@ class Scratch3BoostBlocks {
      * @property {MotorID} MOTOR_ID - the motor(s) to deactivate.
      * @return {Promise} - a Promise that resolves after some delay.
      */
-    motorOff (args) {
+    motorOff (args: {MOTOR_ID: Input}) {
         // TODO: cast args.MOTOR_ID?
         this._forEachMotor(args.MOTOR_ID, motorIndex => {
             const motor = this._peripheral.motor(motorIndex);
             if (motor) motor.turnOff();
         });
 
-        return new Promise(resolve => {
+        return new Promise<void>(resolve => {
             window.setTimeout(() => {
                 resolve();
             }, BoostBLE.sendInterval);
@@ -1838,7 +1878,7 @@ class Scratch3BoostBlocks {
      * @property {int} POWER - the new power level for the motor(s).
      * @return {Promise} - returns a promise to make sure the block yields.
      */
-    setMotorPower (args) {
+    setMotorPower (args: {MOTOR_ID: Input; POWER: Input}) {
         // TODO: cast args.MOTOR_ID?
         this._forEachMotor(args.MOTOR_ID, motorIndex => {
             const motor = this._peripheral.motor(motorIndex);
@@ -1849,13 +1889,13 @@ class Scratch3BoostBlocks {
                     motor.turnOnForever();
                     break;
                 case BoostMotorState.ON_FOR_TIME:
-                    motor.turnOnFor(motor.pendingDurationTimeoutStartTime +
-                        motor.pendingDurationTimeoutDelay - Date.now());
+                    motor.turnOnFor((motor.pendingDurationTimeoutStartTime ?? 0) +
+                        (motor.pendingDurationTimeoutDelay ?? 0) - Date.now());
                     break;
                 }
             }
         });
-        return new Promise(resolve => {
+        return new Promise<void>(resolve => {
             window.setTimeout(() => {
                 resolve();
             }, BoostBLE.sendInterval);
@@ -1870,7 +1910,7 @@ class Scratch3BoostBlocks {
      * @property {MotorDirection} MOTOR_DIRECTION - the new direction for the motor(s).
      * @return {Promise} - returns a promise to make sure the block yields.
      */
-    setMotorDirection (args) {
+    setMotorDirection (args: {MOTOR_ID: Input; MOTOR_DIRECTION: Input; DIRECTION?: Input}) {
         // TODO: cast args.MOTOR_ID?
         this._forEachMotor(args.MOTOR_ID, motorIndex => {
             const motor = this._peripheral.motor(motorIndex);
@@ -1896,14 +1936,14 @@ class Scratch3BoostBlocks {
                         motor.turnOnForever();
                         break;
                     case BoostMotorState.ON_FOR_TIME:
-                        motor.turnOnFor(motor.pendingDurationTimeoutStartTime +
-                            motor.pendingDurationTimeoutDelay - Date.now());
+                        motor.turnOnFor((motor.pendingDurationTimeoutStartTime ?? 0) +
+                            (motor.pendingDurationTimeoutDelay ?? 0) - Date.now());
                         break;
                     }
                 }
             }
         });
-        return new Promise(resolve => {
+        return new Promise<void>(resolve => {
             window.setTimeout(() => {
                 resolve();
             }, BoostBLE.sendInterval);
@@ -1914,7 +1954,7 @@ class Scratch3BoostBlocks {
      * @param {object} args - the block's arguments.
      * @return {number} - returns the motor's position.
      */
-    getMotorPosition (args) {
+    getMotorPosition (args: {MOTOR_REPORTER_ID: Input}) {
         let portID = null;
         switch (args.MOTOR_REPORTER_ID) {
 
@@ -1934,8 +1974,9 @@ class Scratch3BoostBlocks {
             log.warn('Asked for a motor position that doesnt exist!');
             return false;
         }
-        if (portID !== null && this._peripheral.motor(portID)) {
-            let val = this._peripheral.motor(portID).position;
+        const motor = portID === null ? null : this._peripheral.motor(portID);
+        if (motor) {
+            let val = motor.position;
             // Boost motor A position direction is reversed by design
             // so we have to reverse the position here
             if (portID === BoostPort.A) {
@@ -1952,8 +1993,8 @@ class Scratch3BoostBlocks {
      * @param {Function} callback - the function to call with the numeric motor index for each motor.
      * @private
      */
-    _forEachMotor (motorID, callback) {
-        let motors;
+    _forEachMotor (motorID: Input, callback: (index: number) => void) {
+        let motors: number[];
         switch (motorID) {
         case BoostMotorLabel.A:
             motors = [BoostPort.A];
@@ -1989,7 +2030,7 @@ class Scratch3BoostBlocks {
      * @property {TiltDirection} TILT_DIRECTION_ANY - the tilt direction to test (up, down, left, right, or any).
      * @return {boolean} - true if the tilt sensor is tilted past a threshold in the specified direction.
      */
-    whenTilted (args) {
+    whenTilted (args: {TILT_DIRECTION_ANY: Input}) {
         return this._isTilted(args.TILT_DIRECTION_ANY);
     }
 
@@ -1999,7 +2040,7 @@ class Scratch3BoostBlocks {
      * @property {TiltDirection} TILT_DIRECTION_ANY - the tilt direction to test (up, down, left, right, or any).
      * @return {boolean} - true if the tilt sensor is tilted past a threshold in the specified direction.
      */
-    isTilted (args) {
+    isTilted (args: {TILT_DIRECTION_ANY: Input}) {
         return this._isTilted(args.TILT_DIRECTION_ANY);
     }
 
@@ -2009,7 +2050,7 @@ class Scratch3BoostBlocks {
      * @return {number} - the tilt sensor's angle in the specified direction.
      * Note that getTiltAngle(up) = -getTiltAngle(down) and getTiltAngle(left) = -getTiltAngle(right).
      */
-    getTiltAngle (args) {
+    getTiltAngle (args: {TILT_DIRECTION: Input}) {
         return this._getTiltAngle(args.TILT_DIRECTION);
     }
 
@@ -2019,13 +2060,13 @@ class Scratch3BoostBlocks {
      * @return {boolean} - true if the tilt sensor is tilted past a threshold in the specified direction.
      * @private
      */
-    _isTilted (direction) {
+    _isTilted (direction: Input) {
         switch (direction) {
         case BoostTiltDirection.ANY:
             return (Math.abs(this._peripheral.tiltX) >= Scratch3BoostBlocks.TILT_THRESHOLD) ||
                 (Math.abs(this._peripheral.tiltY) >= Scratch3BoostBlocks.TILT_THRESHOLD);
         default:
-            return this._getTiltAngle(direction) >= Scratch3BoostBlocks.TILT_THRESHOLD;
+            return (this._getTiltAngle(direction) ?? NaN) >= Scratch3BoostBlocks.TILT_THRESHOLD;
         }
     }
 
@@ -2035,7 +2076,7 @@ class Scratch3BoostBlocks {
      * Note that getTiltAngle(up) = -getTiltAngle(down) and getTiltAngle(left) = -getTiltAngle(right).
      * @private
      */
-    _getTiltAngle (direction) {
+    _getTiltAngle (direction: Input) {
         switch (direction) {
         case BoostTiltDirection.UP:
             return this._peripheral.tiltY > 90 ? 256 - this._peripheral.tiltY : -this._peripheral.tiltY;
@@ -2056,7 +2097,7 @@ class Scratch3BoostBlocks {
      * @param {object} args - the block's arguments.
      * @return {boolean} - true when the color sensor senses the specified color.
      */
-    whenColor (args) {
+    whenColor (args: {COLOR: Input}) {
         if (args.COLOR === BoostColor.ANY) {
             // For "any" color, return true if the color is not "none", and
             // the color is different from the previous color detected. This
@@ -2075,7 +2116,7 @@ class Scratch3BoostBlocks {
      * @param {object} args - the block's arguments.
      * @return {boolean} - true when the color sensor senses the specified color.
      */
-    seeingColor (args) {
+    seeingColor (args: {COLOR: Input}) {
         if (args.COLOR === BoostColor.ANY) {
             return this._peripheral.color !== BoostColor.NONE;
         }
@@ -2089,7 +2130,7 @@ class Scratch3BoostBlocks {
      * @property {number} HUE - the hue to set, in the range [0,100].
      * @return {Promise} - a Promise that resolves after some delay.
      */
-    setLightHue (args) {
+    setLightHue (args: {HUE: Input}) {
         // Convert from [0,100] to [0,360]
         let inputHue = Cast.toNumber(args.HUE);
         inputHue = MathUtil.wrapClamp(inputHue, 0, 100);
@@ -2102,7 +2143,7 @@ class Scratch3BoostBlocks {
         this._peripheral._led = inputHue;
         this._peripheral.setLED(rgbDecimal);
 
-        return new Promise(resolve => {
+        return new Promise<void>(resolve => {
             window.setTimeout(() => {
                 resolve();
             }, BoostBLE.sendInterval);
@@ -2110,4 +2151,4 @@ class Scratch3BoostBlocks {
     }
 }
 
-module.exports = Scratch3BoostBlocks;
+export = Scratch3BoostBlocks;
