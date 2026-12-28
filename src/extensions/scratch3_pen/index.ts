@@ -1,13 +1,51 @@
-const ArgumentType = require('../../extension-support/argument-type');
-const BlockType = require('../../extension-support/block-type');
-const TargetType = require('../../extension-support/target-type');
-const Cast = require('../../util/cast');
-const Clone = require('../../util/clone');
-const Color = require('../../util/color');
+import type Target = require('../../sprites/rendered-target');
+import type BlockUtility = require('../../engine/block-utility');
+import RuntimeEvents = require('../../engine/runtime-events');
+type Input = BlockUtility.Input;
+type Util = {target: Target};
+type PenState = typeof Scratch3PenBlocks.DEFAULT_PEN_STATE;
+type Attributes = PenState['penAttributes'];
+interface Renderer {
+    useHighQualityRender?: boolean;
+    _allSkins: {renderQuality: number; _size: ArrayLike<number>}[];
+    createPenSkin (): number;
+    createDrawable (layer: string): number;
+    markDrawableAsNoninteractive? (id: number): void;
+    updateDrawableSkinId (id: number, skin: number): void;
+    updateDrawableVisible (id: number, visible: boolean): void;
+    penClear (skin: number): void;
+    penLine (skin: number, attributes: Attributes, x: number, y: number, x2: number, y2: number): void;
+    penPoint (skin: number, attributes: Attributes, x: number, y: number): void;
+    penStamp (skin: number, drawable: number | null): void;
+    penTriangle (skin: number, attributes: Attributes, x: number, y: number, x1: number, y1: number,
+        x2: number, y2: number): void;
+    createBitmapSkin (image: HTMLCanvasElement, resolution: number, center: number[]): number;
+    updateBitmapSkin (id: number, image: HTMLCanvasElement, resolution: number, center: number[]): void;
+}
+interface Runtime {
+    renderer?: Renderer | null;
+    runtimeOptions: {miscLimits: boolean};
+    requestRedraw (): void;
+    on (event: typeof RuntimeEvents.TARGET_WAS_CREATED, listener: (target: Target, source?: Target | null) => void): void;
+    on (event: typeof RuntimeEvents.RUNTIME_DISPOSED, listener: () => void): void;
+}
+declare function require (name: 'format-message'): (descriptor: {
+    id: string; default: string; description?: string;
+}) => string;
+const required = <T>(value: T | null | undefined): T => {
+    if (value == null) throw new TypeError('Missing pen drawing resource');
+    return value;
+};
+import ArgumentType = require('../../extension-support/argument-type');
+import BlockType = require('../../extension-support/block-type');
+import TargetType = require('../../extension-support/target-type');
+import Cast = require('../../util/cast');
+import Clone = require('../../util/clone');
+import Color = require('../../util/color');
 const formatMessage = require('format-message');
-const MathUtil = require('../../util/math-util');
-const log = require('../../util/log');
-const StageLayering = require('../../engine/stage-layering');
+import MathUtil = require('../../util/math-util');
+import log = require('../../util/log');
+import StageLayering = require('../../engine/stage-layering');
 
 /**
  * Icon svg to be displayed at the left edge of each extension block, encoded as a data URI.
@@ -51,7 +89,14 @@ const ColorParam = {
  * @constructor
  */
 class Scratch3PenBlocks {
-    constructor (runtime) {
+    runtime: Runtime;
+    _penDrawableId: number;
+    _penSkinId: number;
+    bitmapCanvas: (HTMLCanvasElement & {reusable?: boolean}) | null;
+    bitmapSkinID: number;
+    bitmapDrawableID: number;
+
+    constructor (runtime: Runtime) {
         /**
          * The runtime instantiating this block package.
          * @type {Runtime}
@@ -96,8 +141,8 @@ class Scratch3PenBlocks {
         this._onTargetCreated = this._onTargetCreated.bind(this);
         this._onTargetMoved = this._onTargetMoved.bind(this);
 
-        runtime.on('targetWasCreated', this._onTargetCreated);
-        runtime.on('RUNTIME_DISPOSED', this.clear.bind(this));
+        runtime.on(RuntimeEvents.TARGET_WAS_CREATED, this._onTargetCreated);
+        runtime.on(RuntimeEvents.RUNTIME_DISPOSED, this.clear.bind(this));
     }
 
     /**
@@ -143,7 +188,7 @@ class Scratch3PenBlocks {
      * The key to load & store a target's pen-related state.
      * @type {string}
      */
-    static get STATE_KEY () {
+    static get STATE_KEY (): 'Scratch.pen' {
         // tw: We've hardcoded this value in various places for slight performance gains
         // Make sure to update those if this changes.
         return 'Scratch.pen';
@@ -155,7 +200,7 @@ class Scratch3PenBlocks {
      * @returns {number} the clamped size.
      * @private
      */
-    _clampPenSize (requestedSize) {
+    _clampPenSize (requestedSize: number) {
         if (
             (this.runtime.renderer && this.runtime.renderer.useHighQualityRender) ||
             !this.runtime.runtimeOptions.miscLimits
@@ -193,10 +238,10 @@ class Scratch3PenBlocks {
      * @returns {PenState} the mutable pen state associated with that target. This will be created if necessary.
      * @private
      */
-    _getPenState (target) {
+    _getPenState (target: Target) {
         let penState = target._customState['Scratch.pen'];
         if (!penState) {
-            penState = Clone.simple(Scratch3PenBlocks.DEFAULT_PEN_STATE);
+            penState = Scratch3PenBlocks.DEFAULT_PEN_STATE;
             target.setCustomState(Scratch3PenBlocks.STATE_KEY, penState);
         }
         return penState;
@@ -209,7 +254,7 @@ class Scratch3PenBlocks {
      * @listens Runtime#event:targetWasCreated
      * @private
      */
-    _onTargetCreated (newTarget, sourceTarget) {
+    _onTargetCreated (newTarget: Target, sourceTarget?: Target | null) {
         if (sourceTarget) {
             const penState = sourceTarget.getCustomState(Scratch3PenBlocks.STATE_KEY);
             if (penState) {
@@ -229,13 +274,13 @@ class Scratch3PenBlocks {
      * @param {boolean} isForce - whether the movement was forced.
      * @private
      */
-    _onTargetMoved (target, oldX, oldY, isForce) {
+    _onTargetMoved (target: Target, oldX: number, oldY: number, isForce?: boolean | null) {
         // Only move the pen if the movement isn't forced (ie. dragged).
         if (!isForce) {
             const penSkinId = this._getPenLayerID();
             if (penSkinId >= 0) {
                 const penState = this._getPenState(target);
-                this.runtime.renderer.penLine(penSkinId, penState.penAttributes, oldX, oldY, target.x, target.y);
+                required(this.runtime.renderer).penLine(penSkinId, penState.penAttributes, oldX, oldY, target.x, target.y);
                 this.runtime.requestRedraw();
             }
         }
@@ -247,7 +292,7 @@ class Scratch3PenBlocks {
      * @returns {number} the wrapped value.
      * @private
      */
-    _wrapColor (value) {
+    _wrapColor (value: number) {
         return MathUtil.wrapClamp(value, 0, 100);
     }
 
@@ -300,7 +345,7 @@ class Scratch3PenBlocks {
      * @returns {number} the clamped value.
      * @private
      */
-    _clampColorParam (value) {
+    _clampColorParam (value: number) {
         return MathUtil.clamp(value, 0, 100);
     }
 
@@ -312,7 +357,7 @@ class Scratch3PenBlocks {
      * @returns {number} the transparency value.
      * @private
      */
-    _alphaToTransparency (alpha) {
+    _alphaToTransparency (alpha: number) {
         return (1.0 - alpha) * 100.0;
     }
 
@@ -324,7 +369,7 @@ class Scratch3PenBlocks {
      * @returns {number} the alpha value.
      * @private
      */
-    _transparencyToAlpha (transparency) {
+    _transparencyToAlpha (transparency: number) {
         return 1.0 - (transparency / 100.0);
     }
 
@@ -756,7 +801,7 @@ class Scratch3PenBlocks {
     clear () { // used by compiler
         const penSkinId = this._getPenLayerID();
         if (penSkinId >= 0) {
-            this.runtime.renderer.penClear(penSkinId);
+            required(this.runtime.renderer).penClear(penSkinId);
             this.runtime.requestRedraw();
         }
     }
@@ -766,13 +811,13 @@ class Scratch3PenBlocks {
      * @param {object} args - the block arguments.
      * @param {object} util - utility object provided by the runtime.
      */
-    stamp (args, util) {
+    stamp (args: unknown, util: Util) {
         this._stamp(util.target);
     }
-    _stamp (target) { // used by compiler
+    _stamp (target: Target) { // used by compiler
         const penSkinId = this._getPenLayerID();
         if (penSkinId >= 0) {
-            this.runtime.renderer.penStamp(penSkinId, target.drawableID);
+            required(this.runtime.renderer).penStamp(penSkinId, target.drawableID);
             this.runtime.requestRedraw();
         }
     }
@@ -782,10 +827,10 @@ class Scratch3PenBlocks {
      * @param {object} args - the block arguments.
      * @param {object} util - utility object provided by the runtime.
      */
-    penDown (args, util) {
+    penDown (args: unknown, util: Util) {
         this._penDown(util.target);
     }
-    _penDown (target) { // used by compiler
+    _penDown (target: Target) { // used by compiler
         const penState = this._getPenState(target);
 
         if (!penState.penDown) {
@@ -795,7 +840,7 @@ class Scratch3PenBlocks {
 
         const penSkinId = this._getPenLayerID();
         if (penSkinId >= 0) {
-            this.runtime.renderer.penPoint(penSkinId, penState.penAttributes, target.x, target.y);
+            required(this.runtime.renderer).penPoint(penSkinId, penState.penAttributes, target.x, target.y);
             this.runtime.requestRedraw();
         }
     }
@@ -805,10 +850,10 @@ class Scratch3PenBlocks {
      * @param {object} args - the block arguments.
      * @param {object} util - utility object provided by the runtime.
      */
-    penUp (args, util) {
+    penUp (args: unknown, util: Util) {
         this._penUp(util.target);
     }
-    _penUp (target) { // used by compiler
+    _penUp (target: Target) { // used by compiler
         const penState = this._getPenState(target);
 
         if (penState.penDown) {
@@ -824,15 +869,15 @@ class Scratch3PenBlocks {
      *  @property {int} COLOR - the color to set, expressed as a 24-bit RGB value (0xRRGGBB).
      * @param {object} util - utility object provided by the runtime.
      */
-    setPenColorToColor (args, util) {
+    setPenColorToColor (args: Record<'COLOR', Input>, util: Util) {
         this._setPenColorToColor(args.COLOR, util.target);
     }
-    _setPenColorToColor (color, target) { // used by compiler
+    _setPenColorToColor (color: Input, target: Target) { // used by compiler
         const penState = this._getPenState(target);
 
-        let r;
-        let g;
-        let b;
+        let r: number;
+        let g: number;
+        let b: number;
         if (typeof color === 'string' && color.charCodeAt(0) === 35 /* # */) {
             const rgb = Color.hexToRgb(color);
             if (rgb) {
@@ -890,7 +935,7 @@ class Scratch3PenBlocks {
      * @param {PenState} penState - the pen state to update.
      * @private
      */
-    _updatePenColor (penState) {
+    _updatePenColor (penState: PenState) {
         const rgb = Color.hsvToRgb({
             h: penState.color * 360 / 100,
             s: penState.saturation / 100,
@@ -910,7 +955,7 @@ class Scratch3PenBlocks {
      * @param {boolean} change - if true change param by value, if false set param to value.
      * @private
      */
-    _setOrChangeColorParam (param, value, penState, change) { // used by compiler
+    _setOrChangeColorParam (param: Input, value: number, penState: PenState, change: boolean) { // used by compiler
         switch (param) {
         case ColorParam.COLOR:
             penState.color = this._wrapColor(value + (change ? penState.color : 0));
@@ -938,7 +983,7 @@ class Scratch3PenBlocks {
      *  @property {number} VALUE - the amount to change the selected parameter by.
      * @param {object} util - utility object provided by the runtime.
      */
-    changePenColorParamBy (args, util) {
+    changePenColorParamBy (args: Record<'COLOR_PARAM' | 'VALUE', Input>, util: Util) {
         const penState = this._getPenState(util.target);
         this._setOrChangeColorParam(args.COLOR_PARAM, Cast.toNumber(args.VALUE), penState, true);
     }
@@ -951,7 +996,7 @@ class Scratch3PenBlocks {
      *  @property {number} VALUE - the amount to set the selected parameter to.
      * @param {object} util - utility object provided by the runtime.
      */
-    setPenColorParamTo (args, util) {
+    setPenColorParamTo (args: Record<'COLOR_PARAM' | 'VALUE', Input>, util: Util) {
         const penState = this._getPenState(util.target);
         this._setOrChangeColorParam(args.COLOR_PARAM, Cast.toNumber(args.VALUE), penState, false);
     }
@@ -962,10 +1007,10 @@ class Scratch3PenBlocks {
      *  @property {number} SIZE - the amount of desired size change.
      * @param {object} util - utility object provided by the runtime.
      */
-    changePenSizeBy (args, util) {
+    changePenSizeBy (args: Record<'SIZE', Input>, util: Util) {
         this._changePenSizeBy(Cast.toNumber(args.SIZE), util.target);
     }
-    _changePenSizeBy (size, target) { // used by compiler
+    _changePenSizeBy (size: number, target: Target) { // used by compiler
         const penAttributes = this._getPenState(target).penAttributes;
         penAttributes.diameter = this._clampPenSize(penAttributes.diameter + size);
     }
@@ -976,10 +1021,10 @@ class Scratch3PenBlocks {
      *  @property {number} SIZE - the amount of desired size change.
      * @param {object} util - utility object provided by the runtime.
      */
-    setPenSizeTo (args, util) {
+    setPenSizeTo (args: Record<'SIZE', Input>, util: Util) {
         this._setPenSizeTo(Cast.toNumber(args.SIZE), util.target);
     }
-    _setPenSizeTo (size, target) { // used by compiler
+    _setPenSizeTo (size: number, target: Target) { // used by compiler
         const penAttributes = this._getPenState(target).penAttributes;
         penAttributes.diameter = this._clampPenSize(size);
     }
@@ -991,10 +1036,10 @@ class Scratch3PenBlocks {
      *  @property {number} HUE - the amount to set the hue to.
      * @param {object} util - utility object provided by the runtime.
      */
-    setPenHueToNumber (args, util) {
+    setPenHueToNumber (args: Record<'HUE', Input>, util: Util) {
         this._setPenHueToNumber(Cast.toNumber(args.HUE), util.target);
     }
-    _setPenHueToNumber (hueValue, target) {
+    _setPenHueToNumber (hueValue: number, target: Target) {
         const penState = this._getPenState(target);
         const colorValue = hueValue / 2;
         this._setOrChangeColorParam(ColorParam.COLOR, colorValue, penState, false);
@@ -1008,10 +1053,10 @@ class Scratch3PenBlocks {
      *  @property {number} HUE - the amount of desired hue change.
      * @param {object} util - utility object provided by the runtime.
      */
-    changePenHueBy (args, util) {
+    changePenHueBy (args: Record<'HUE', Input>, util: Util) {
         this._changePenHueBy(Cast.toNumber(args.HUE), util.target);
     }
-    _changePenHueBy (hueChange, target) { // used by compiler
+    _changePenHueBy (hueChange: number, target: Target) { // used by compiler
         const penState = this._getPenState(target);
         const colorChange = hueChange / 2;
         this._setOrChangeColorParam(ColorParam.COLOR, colorChange, penState, true);
@@ -1028,10 +1073,10 @@ class Scratch3PenBlocks {
      *  @property {number} SHADE - the amount to set the shade to.
      * @param {object} util - utility object provided by the runtime.
      */
-    setPenShadeToNumber (args, util) {
+    setPenShadeToNumber (args: Record<'SHADE', Input>, util: Util) {
         this._setPenShadeToNumber(Cast.toNumber(args.SHADE), util.target);
     }
-    _setPenShadeToNumber (shade, target) {
+    _setPenShadeToNumber (shade: Input, target: Target) {
         const penState = this._getPenState(target);
         let newShade = Cast.toNumber(shade);
 
@@ -1052,10 +1097,10 @@ class Scratch3PenBlocks {
      *  @property {number} SHADE - the amount of desired shade change.
      * @param {object} util - utility object provided by the runtime.
      */
-    changePenShadeBy (args, util) {
+    changePenShadeBy (args: Record<'SHADE', Input>, util: Util) {
         this._changePenShadeBy(args.SHADE, util.target);
     }
-    _changePenShadeBy (shade, target) {
+    _changePenShadeBy (shade: Input, target: Target) {
         const penState = this._getPenState(target);
         const shadeChange = Cast.toNumber(shade);
         this._setPenShadeToNumber(penState._shade + shadeChange, target);
@@ -1066,7 +1111,7 @@ class Scratch3PenBlocks {
      * @param {object} penState - update the HSV & RGB values in this pen state from its hue & shade values.
      * @private
      */
-    _legacyUpdatePenColor (penState) {
+    _legacyUpdatePenColor (penState: PenState) {
         // Create the new color in RGB using the scratch 2 "shade" model
         let rgb = Color.hsvToRgb({h: penState.color * 360 / 100, s: 1, v: 1});
         const shade = (penState._shade > 100) ? 200 - penState._shade : penState._shade;
@@ -1090,7 +1135,7 @@ class Scratch3PenBlocks {
      * @param {object} args - the block arguments.
      * @param {object} util - utility object provided by the runtime.
      */
-    setPrintFont (args, util) {
+    setPrintFont (args: Record<'FONT', Input>, util: Util) {
         const penState = this._getPenState(util.target);
         penState.printTextAttribute.font = Cast.toString(args.FONT);
     }
@@ -1100,7 +1145,7 @@ class Scratch3PenBlocks {
      * @param {object} args - the block arguments.
      * @param {object} util - utility object provided by the runtime.
      */
-    setPrintFontSize (args, util) {
+    setPrintFontSize (args: Record<'SIZE', Input>, util: Util) {
         const penState = this._getPenState(util.target);
         penState.printTextAttribute.size = Cast.toNumber(args.SIZE);
     }
@@ -1110,7 +1155,7 @@ class Scratch3PenBlocks {
      * @param {object} args - the block arguments.
      * @param {object} util - utility object provided by the runtime.
      */
-    setPrintFontColor (args, util) {
+    setPrintFontColor (args: Record<'COLOR', Input>, util: Util) {
         const penState = this._getPenState(util.target);
         const rgbObject = Cast.toRgbColorObject(args.COLOR);
         const hexColor = Color.rgbToHex(rgbObject);
@@ -1122,7 +1167,7 @@ class Scratch3PenBlocks {
      * @param {object} args - the block arguments.
      * @param {object} util - utility object provided by the runtime.
      */
-    setPrintFontStrokeColor (args, util) {
+    setPrintFontStrokeColor (args: Record<'COLOR', Input>, util: Util) {
         const penState = this._getPenState(util.target);
         const rgbObject = Cast.toRgbColorObject(args.COLOR);
         const hexColor = Color.rgbToHex(rgbObject);
@@ -1134,7 +1179,7 @@ class Scratch3PenBlocks {
      * @param {object} args - the block arguments.
      * @param {object} util - utility object provided by the runtime.
      */
-    setPrintFontStrokeWidth (args, util) {
+    setPrintFontStrokeWidth (args: Record<'WIDTH', Input>, util: Util) {
         const penState = this._getPenState(util.target);
         penState.printTextAttribute.strokeWidth = Cast.toNumber(args.WIDTH);
     }
@@ -1144,7 +1189,7 @@ class Scratch3PenBlocks {
      * @param {object} args - the block arguments.
      * @param {object} util - utility object provided by the runtime.
      */
-    setPrintFontWeight (args, util) {
+    setPrintFontWeight (args: Record<'WEIGHT', Input>, util: Util) {
         const penState = this._getPenState(util.target);
         penState.printTextAttribute.weight = Cast.toString(args.WEIGHT);
     }
@@ -1154,7 +1199,7 @@ class Scratch3PenBlocks {
      * @param {object} args - the block arguments.
      * @param {object} util - utility object provided by the runtime.
      */
-    setPrintFontItalics (args, util) {
+    setPrintFontItalics (args: Record<'OPTION', Input>, util: Util) {
         const penState = this._getPenState(util.target);
         penState.printTextAttribute.italic = args.OPTION === 'on';
     }
@@ -1164,10 +1209,11 @@ class Scratch3PenBlocks {
      * @param {object} args - the block arguments.
      * @param {object} util - utility object provided by the runtime.
      */
-    printText (args, util) {
+    printText (args: Record<'TEXT' | 'X' | 'Y', Input>, util: Util) {
         const penSkinId = this._getPenLayerID();
         if (penSkinId < 0) return;
         const renderer = this.runtime.renderer;
+        if (!renderer) throw new TypeError('Missing pen renderer');
         const penSkin = renderer._allSkins[penSkinId];
         const quality = penSkin.renderQuality;
         const layerWidth = penSkin._size[0];
@@ -1180,7 +1226,7 @@ class Scratch3PenBlocks {
         const y = Cast.toNumber(args.Y);
         const text = Cast.toString(args.TEXT);
 
-        const context = this._getBitmapContext();
+        const context = required(this._getBitmapContext());
         this._setTextStyle(context, attributes);
 
         let left = 0;
@@ -1199,7 +1245,7 @@ class Scratch3PenBlocks {
         }
         if (!(right > left && bottom > top)) return;
 
-        const canvas = this.bitmapCanvas;
+        const canvas = required(this.bitmapCanvas);
         if (this._fitBitmapCanvas(right - left, bottom - top)) {
             this._setTextStyle(context, attributes);
         } else {
@@ -1231,7 +1277,7 @@ class Scratch3PenBlocks {
      * @param {object} attributes - the target's print text attributes.
      * @private
      */
-    _setTextStyle (context, attributes) {
+    _setTextStyle (context: CanvasRenderingContext2D, attributes: PenState['printTextAttribute']) {
         let font = attributes.italic ? 'italic ' : '';
         font += `${attributes.weight} ${attributes.size}px ${attributes.font}`;
         context.font = '10px sans-serif';
@@ -1244,7 +1290,7 @@ class Scratch3PenBlocks {
         context.fillStyle = attributes.color;
     }
 
-    drawTriangle (args, util) {
+    drawTriangle (args: Record<'X0' | 'X1' | 'X2' | 'Y0' | 'Y1' | 'Y2', Input>, util: Util) {
         const x0 = Cast.toNumber(args.X0);
         const y0 = Cast.toNumber(args.Y0);
         const x1 = Cast.toNumber(args.X1);
@@ -1254,13 +1300,13 @@ class Scratch3PenBlocks {
         this._triangle(x0, y0, x1, y1, x2, y2, util.target);
     }
 
-    _triangle (x0, y0, x1, y1, x2, y2, target) { // used by compiler
+    _triangle (x0: number, y0: number, x1: number, y1: number, x2: number, y2: number, target: Target) { // used by compiler
         const penSkinId = this._getPenLayerID();
         if (penSkinId < 0) return;
 
         const penAtt = this._getPenState(target).penAttributes;
 
-        this.runtime.renderer.penTriangle(penSkinId, penAtt, x0, y0, x1, y1, x2, y2);
+        required(this.runtime.renderer).penTriangle(penSkinId, penAtt, x0, y0, x1, y1, x2, y2);
         this.runtime.requestRedraw();
     }
 
@@ -1284,8 +1330,8 @@ class Scratch3PenBlocks {
      * @returns {boolean} true if the canvas was resized, which also clears it and resets its context state.
      * @private
      */
-    _fitBitmapCanvas (width, height) {
-        const canvas = this.bitmapCanvas;
+    _fitBitmapCanvas (width: number, height: number) {
+        const canvas = required(this.bitmapCanvas);
         const newWidth = Math.ceil(width / 64) * 64;
         const newHeight = Math.ceil(height / 64) * 64;
         if (
@@ -1300,7 +1346,7 @@ class Scratch3PenBlocks {
         return true;
     }
 
-    _printText (text, x, y, target) { // used by compiler
+    _printText (text: Input, x: number, y: number, target: Target) { // used by compiler
         const args = {
             TEXT: text,
             X: x,
@@ -1313,4 +1359,4 @@ class Scratch3PenBlocks {
     }
 }
 
-module.exports = Scratch3PenBlocks;
+export = Scratch3PenBlocks;

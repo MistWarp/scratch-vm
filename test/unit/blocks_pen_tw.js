@@ -42,3 +42,32 @@ test('_clampPenSize', () => {
     assert.strictEqual(pen._clampPenSize(1200), 1200);
     assert.strictEqual(pen._clampPenSize(1201), 1201);
 });
+
+test('pen state and movement handlers are independent after cloning', () => {
+    const runtime = new Runtime();
+    const pen = new Scratch3PenBlocks(runtime);
+    const createTarget = () => ({
+        _customState: {},
+        getCustomState (key) {
+            return this._customState[key];
+        },
+        setCustomState (key, state) {
+            this._customState[key] = state;
+        }
+    });
+    const original = createTarget();
+    const clone = createTarget();
+    pen._penDown(original);
+    pen._setPenColorToColor('#ff0000', original);
+    pen._onTargetCreated(clone, original);
+    assert.strictEqual(clone.onTargetMoved, original.onTargetMoved);
+    assert.deepStrictEqual(pen._getPenState(clone), pen._getPenState(original));
+    pen._penUp(clone);
+    pen._setPenColorToColor('#00ff00', clone);
+    pen.setPrintFont({FONT: 'Serif'}, {target: clone});
+    assert.strictEqual(clone.onTargetMoved, null);
+    assert.strictEqual(original.onTargetMoved, pen._onTargetMoved);
+    assert.deepStrictEqual(pen._getPenState(original).penAttributes.color4f, [1, 0, 0, 1]);
+    assert.strictEqual(pen._getPenState(original).printTextAttribute.font, 'Arial');
+    assert.deepStrictEqual(pen._getPenState(createTarget()).penAttributes.color4f, [0, 0, 1, 1]);
+});

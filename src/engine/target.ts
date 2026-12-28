@@ -30,6 +30,7 @@ interface Events {
 }
 declare namespace Target {
     interface CustomStates {
+        'Scratch.pen': typeof import('../extensions/scratch3_pen').DEFAULT_PEN_STATE;
         'Scratch.videoSensing': {motionFrameNumber: number; motionAmount: number; motionDirection: number};
         'Scratch.sound': {effects: {pitch: number; pan: number; [effect: string]: number}};
         'Scratch.looks': {
@@ -113,7 +114,7 @@ class Target<R extends Target.Runtime = Target.Runtime> extends EventEmitter {
     variables: Variables;
     comments: Record<string, Comment>;
     frames: Record<string, Frame>;
-    _customState: Record<string, unknown>;
+    _customState: Partial<Target.CustomStates> & Record<string, unknown>;
     _edgeActivatedHatValues: Record<string, unknown>;
     extensionStorage: Record<string, unknown>;
     declRevision: number;
