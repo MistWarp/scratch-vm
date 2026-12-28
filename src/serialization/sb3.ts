@@ -2044,7 +2044,7 @@ const checkPlatformCompatibility = (json: Project | SavedTarget, runtime: Runtim
  * @param {boolean} isSingleSprite - If true treat as single sprite, else treat as whole project
  * @returns {Promise.<ImportedProject>} Promise that resolves to the list of targets after the project is deserialized
  */
-const deserialize = async function (json: Project | SavedTarget, runtime: Runtime, zip: Zip, isSingleSprite?: boolean) {
+const deserialize = async function (json: Project | SavedTarget, runtime: Runtime, zip?: Zip, isSingleSprite?: boolean) {
     await checkPlatformCompatibility(json, runtime);
 
     const extensions = {
@@ -2097,11 +2097,11 @@ const deserialize = async function (json: Project | SavedTarget, runtime: Runtim
     // then sort by the layer order property before parsing the targets
     // so that their corresponding render drawables can be created in
     // their layer order (e.g. back to front)
-    const targetObjects = (isSingleSprite && 'name' in json ? [json] : ('targets' in json && json.targets) || [])
+    const targetObjects = (isSingleSprite && typeof json === 'object' && 'name' in json ? [json] : (typeof json === 'object' && 'targets' in json && json.targets) || [])
         .map((t, i) => Object.assign(t, {targetPaneOrder: i}))
         .sort((a, b) => Number(a.layerOrder) - Number(b.layerOrder));
 
-    const monitorObjects = ('monitors' in json && json.monitors) || [];
+    const monitorObjects = (typeof json === 'object' && 'monitors' in json && json.monitors) || [];
 
     const assetLoad = new ProjectAssetLoad<Asset | null, AudioBuffer, ImageBitmap | HTMLImageElement>(runtime);
     let layerOrder: number[];
