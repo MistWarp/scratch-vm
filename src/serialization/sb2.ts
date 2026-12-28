@@ -1123,6 +1123,10 @@ const parseBlock = function (sb2block: RawBlock, addBroadcastMsg: Broadcast | nu
                     commentIndex = parsedBlockDesc[1];
                 } else {
                     innerBlocks = [];
+                    for (const comment of comments?.[commentIndex] || []) {
+                        comment.blockId = null;
+                        comment.x = comment.y = 0;
+                    }
                     commentIndex++;
                 }
                 parseState.expectedArg = parentExpectedArg;

@@ -131,3 +131,15 @@ test('Scratch 2 imports preserve null text and warp metadata', async () => {
     assert.strictEqual(blocks.find(b => b.opcode === 'text').fields.TEXT.value, null);
     assert.strictEqual(blocks.find(b => b.opcode === 'procedures_prototype').mutation.warp, null);
 });
+
+test('Scratch 2 comments on and after an empty substack keep their positions', async () => {
+    const project = extractProjectJson(path.resolve(__dirname, '../fixtures/default.sb2'));
+    project.children = [];
+    project.scripts = [[0, 0, [['doForever', []], ['say:', 'next']]]];
+    project.scriptComments = [[1, 2, 100, 100, true, 1, 'slot'], [1, 2, 100, 100, true, 2, 'next']];
+    const {targets} = await sb2.deserialize(project, new Runtime());
+    const comments = Object.values(targets[0].comments);
+    const slot = comments.find(c => c.text === 'slot');
+    assert.deepStrictEqual([slot.blockId, slot.x, slot.y], [null, 0, 0]);
+    assert.strictEqual(targets[0].blocks.getBlock(comments.find(c => c.text === 'next').blockId).opcode, 'looks_say');
+});
