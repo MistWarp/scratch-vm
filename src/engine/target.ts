@@ -30,6 +30,7 @@ interface Events {
 }
 declare namespace Target {
     interface CustomStates {
+        'Scratch.text2speech': {voiceId: string};
         'Scratch.music': {currentInstrument: number};
         'Scratch.pen': typeof import('../extensions/scratch3_pen').DEFAULT_PEN_STATE;
         'Scratch.videoSensing': {motionFrameNumber: number; motionAmount: number; motionDirection: number};

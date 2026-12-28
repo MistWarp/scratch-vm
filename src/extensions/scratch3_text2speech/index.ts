@@ -1,13 +1,57 @@
+import type Target = require('../../sprites/rendered-target');
+import type BlockUtility = require('../../engine/block-utility');
+import RuntimeEvents = require('../../engine/runtime-events');
+interface Language {
+    code: string;
+    name: string;
+}
+declare function require (name: 'scratch-translate-extension-languages'): {
+    menuMap: Record<string, Language[]>;
+    nameMap: Record<string, string>;
+    spokenLanguages?: Record<string, Language[]>;
+};
+declare function require (name: 'format-message'): {
+    (descriptor: {id: string; default: string; description?: string}): string;
+    setup (): {locale: string};
+};
+interface EffectChain {
+    set (effect: 'volume', amount: number): void;
+}
+interface Player {
+    id: string;
+    setPlaybackRate (rate: number): void;
+    connect (chain: EffectChain): void;
+    play (): void;
+    stop (): void;
+    on (event: 'stop', callback: () => void): void;
+}
+interface Runtime {
+    on (event: typeof RuntimeEvents.PROJECT_STOP_ALL, callback: () => void): void;
+    on (event: typeof RuntimeEvents.TARGET_WAS_CREATED, callback: (target: Target, source?: Target | null) => void): void;
+    getTargetForStage (): Pick<Target, 'textToSpeechLanguage'> | null;
+    audioEngine?: {
+        decodeSoundPlayer (sound: {data: {buffer: ArrayBuffer}}): Promise<Player>;
+        createEffectChain (): EffectChain;
+    } | null;
+}
+interface Locale {
+    name: string;
+    locales: string[];
+    singleGender?: boolean;
+    speechSynthLocale: string;
+}
+const legacyLanguage = (browser: Navigator & {userLanguage?: string}) => browser.userLanguage;
 const formatMessage = require('format-message');
 const languageNames = require('scratch-translate-extension-languages');
 
-const ArgumentType = require('../../extension-support/argument-type');
-const BlockType = require('../../extension-support/block-type');
-const Cast = require('../../util/cast');
-const MathUtil = require('../../util/math-util');
-const Clone = require('../../util/clone');
-const log = require('../../util/log');
-const {fetchWithTimeout} = require('../../util/fetch-with-timeout');
+import ArgumentType = require('../../extension-support/argument-type');
+import BlockType = require('../../extension-support/block-type');
+import Cast = require('../../util/cast');
+import MathUtil = require('../../util/math-util');
+import Clone = require('../../util/clone');
+import log = require('../../util/log');
+import network = require('../../util/fetch-with-timeout');
+const {fetchWithTimeout} = network;
 
 /**
  * Icon svg to be displayed in the blocks category menu, encoded as a data URI.
@@ -108,7 +152,11 @@ const WELSH_ID = 'cy';
  * @constructor
  */
 class Scratch3Text2SpeechBlocks {
-    constructor (runtime) {
+    runtime: Runtime;
+    _soundPlayers: Map<string, Player>;
+    _supportedLocales: string[];
+
+    constructor (runtime: Runtime) {
         /**
          * The runtime instantiating this block package.
          * @type {Runtime}
@@ -119,16 +167,16 @@ class Scratch3Text2SpeechBlocks {
          * Map of soundPlayers by sound id.
          * @type {Map<string, SoundPlayer>}
          */
-        this._soundPlayers = new Map();
+        this._soundPlayers = new Map<string, Player>();
 
         this._stopAllSpeech = this._stopAllSpeech.bind(this);
         if (this.runtime) {
-            this.runtime.on('PROJECT_STOP_ALL', this._stopAllSpeech);
+            this.runtime.on(RuntimeEvents.PROJECT_STOP_ALL, this._stopAllSpeech);
         }
 
         this._onTargetCreated = this._onTargetCreated.bind(this);
         if (this.runtime) {
-            runtime.on('targetWasCreated', this._onTargetCreated);
+            runtime.on(RuntimeEvents.TARGET_WAS_CREATED, this._onTargetCreated);
         }
 
         /**
@@ -141,7 +189,7 @@ class Scratch3Text2SpeechBlocks {
     /**
      * An object with info for each voice.
      */
-    get VOICE_INFO () {
+    get VOICE_INFO (): Record<string, {name: string; gender: 'female' | 'male'; playbackRate: number}> {
         return {
             [ALTO_ID]: {
                 name: formatMessage({
@@ -211,7 +259,7 @@ class Scratch3Text2SpeechBlocks {
      *      A different locale code system, used by our speech synthesis service.
      *      Each extension locale has a speech synth locale.
      */
-    get LANGUAGE_INFO () {
+    get LANGUAGE_INFO (): Record<string, Locale> {
         return {
             [ARABIC_ID]: {
                 name: 'Arabic',
@@ -344,7 +392,7 @@ class Scratch3Text2SpeechBlocks {
      * The key to load & store a target's text2speech state.
      * @return {string} The key.
      */
-    static get STATE_KEY () {
+    static get STATE_KEY (): 'Scratch.text2speech' {
         return 'Scratch.text2speech';
     }
 
@@ -371,10 +419,10 @@ class Scratch3Text2SpeechBlocks {
      * @returns {Text2SpeechState} the mutable state associated with that target. This will be created if necessary.
      * @private
      */
-    _getState (target) {
+    _getState (target: Target) {
         let state = target.getCustomState(Scratch3Text2SpeechBlocks.STATE_KEY);
         if (!state) {
-            state = Clone.simple(Scratch3Text2SpeechBlocks.DEFAULT_TEXT2SPEECH_STATE);
+            state = Scratch3Text2SpeechBlocks.DEFAULT_TEXT2SPEECH_STATE;
             target.setCustomState(Scratch3Text2SpeechBlocks.STATE_KEY, state);
         }
         return state;
@@ -387,7 +435,7 @@ class Scratch3Text2SpeechBlocks {
      * @listens Runtime#event:targetWasCreated
      * @private
      */
-    _onTargetCreated (newTarget, sourceTarget) {
+    _onTargetCreated (newTarget: Target, sourceTarget?: Target | null) {
         if (sourceTarget) {
             const state = sourceTarget.getCustomState(Scratch3Text2SpeechBlocks.STATE_KEY);
             if (state) {
@@ -489,7 +537,7 @@ class Scratch3Text2SpeechBlocks {
      */
     getEditorLanguage () {
         const locale = formatMessage.setup().locale ||
-            navigator.language || navigator.userLanguage || this.DEFAULT_LANGUAGE;
+            navigator.language || legacyLanguage(navigator) || this.DEFAULT_LANGUAGE;
         return locale.toLowerCase();
     }
 
@@ -504,7 +552,7 @@ class Scratch3Text2SpeechBlocks {
         if (!stage.textToSpeechLanguage) {
             this.setCurrentLanguage(this.getEditorLanguage());
         }
-        return stage.textToSpeechLanguage;
+        return stage.textToSpeechLanguage ?? this.DEFAULT_LANGUAGE;
     }
 
     /**
@@ -512,12 +560,12 @@ class Scratch3Text2SpeechBlocks {
      * It is stored in the stage so it can be saved and loaded with the project.
      * @param {string} locale a locale code.
      */
-    setCurrentLanguage (locale) {
+    setCurrentLanguage (locale: string) {
         const stage = this.runtime.getTargetForStage();
         if (!stage) return;
 
         if (this.isSupportedLanguage(locale)) {
-            stage.textToSpeechLanguage = this._getExtensionLocaleForSupportedLocale(locale);
+            stage.textToSpeechLanguage = this._getExtensionLocaleForSupportedLocale(locale) ?? null;
         }
 
         // Support language names dropped onto the menu via reporter block
@@ -526,7 +574,7 @@ class Scratch3Text2SpeechBlocks {
         const localeForDroppedName = languageNames.nameMap[locale.toLowerCase()];
         if (localeForDroppedName && this.isSupportedLanguage(localeForDroppedName)) {
             stage.textToSpeechLanguage =
-                this._getExtensionLocaleForSupportedLocale(localeForDroppedName);
+                this._getExtensionLocaleForSupportedLocale(localeForDroppedName) ?? null;
         }
 
         // If the language is null, set it to the default language.
@@ -542,7 +590,7 @@ class Scratch3Text2SpeechBlocks {
      * @param {string} locale a locale code.
      * @returns {?string} a locale supported by the extension.
      */
-    _getExtensionLocaleForSupportedLocale (locale) {
+    _getExtensionLocaleForSupportedLocale (locale: string) {
         for (const lang in this.LANGUAGE_INFO) {
             if (this.LANGUAGE_INFO[lang].locales.includes(locale)) {
                 return lang;
@@ -569,7 +617,7 @@ class Scratch3Text2SpeechBlocks {
      * @returns {Array} An array of locale strings.
      */
     _getSupportedLocales () {
-        return Object.keys(this.LANGUAGE_INFO).reduce((acc, lang) =>
+        return Object.keys(this.LANGUAGE_INFO).reduce<string[]>((acc, lang) =>
             acc.concat(this.LANGUAGE_INFO[lang].locales), []);
     }
 
@@ -579,7 +627,7 @@ class Scratch3Text2SpeechBlocks {
      * @param {string} languageCode the language code to check.
      * @returns {boolean} true if the language code is supported.
      */
-    isSupportedLanguage (languageCode) {
+    isSupportedLanguage (languageCode: string) {
         return this._supportedLocales.includes(languageCode);
     }
 
@@ -605,11 +653,11 @@ class Scratch3Text2SpeechBlocks {
     getLanguageMenu () {
         const editorLanguage = this.getEditorLanguage();
         // Get the array of localized language names
-        const localizedNameMap = {};
+        const localizedNameMap: Record<string, string> = {};
         let nameArray = languageNames.menuMap[editorLanguage];
         if (nameArray) {
             // Also get any localized names of spoken languages
-            let spokenNameArray = [];
+            let spokenNameArray: Language[] = [];
             if (languageNames.spokenLanguages) {
                 spokenNameArray = languageNames.spokenLanguages[editorLanguage];
                 nameArray = nameArray.concat(spokenNameArray);
@@ -645,13 +693,13 @@ class Scratch3Text2SpeechBlocks {
      * @param  {object} args Block arguments
      * @param {object} util Utility object provided by the runtime.
      */
-    setVoice (args, util) {
+    setVoice (args: {VOICE: BlockUtility.Input}, util: {target: Target}) {
         const state = this._getState(util.target);
 
         let voice = args.VOICE;
 
         // If the arg is a dropped number, treat it as a voice index
-        let voiceNum = parseInt(voice, 10);
+        let voiceNum = parseInt(String(voice), 10);
         if (!isNaN(voiceNum)) {
             voiceNum -= 1; // Treat dropped args as one-indexed
             voiceNum = MathUtil.wrapClamp(voiceNum, 0, Object.keys(this.VOICE_INFO).length - 1);
@@ -659,7 +707,7 @@ class Scratch3Text2SpeechBlocks {
         }
 
         // Only set the voice if the arg is a valid voice id.
-        if (Object.keys(this.VOICE_INFO).includes(voice)) {
+        if (typeof voice === 'string' && Object.keys(this.VOICE_INFO).includes(voice)) {
             state.voiceId = voice;
         }
     }
@@ -668,7 +716,7 @@ class Scratch3Text2SpeechBlocks {
      * Set the language for speech synthesis.
      * @param  {object} args Block arguments
      */
-    setLanguage (args) {
+    setLanguage (args: {LANGUAGE: string}) {
         this.setCurrentLanguage(args.LANGUAGE);
     }
 
@@ -687,7 +735,7 @@ class Scratch3Text2SpeechBlocks {
      * @param {object} util Utility object provided by the runtime.
      * @return {Promise} A promise that resolves after playing the sound
      */
-    speakAndWait (args, util) {
+    speakAndWait (args: {WORDS: BlockUtility.Input}, util: {target: Target}) {
         // Cast input to string
         let words = Cast.toString(args.WORDS);
         let locale = this._getSpeechSynthLocale();
@@ -737,6 +785,7 @@ class Scratch3Text2SpeechBlocks {
                         buffer
                     }
                 };
+                if (!this.runtime.audioEngine) throw new TypeError('Missing speech audio engine');
                 return this.runtime.audioEngine.decodeSoundPlayer(sound);
             })
             .then(soundPlayer => {
@@ -746,21 +795,22 @@ class Scratch3Text2SpeechBlocks {
 
                 // Increase the volume
                 const engine = this.runtime.audioEngine;
+                if (!engine) throw new TypeError('Missing speech audio engine');
                 const chain = engine.createEffectChain();
                 chain.set('volume', SPEECH_VOLUME);
                 soundPlayer.connect(chain);
 
                 soundPlayer.play();
-                return new Promise(resolve => {
+                return new Promise<void>(resolve => {
                     soundPlayer.on('stop', () => {
                         this._soundPlayers.delete(soundPlayer.id);
                         resolve();
                     });
                 });
             })
-            .catch(err => {
+            .catch((err: unknown) => {
                 log.warn(err);
             });
     }
 }
-module.exports = Scratch3Text2SpeechBlocks;
+export = Scratch3Text2SpeechBlocks;
