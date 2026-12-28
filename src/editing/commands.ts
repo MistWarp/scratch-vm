@@ -29,13 +29,13 @@ type Operation = Method | Extension | 'selectCostume' | 'blockEvent';
 type List = 'costumes' | 'sounds';
 type Position = typeof SPRITE_INFO[number];
 type Drag = {targetId: string; keys: Set<Position>};
-type Props = Pick<Target, Position | 'currentCostume'>;
+type Props = {[K in Position | 'currentCostume']?: Target[K] | null};
 type Descriptor = Pick<Sprite.Media, 'name' | 'md5' | 'mwEditId' | 'dataFormat' | 'assetId'> &
     Pick<Sprite.Costume, 'rotationCenterX' | 'rotationCenterY' | 'bitmapResolution'> &
     Pick<Sprite.Sound, 'rate' | 'sampleCount' | 'format'>;
 type Data<T> = {[K in keyof T as T[K] extends (...args: never[]) => unknown ? never : K]: T[K]};
 type Entries = {blocks: Blocks.Data; variables: Data<Variable>; comments: Data<Comment>; frames: Data<Frame>};
-type State = {id: string; name: string; isStage: boolean; props: Partial<Props>; costumes: Descriptor[]; sounds: Descriptor[]} &
+type State = {id: string; name: string; isStage: boolean; props: Props; costumes: Descriptor[]; sounds: Descriptor[]} &
     {[K in keyof Entries]?: Record<string, Entries[K]>};
 type Patch = Partial<Pick<State, 'name' | 'costumes' | 'sounds' | 'props' | 'isStage'>> &
     {[K in keyof Entries]?: Record<string, Entries[K] | null>} &
@@ -668,17 +668,23 @@ class EditingCommands {
             target.sprite.name = state.name;
             this.vm.runtime.invalidateTargetCaches();
         }
-        const props: Partial<Props> = state.props || {};
+        const props: Props = state.props || {};
         if ('x' in props || 'y' in props) {
-            target.setXY(typeof props.x === 'undefined' ? target.x : props.x,
+            required(methodOf(target, 'setXY')).call(target,
+                typeof props.x === 'undefined' ? target.x : props.x,
                 typeof props.y === 'undefined' ? target.y : props.y);
         }
-        if ('direction' in props) target.setDirection(required(props.direction));
-        if ('size' in props) target.setSize(required(props.size));
-        if ('visible' in props) target.setVisible(required(props.visible));
-        if ('rotationStyle' in props) target.setRotationStyle(required(props.rotationStyle));
-        if ('draggable' in props) target.setDraggable(required(props.draggable));
-        if ('currentCostume' in props) target.setCostume(required(props.currentCostume));
+        const setters = {
+            direction: 'setDirection',
+            size: 'setSize',
+            visible: 'setVisible',
+            rotationStyle: 'setRotationStyle',
+            draggable: 'setDraggable',
+            currentCostume: 'setCostume'
+        } satisfies Record<Exclude<keyof Props, 'x' | 'y'>, keyof Target>;
+        for (const [key, method] of Object.entries(setters)) {
+            if (hasKey(props, key)) required(methodOf(target, method)).call(target, props[key]);
+        }
         if (state.costumes) target.setCostume(target.currentCostume);
     }
 }
