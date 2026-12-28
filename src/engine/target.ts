@@ -1,7 +1,7 @@
 import type Sprite = require('../sprites/sprite');
 type Kind = Variable['type'];
 type Variables = Record<string, Variable>;
-type Reference = {type: Kind; referencingField: {id: string; value: string}};
+type Reference = {type: Kind; referencingField: {id?: string | null; value: string}};
 type References = Record<string, Reference[]>;
 type CommentChange = Partial<Pick<Comment, 'text' | 'x' | 'y' | 'width' | 'height' | 'minimized' | 'blockId'>>;
 const emptyDictionary = <T> (): Record<string, T> => {
@@ -44,20 +44,8 @@ declare namespace Target {
             usageId: string | null;
         };
     }
-    interface BlockStore {
-        getProcedureParamNamesAndIds (name: string): [string[], string[]];
-        getProcedureParamNamesIdsAndDefaults (name: string): [string[], string[], (string | number | boolean)[]] | null;
-        revision: number;
-        getBlock (id: string): (Sprite.Block & {comment?: string}) | undefined;
-        resetCache (): void;
-        updateSensingOfReference (oldName: string, newName: string, target: string): boolean;
-        getAllVariableAndListReferences (blocks?: Sprite.Block[] | Record<string, Sprite.Block> | null,
-            broadcasts?: boolean): References;
-    }
-    interface Runtime {
-        nameFlowStale: boolean;
-        targets: Target[];
-        getTargetForStage (): Target | undefined;
+    type BlockStore = Blocks;
+    interface Runtime extends Blocks.Context {
         addCloudVariable (): void;
         removeCloudVariable (): void;
         canAddCloudVariable (): boolean;
@@ -67,14 +55,6 @@ declare namespace Target {
                 requestRenameVariable (from: string, to: string): void;
                 requestDeleteVariable (name: string): void;
             };
-        };
-        monitorBlocks: {
-            _blocks: Record<string, {targetId?: string | null}>;
-            getBlock (id: string): Sprite.Block | undefined;
-            _getBlockParams (block: Sprite.Block): Record<string, unknown>;
-            changeBlock (change: {id: string; element: 'field'; name: 'LIST' | 'VARIABLE'; value: string},
-                runtime: Runtime): void;
-            deleteBlock (id: string): void;
         };
         requestBlocksUpdate (): void;
         requestUpdateMonitor (change: {id: string; params: Record<string, unknown>}): void;
@@ -86,11 +66,10 @@ declare namespace Target {
     }
 }
 declare function require (name: 'events'): new () => Events;
-declare function require (name: './blocks'): new (runtime: Target.Runtime) => Sprite.BlockStore;
 
 const EventEmitter = require('events');
 
-const Blocks = require('./blocks');
+import Blocks = require('./blocks');
 import Variable = require('../engine/variable');
 import Comment = require('../engine/comment');
 import Frame = require('../engine/frame');

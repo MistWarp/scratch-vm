@@ -37,16 +37,7 @@ type VariableRef = NonNullable<Input['inputs']['variable']>;
 type FlowRuntime = Parameters<typeof flow.namesReachingLookups>[0];
 type Preserve = boolean | string;
 type Field = {id?: string | null; value: string};
-type Block = {
-    id: string;
-    opcode: string;
-    inputs: Record<string, {block: string | null; shadow?: string | null}>;
-    fields: Record<string, Field>;
-    mutation?: {proccode?: string; return?: boolean | string; warp?: boolean | string; itemcount?: string | number};
-    next: string | null;
-    parent: string | null;
-    comment?: string;
-};
+type Block = import('../engine/blocks').Data;
 interface Lookup {
     getBlock (id: string | null): Block | undefined;
 }

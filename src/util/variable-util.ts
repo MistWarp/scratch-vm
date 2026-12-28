@@ -1,5 +1,5 @@
 interface Reference {
-    referencingField: {id: string; value: string};
+    referencingField: {id?: string | null; value: string};
 }
 
 type References = Record<string, Reference[]>;

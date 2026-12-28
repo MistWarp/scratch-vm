@@ -1,4 +1,3 @@
-import type Target = require('../engine/target');
 
 declare namespace Sprite {
     interface Media {
@@ -54,18 +53,13 @@ declare namespace Sprite {
         removeSoundPlayer? (id: string): void;
         dispose (): void;
     }
-    type Block = Parameters<typeof newBlockIds>[0][number] & {opcode: string; mutation?: {proccode?: string}};
-    interface BlockStore extends Target.BlockStore {
-        _blocks: Record<string, Block>;
-        createBlock (block: Block): void;
-        updateAssetName (from: string, to: string, type: 'sound' | 'costume' | 'backdrop'): void;
-    }
+    type Block = Blocks.Data;
+    type BlockStore = Blocks;
 }
 type Runtime = RenderedTarget.Runtime;
-declare function require (name: '../engine/blocks'): new (runtime: Runtime) => Sprite.BlockStore;
 
 import RenderedTarget = require('./rendered-target');
-const Blocks = require('../engine/blocks');
+import Blocks = require('../engine/blocks');
 import soundLoader = require('../import/load-sound');
 const {loadSoundFromAsset} = soundLoader;
 import costumeLoader = require('../import/load-costume');

@@ -1,11 +1,123 @@
-const adapter = require('./adapter');
-const mutationAdapter = require('./mutation-adapter');
-const xmlEscape = require('../util/xml-escape');
-const MonitorRecord = require('./monitor-record');
-const Clone = require('../util/clone');
-const log = require('../util/log');
-const Variable = require('./variable');
-const getMonitorIdForBlockWithArgs = require('../util/get-monitor-id');
+import adapter = require('./adapter');
+import mutationAdapter = require('./mutation-adapter');
+import xmlEscape = require('../util/xml-escape');
+import MonitorRecord = require('./monitor-record');
+import Clone = require('../util/clone');
+import log = require('../util/log');
+import Variable = require('./variable');
+import getMonitorIdForBlockWithArgs = require('../util/get-monitor-id');
+
+import type Target = require('./target');
+import type runtimeCache = require('./blocks-runtime-cache');
+import type Comment = require('./comment');
+import type execute = require('./execute');
+import type compile = require('../compiler/compile');
+import type ir = require('../compiler/intermediate');
+
+type Coordinate = {x: number; y: number};
+type Move = {id: string; oldParent?: string; oldInput?: string; newParent?: string; newInput?: string;
+    newCoordinate?: Coordinate};
+type Change = {id: string} & (
+    {element: 'field'; name: string; value: string} |
+    {element: 'mutation'; value: string} |
+    {element: 'checkbox'; value: boolean}
+);
+type CommentUpdate = Partial<Pick<Comment, 'text' | 'minimized' | 'width' | 'height'>>;
+type BlockEvent = {blockId?: string | null; varId?: string; commentId?: string; frameId?: string; element?: string};
+type Drag = {xml: {outerHTML: string}};
+type FrameData = {title: string; collapsed: boolean; blockIds: string[]; width: number; height: number};
+type EditorEvent = (({blockId: string} & (
+    {type: 'create'; ids?: string[]} & Drag |
+    {type: 'change'; element: 'field'; name: string; newValue: string} |
+    {type: 'change'; element: 'mutation'; newValue: string; name?: string} |
+    {type: 'change'; element: 'checkbox'; newValue: boolean; name?: string} |
+    {type: 'move'; oldParentId?: string; oldInputName?: string; newParentId?: string; newInputName?: string;
+        newCoordinate?: Coordinate} |
+    {type: 'dragOutside'; isOutside: boolean} |
+    {type: 'endDrag'; isOutside: boolean; frame?: object} & Drag |
+    {type: 'delete' | 'ui'})) |
+    {type: 'var_create'; varId: string; varName: string; varType: Variable['type']; isLocal?: boolean; isCloud?: boolean} |
+    {type: 'var_rename'; varId: string; newName: string} |
+    {type: 'var_delete'; varId: string} |
+    {type: 'comment_create'; commentId: string; xy: Coordinate; text: string; width: number; height: number;
+        minimized: boolean} |
+    {type: 'comment_change'; commentId: string; newContents_: CommentUpdate} |
+    {type: 'comment_move'; commentId: string; newCoordinate_: Coordinate} |
+    {type: 'comment_delete'; commentId: string} |
+    {type: 'frame_create'; frameId: string; xy: Coordinate} & FrameData |
+    {type: 'frame_change'; frameId: string; newContents_: Partial<FrameData>} |
+    {type: 'frame_move'; frameId: string; newCoordinate_: Coordinate} |
+    {type: 'frame_delete'; frameId: string}
+) & BlockEvent;
+interface Mutation extends ReturnType<typeof mutationAdapter> {
+    proccode?: string; warp?: boolean | string; return?: boolean | string; itemcount?: string | number;
+    argumentids?: string; argumentnames?: string; argumentdefaults?: string;
+}
+type Field = {id?: string | null; name: string; value: string; variableType?: string};
+type Block = Blocks.Data;
+type Result = ReturnType<typeof compile>;
+type ParametersList = [string[], string[], (string | number | boolean)[]];
+type Cache = {
+    compiledScripts: Record<string, {success: true; value: Result} | {success: false; value: unknown}>;
+    compiledProcedures: Record<string, InstanceType<typeof ir.IntermediateScript>>;
+    proceduresPopulated: boolean;
+    nameFlow: {flows: string[]; sinks: string[]; declarations: number; stageDeclarations: number} | null;
+    inputs: Record<string, Block['inputs']>;
+    procedureParamNames: Record<string, ParametersList | null>;
+    procedureDefinitions: Record<string, string | null>;
+    procedureWarp: Record<string, boolean>;
+    _executeCached: execute.Blocks['_cache']['_executeCached'];
+    _monitored: {blockId: string; target: Target | null | undefined}[] | null;
+    scripts: Record<string, ReturnType<typeof runtimeCache.getScripts>>;
+};
+interface Runtime {
+    targets: Target[];
+    nameFlowStale: boolean;
+    getAddonBlock (name: string): {namesIdsDefaults: ParametersList} | null;
+    getTargetForStage (): Target | undefined;
+    getEditingTarget (): Target | null;
+    getTargetById (id: string): Target | undefined;
+    toggleScript (id: string, options: {stackClick: boolean}): void;
+    quietGlow (id: string): void;
+    emitBlockDragUpdate (outside: boolean): void;
+    emitBlockEndDrag (payload: Block[] | {blocks: Block[]; frames: object[]}, id?: string): void;
+    emitProjectChanged (): void;
+    requestBlocksUpdate (): void;
+    monitorBlocks: Blocks;
+    monitorBlockInfo: Record<string, {isSpriteSpecific?: boolean}>;
+    requestUpdateMonitor (change: {id: string; params: Record<string, string>}): void;
+    requestHideMonitor (id: string): void;
+    requestShowMonitor (id: string): boolean;
+    requestAddMonitor (monitor: InstanceType<typeof MonitorRecord>): void;
+    addMonitorScript (id: string, target?: Target | null): void;
+}
+const cloneBlocks = <T extends Block | Record<string, Block>>(source: T): T => {
+    const copy: unknown = Clone.simple(source);
+    return copy as T;
+};
+const required = <T>(value: T | null | undefined): T => {
+    if (value == null) throw new TypeError('Missing block data');
+    return value;
+};
+const isArray = (value: unknown): value is unknown[] => Array.isArray(value);
+const hasFrameField = <K extends keyof FrameData>(change: Partial<FrameData>, key: K):
+    change is Partial<FrameData> & Pick<FrameData, K> => Object.prototype.hasOwnProperty.call(change, key);
+const parseArray = (text: string | undefined): unknown[] => {
+    const values: unknown = JSON.parse(String(text));
+    if (!isArray(values)) throw new TypeError('Invalid procedure arguments');
+    return values;
+};
+const parseStrings = (text: string | undefined) => {
+    const values = parseArray(text);
+    if (!values.every(value => typeof value === 'string')) throw new TypeError('Invalid procedure argument names');
+    return values;
+};
+const parseDefaults = (text: string | undefined) => {
+    const values = parseArray(text);
+    if (!values.every(value => typeof value === 'string' || typeof value === 'number' ||
+        typeof value === 'boolean')) throw new TypeError('Invalid procedure defaults');
+    return values;
+};
 
 /**
  * @fileoverview
@@ -20,7 +132,14 @@ const getMonitorIdForBlockWithArgs = require('../util/get-monitor-id');
  * should not request glows. This does not affect glows when clicking on a block to execute it.
  */
 class Blocks {
-    constructor (runtime, optNoGlow) {
+    runtime: Runtime;
+    forceNoGlow: boolean;
+    revision!: number;
+    _blocks: Record<string, Blocks.Data>;
+    _scripts: string[];
+    _scriptPositions!: Map<string, number>;
+    _cache: Cache;
+    constructor (runtime: Runtime, optNoGlow?: boolean) {
         this.runtime = runtime;
 
         /**
@@ -37,7 +156,7 @@ class Blocks {
          */
         this._scripts = [];
 
-        Object.defineProperty(this, '_scriptPositions', {writable: true, enumerable: false, value: new Map()});
+        Object.defineProperty(this, '_scriptPositions', {writable: true, enumerable: false, value: new Map<string, number>()});
 
         /**
          * Runtime Cache
@@ -127,7 +246,7 @@ class Blocks {
      * @param {string} blockId ID of the top block.
      * @returns {{success: boolean; value: any}|null} Cached success or error, or null if there is no cached value.
      */
-    getCachedCompileResult (blockId) {
+    getCachedCompileResult (blockId: string) {
         if (Object.prototype.hasOwnProperty.call(this._cache.compiledScripts, blockId)) {
             return this._cache.compiledScripts[blockId];
         }
@@ -139,7 +258,7 @@ class Blocks {
      * @param {string} blockId ID of the top block.
      * @param {*} value The compilation result to store.
      */
-    cacheCompileResult (blockId, value) {
+    cacheCompileResult (blockId: string, value: Result) {
         this._cache.compiledScripts[blockId] = {
             success: true,
             value: value
@@ -151,7 +270,7 @@ class Blocks {
      * @param {string} blockId ID of the top block.
      * @param {*} error The error to store.
      */
-    cacheCompileError (blockId, error) {
+    cacheCompileError (blockId: string, error: unknown) {
         this._cache.compiledScripts[blockId] = {
             success: false,
             value: error
@@ -172,8 +291,8 @@ class Blocks {
      * @param {!string} blockId ID of block we have stored.
      * @return {?object} Metadata about the block, if it exists.
      */
-    getBlock (blockId) {
-        return this._blocks[blockId];
+    getBlock (blockId: string | null): Block | undefined {
+        return this._blocks[blockId ?? 'null'];
     }
 
     /**
@@ -189,8 +308,8 @@ class Blocks {
       * @param {?string} id ID of block to get the next block for
       * @return {?string} ID of next block in the sequence
       */
-    getNextBlock (id) {
-        const block = this._blocks[id];
+    getNextBlock (id: string | null) {
+        const block = this._blocks[id ?? 'null'];
         return (typeof block === 'undefined') ? null : block.next;
     }
 
@@ -200,8 +319,8 @@ class Blocks {
      * @param {?number} branchNum Which branch to select (e.g. for if-else).
      * @return {?string} ID of block in the branch.
      */
-    getBranch (id, branchNum) {
-        const block = this._blocks[id];
+    getBranch (id: string | null, branchNum?: number | null) {
+        const block = this._blocks[id ?? 'null'];
         if (typeof block === 'undefined') return null;
         if (!branchNum) branchNum = 1;
 
@@ -220,7 +339,9 @@ class Blocks {
      * @param {?object} block The block to query
      * @return {?string} the opcode corresponding to that block
      */
-    getOpcode (block) {
+    getOpcode (block: Block): string;
+    getOpcode (block: Block | undefined): string | null;
+    getOpcode (block: Block | undefined) {
         return (typeof block === 'undefined') ? null : block.opcode;
     }
 
@@ -229,7 +350,9 @@ class Blocks {
      * @param {?object} block The block to query.
      * @return {?object} All fields and their values.
      */
-    getFields (block) {
+    getFields (block: Block): Block['fields'];
+    getFields (block: Block | undefined): Block['fields'] | null;
+    getFields (block: Block | undefined) {
         return (typeof block === 'undefined') ? null : block.fields;
     }
 
@@ -238,7 +361,9 @@ class Blocks {
      * @param {?object} block the block to query.
      * @return {?Array.<object>} All non-branch inputs and their associated blocks.
      */
-    getInputs (block) {
+    getInputs (block: Block): Block['inputs'];
+    getInputs (block: Block | undefined): Block['inputs'] | null;
+    getInputs (block: Block | undefined) {
         if (typeof block === 'undefined') return null;
         let inputs = this._cache.inputs[block.id];
         if (typeof inputs !== 'undefined') {
@@ -263,7 +388,9 @@ class Blocks {
      * @param {?object} block The block to query.
      * @return {?object} Mutation for the block.
      */
-    getMutation (block) {
+    getMutation (block: Block): Block['mutation'];
+    getMutation (block: Block | undefined): Block['mutation'] | null;
+    getMutation (block: Block | undefined) {
         return (typeof block === 'undefined') ? null : block.mutation;
     }
 
@@ -272,11 +399,11 @@ class Blocks {
      * @param {?string} id ID of block to query.
      * @return {?string} ID of top-level script block.
      */
-    getTopLevelScript (id) {
+    getTopLevelScript (id: string) {
         let block = this._blocks[id];
         if (typeof block === 'undefined') return null;
         while (block.parent !== null) {
-            block = this._blocks[block.parent];
+            block = this._blocks[String(block.parent)];
         }
         return block.id;
     }
@@ -286,7 +413,7 @@ class Blocks {
      * @param {?string} name Name of procedure to query.
      * @return {?string} ID of procedure definition.
      */
-    getProcedureDefinition (name) {
+    getProcedureDefinition (name: string) {
         const blockID = this._cache.procedureDefinitions[name];
         if (typeof blockID !== 'undefined') {
             return blockID;
@@ -298,7 +425,7 @@ class Blocks {
             if (block.opcode === 'procedures_definition') {
                 // tw: make sure that populateProcedureCache is kept up to date with this method
                 const internal = this._getCustomBlockInternal(block);
-                if (internal && internal.mutation.proccode === name) {
+                if (internal && required(internal.mutation).proccode === name) {
                     this._cache.procedureDefinitions[name] = id; // The outer define block id
                     return id;
                 }
@@ -316,7 +443,7 @@ class Blocks {
      * @param {!string} definitionId ID of a procedures_definition block.
      * @return {boolean} True if the procedure should run in warp mode.
      */
-    getProcedureWarp (definitionId) {
+    getProcedureWarp (definitionId: string) {
         const cached = this._cache.procedureWarp[definitionId];
         if (typeof cached !== 'undefined') {
             return cached;
@@ -331,7 +458,8 @@ class Blocks {
                 if (typeof warp === 'boolean') {
                     doWarp = warp;
                 } else if (typeof warp === 'string') {
-                    doWarp = JSON.parse(warp);
+                    const parsed: unknown = JSON.parse(warp);
+                    doWarp = Boolean(parsed);
                 }
             }
         }
@@ -345,8 +473,9 @@ class Blocks {
      * @param {?string} name Name of procedure to query.
      * @return {?Array.<string>} List of param names for a procedure.
      */
-    getProcedureParamNamesAndIds (name) {
-        return this.getProcedureParamNamesIdsAndDefaults(name).slice(0, 2);
+    getProcedureParamNamesAndIds (name: string): [string[], string[]] {
+        const [names, ids] = required(this.getProcedureParamNamesIdsAndDefaults(name));
+        return [names, ids];
     }
 
     /**
@@ -354,7 +483,7 @@ class Blocks {
      * @param {?string} name Name of procedure to query.
      * @return {?Array.<string>} List of param names for a procedure.
      */
-    getProcedureParamNamesIdsAndDefaults (name) {
+    getProcedureParamNamesIdsAndDefaults (name: string) {
         const cachedNames = this._cache.procedureParamNames[name];
         if (typeof cachedNames !== 'undefined') {
             return cachedNames;
@@ -364,11 +493,11 @@ class Blocks {
             if (!Object.prototype.hasOwnProperty.call(this._blocks, id)) continue;
             const block = this._blocks[id];
             if (block.opcode === 'procedures_prototype' &&
-                block.mutation.proccode === name) {
+                required(block.mutation).proccode === name) {
                 // tw: make sure that populateProcedureCache is kept up to date with this method
-                const names = JSON.parse(block.mutation.argumentnames);
-                const ids = JSON.parse(block.mutation.argumentids);
-                const defaults = JSON.parse(block.mutation.argumentdefaults);
+                const names = parseStrings(required(block.mutation).argumentnames);
+                const ids = parseStrings(required(block.mutation).argumentids);
+                const defaults = parseDefaults(required(block.mutation).argumentdefaults);
 
                 this._cache.procedureParamNames[name] = [names, ids, defaults];
                 return this._cache.procedureParamNames[name];
@@ -398,11 +527,11 @@ class Blocks {
             const block = this._blocks[id];
 
             if (block.opcode === 'procedures_prototype') {
-                const name = block.mutation.proccode;
+                const name = String(required(block.mutation).proccode);
                 if (!this._cache.procedureParamNames[name]) {
-                    const names = JSON.parse(block.mutation.argumentnames);
-                    const ids = JSON.parse(block.mutation.argumentids);
-                    const defaults = JSON.parse(block.mutation.argumentdefaults);
+                    const names = parseStrings(required(block.mutation).argumentnames);
+                    const ids = parseStrings(required(block.mutation).argumentids);
+                    const defaults = parseDefaults(required(block.mutation).argumentdefaults);
                     this._cache.procedureParamNames[name] = [names, ids, defaults];
                 }
                 continue;
@@ -411,7 +540,7 @@ class Blocks {
             if (block.opcode === 'procedures_definition') {
                 const internal = this._getCustomBlockInternal(block);
                 if (internal) {
-                    const name = internal.mutation.proccode;
+                    const name = String(required(internal.mutation).proccode);
                     if (!this._cache.procedureDefinitions[name]) {
                         this._cache.procedureDefinitions[name] = id;
                     }
@@ -424,8 +553,8 @@ class Blocks {
 
     duplicate () {
         const newBlocks = new Blocks(this.runtime, this.forceNoGlow);
-        newBlocks._blocks = Clone.simple(this._blocks);
-        newBlocks._scripts = Clone.simple(this._scripts);
+        newBlocks._blocks = cloneBlocks(this._blocks);
+        newBlocks._scripts = this._scripts.slice();
         return newBlocks;
     }
     // ---------------------------------------------------------------------
@@ -436,7 +565,7 @@ class Blocks {
      * runtime interface.
      * @param {object} e Blockly "block" or "variable" event
      */
-    blocklyListen (e) {
+    blocklyListen (e: EditorEvent) {
         // Validate event
         if (typeof e !== 'object') return;
         if (typeof e.blockId !== 'string' && typeof e.varId !== 'string' &&
@@ -447,7 +576,7 @@ class Blocks {
         const editingTarget = this.runtime.getEditingTarget();
 
         // UI event: clicked scripts toggle in the runtime.
-        if (e.element === 'stackclick') {
+        if (e.element === 'stackclick' && e.blockId) {
             this.runtime.toggleScript(e.blockId, {stackClick: true});
             return;
         }
@@ -464,12 +593,13 @@ class Blocks {
             break;
         }
         case 'change':
-            this.changeBlock({
-                id: e.blockId,
-                element: e.element,
-                name: e.name,
-                value: e.newValue
-            });
+            if (e.element === 'checkbox') {
+                this.changeBlock({id: e.blockId, element: e.element, value: e.newValue});
+            } else if (e.element === 'mutation') {
+                this.changeBlock({id: e.blockId, element: e.element, value: e.newValue});
+            } else {
+                this.changeBlock({id: e.blockId, element: e.element, name: e.name, value: e.newValue});
+            }
             break;
         case 'move':
             this.moveBlock({
@@ -527,7 +657,7 @@ class Blocks {
                     this.emitProjectChanged();
                 }
             } else {
-                if (stage.lookupVariableById(e.varId)) {
+                if (required(stage).lookupVariableById(e.varId)) {
                     // Do not re-create a variable if it already exists
                     return;
                 }
@@ -538,7 +668,7 @@ class Blocks {
                         return;
                     }
                 }
-                stage.createVariable(e.varId, e.varName, e.varType, e.isCloud);
+                required(stage).createVariable(e.varId, e.varName, e.varType, e.isCloud);
                 this.emitProjectChanged();
             }
             break;
@@ -551,7 +681,7 @@ class Blocks {
                 editingTarget.blocks.updateBlocksAfterVarRename(e.varId, e.newName);
             } else {
                 // This is a global variable
-                stage.renameVariable(e.varId, e.newName);
+                required(stage).renameVariable(e.varId, e.newName);
                 // Update all blocks on all targets that use the renamed variable
                 const targets = this.runtime.targets;
                 for (let i = 0; i < targets.length; i++) {
@@ -565,15 +695,15 @@ class Blocks {
             this.resetCache(); // tw: more aggressive cache resetting
             const target = (editingTarget && Object.prototype.hasOwnProperty.call(editingTarget.variables, e.varId)) ?
                 editingTarget : stage;
-            target.deleteVariable(e.varId);
+            required(target).deleteVariable(e.varId);
             this.emitProjectChanged();
             break;
         }
         case 'comment_create':
             this.resetCache(); // tw: comments can affect compilation
             if (this.runtime.getEditingTarget()) {
-                const currTarget = this.runtime.getEditingTarget();
-                currTarget.createComment(e.commentId, e.blockId, e.text,
+                const currTarget = required(this.runtime.getEditingTarget());
+                currTarget.createComment(e.commentId, e.blockId ?? null, e.text,
                     e.xy.x, e.xy.y, e.width, e.height, e.minimized);
 
                 if (currTarget.comments[e.commentId].x === null &&
@@ -592,13 +722,13 @@ class Blocks {
         case 'comment_change':
             this.resetCache(); // tw: comments can affect compilation
             if (this.runtime.getEditingTarget()) {
-                const currTarget = this.runtime.getEditingTarget();
+                const currTarget = required(this.runtime.getEditingTarget());
                 if (!Object.prototype.hasOwnProperty.call(currTarget.comments, e.commentId)) {
                     log.warn(`Cannot change comment with id ${e.commentId} because it does not exist.`);
                     return;
                 }
                 const change = e.newContents_;
-                const update = {};
+                const update: CommentUpdate = {};
                 if (Object.prototype.hasOwnProperty.call(change, 'minimized')) {
                     update.minimized = change.minimized;
                 }
@@ -616,7 +746,7 @@ class Blocks {
             break;
         case 'comment_move':
             if (this.runtime.getEditingTarget()) {
-                const currTarget = this.runtime.getEditingTarget();
+                const currTarget = required(this.runtime.getEditingTarget());
                 if (currTarget && !Object.prototype.hasOwnProperty.call(currTarget.comments, e.commentId)) {
                     log.warn(`Cannot change comment with id ${e.commentId} because it does not exist.`);
                     return;
@@ -630,7 +760,7 @@ class Blocks {
         case 'comment_delete':
             this.resetCache(); // tw: comments can affect compilation
             if (this.runtime.getEditingTarget()) {
-                const currTarget = this.runtime.getEditingTarget();
+                const currTarget = required(this.runtime.getEditingTarget());
                 if (!Object.prototype.hasOwnProperty.call(currTarget.comments, e.commentId)) {
                     // If we're in this state, we have probably received
                     // a delete event from a workspace that we switched from
@@ -649,7 +779,7 @@ class Blocks {
             break;
         case 'frame_create':
             if (this.runtime.getEditingTarget()) {
-                const currTarget = this.runtime.getEditingTarget();
+                const currTarget = required(this.runtime.getEditingTarget());
                 currTarget.createFrame(e.frameId, e.title, e.xy.x, e.xy.y,
                     e.width, e.height, e.collapsed, e.blockIds);
                 this.emitProjectChanged();
@@ -657,24 +787,24 @@ class Blocks {
             break;
         case 'frame_change':
             if (this.runtime.getEditingTarget()) {
-                const currTarget = this.runtime.getEditingTarget();
+                const currTarget = required(this.runtime.getEditingTarget());
                 if (!Object.prototype.hasOwnProperty.call(currTarget.frames, e.frameId)) {
                     log.warn(`Cannot change frame with id ${e.frameId} because it does not exist.`);
                     return;
                 }
                 const frame = currTarget.frames[e.frameId];
                 const change = e.newContents_;
-                if (Object.prototype.hasOwnProperty.call(change, 'title')) {
+                if (hasFrameField(change, 'title')) {
                     frame.title = change.title;
                 }
-                if (Object.prototype.hasOwnProperty.call(change, 'collapsed')) {
+                if (hasFrameField(change, 'collapsed')) {
                     frame.collapsed = change.collapsed;
                 }
-                if (Object.prototype.hasOwnProperty.call(change, 'blockIds')) {
+                if (hasFrameField(change, 'blockIds')) {
                     frame.blocks = change.blockIds;
                 }
-                if (Object.prototype.hasOwnProperty.call(change, 'width') &&
-                    Object.prototype.hasOwnProperty.call(change, 'height')) {
+                if (hasFrameField(change, 'width') &&
+                    hasFrameField(change, 'height')) {
                     frame.width = change.width;
                     frame.height = change.height;
                 }
@@ -683,7 +813,7 @@ class Blocks {
             break;
         case 'frame_move':
             if (this.runtime.getEditingTarget()) {
-                const currTarget = this.runtime.getEditingTarget();
+                const currTarget = required(this.runtime.getEditingTarget());
                 if (!Object.prototype.hasOwnProperty.call(currTarget.frames, e.frameId)) {
                     log.warn(`Cannot move frame with id ${e.frameId} because it does not exist.`);
                     return;
@@ -697,7 +827,7 @@ class Blocks {
             break;
         case 'frame_delete':
             if (this.runtime.getEditingTarget()) {
-                const currTarget = this.runtime.getEditingTarget();
+                const currTarget = required(this.runtime.getEditingTarget());
                 if (!Object.prototype.hasOwnProperty.call(currTarget.frames, e.frameId)) {
                     // Probably a delete event from a workspace we already switched away from.
                     return;
@@ -748,7 +878,7 @@ class Blocks {
      * Block management: create blocks and scripts from a `create` event
      * @param {!object} block Blockly create event to be processed
      */
-    createBlock (block) {
+    createBlock (block: Block) {
         // Does the block already exist?
         // Could happen, e.g., for an unobscured shadow.
         if (Object.prototype.hasOwnProperty.call(this._blocks, block.id)) {
@@ -774,7 +904,7 @@ class Blocks {
         this.emitProjectChanged();
     }
 
-    _hasAllBlocks (ids) {
+    _hasAllBlocks (ids?: string[]) {
         if (!ids || ids.length === 0) return false;
         for (let i = 0; i < ids.length; i++) {
             if (!Object.prototype.hasOwnProperty.call(this._blocks, ids[i])) return false;
@@ -786,7 +916,7 @@ class Blocks {
      * Block management: change block field values
      * @param {!object} args Blockly change event to be processed
      */
-    changeBlock (args) {
+    changeBlock (args: Change, _runtime?: Runtime) {
         // Validate
         if (['field', 'mutation', 'checkbox'].indexOf(args.element) === -1) return;
         let block = this._blocks[args.id];
@@ -808,7 +938,7 @@ class Blocks {
             if (args.name === 'VARIABLE' || args.name === 'LIST' ||
                 args.name === 'BROADCAST_OPTION') {
                 // Get variable name using the id in args.value.
-                const variable = this.runtime.getEditingTarget().lookupVariableById(args.value);
+                const variable = required(this.runtime.getEditingTarget()).lookupVariableById(args.value);
                 if (variable) {
                     const field = block.fields[args.name];
                     if (field.value !== variable.name || field.id !== args.value) this.revision++;
@@ -826,14 +956,14 @@ class Blocks {
                 if (block.opcode === 'sensing_of_object_menu') {
                     this.revision++;
                     if (block.fields.OBJECT.value === '_stage_') {
-                        this._blocks[block.parent].fields.PROPERTY.value = 'backdrop #';
+                        this._blocks[String(block.parent)].fields.PROPERTY.value = 'backdrop #';
                     } else {
-                        this._blocks[block.parent].fields.PROPERTY.value = 'x position';
+                        this._blocks[String(block.parent)].fields.PROPERTY.value = 'x position';
                     }
                     this.runtime.requestBlocksUpdate();
                 }
 
-                const flyoutBlock = block.shadow && block.parent ? this._blocks[block.parent] : block;
+                const flyoutBlock = block.shadow && block.parent ? this._blocks[String(block.parent)] : block;
                 if (flyoutBlock.isMonitored) {
                     this.runtime.requestUpdateMonitor({
                         id: flyoutBlock.id,
@@ -867,7 +997,7 @@ class Blocks {
                 // check if a block with the new id already exists, otherwise create
                 let newBlock = this.runtime.monitorBlocks.getBlock(newId);
                 if (!newBlock) {
-                    newBlock = JSON.parse(JSON.stringify(block));
+                    newBlock = cloneBlocks(block);
                     newBlock.id = newId;
                     this.runtime.monitorBlocks.createBlock(newBlock);
                 }
@@ -881,9 +1011,9 @@ class Blocks {
             // Variable blocks may be sprite specific depending on the owner of the variable
             let isSpriteLocalVariable = false;
             if (block.opcode === 'data_variable') {
-                isSpriteLocalVariable = !(stage.variables[block.fields.VARIABLE.id]);
+                isSpriteLocalVariable = !(stage.variables[String(block.fields.VARIABLE.id)]);
             } else if (block.opcode === 'data_listcontents') {
-                isSpriteLocalVariable = !(stage.variables[block.fields.LIST.id]);
+                isSpriteLocalVariable = !(stage.variables[String(block.fields.LIST.id)]);
             }
 
             const isSpriteSpecific = isSpriteLocalVariable ||
@@ -893,7 +1023,7 @@ class Blocks {
                 // If creating a new sprite specific monitor, the only possible target is
                 // the current editing one b/c you cannot dynamically create monitors.
                 // Also, do not change the targetId if it has already been assigned
-                block.targetId = block.targetId || this.runtime.getEditingTarget().id;
+                block.targetId = block.targetId || required(this.runtime.getEditingTarget()).id;
             } else {
                 block.targetId = null;
             }
@@ -906,7 +1036,7 @@ class Blocks {
                     this.runtime.requestAddMonitor(new MonitorRecord({
                         id: block.id,
                         targetId: block.targetId,
-                        spriteName: block.targetId ? this.runtime.getTargetById(block.targetId).getName() : null,
+                        spriteName: block.targetId ? required(this.runtime.getTargetById(block.targetId)).getName() : null,
                         opcode: block.opcode,
                         params: this._getBlockParams(block),
                         // @todo(vm#565) for numerical values with decimals, some countries use comma
@@ -928,7 +1058,7 @@ class Blocks {
      * Block management: move blocks from parent to parent
      * @param {!object} e Blockly move event to be processed
      */
-    moveBlock (e) {
+    moveBlock (e: Move) {
         if (!Object.prototype.hasOwnProperty.call(this._blocks, e.id)) {
             return;
         }
@@ -976,7 +1106,7 @@ class Blocks {
             } else {
                 // Moved to the new parent's input.
                 // Don't obscure the shadow block.
-                let oldShadow = null;
+                let oldShadow: string | null = null;
                 if (Object.prototype.hasOwnProperty.call(this._blocks[e.newParent].inputs, e.newInput)) {
                     oldShadow = this._blocks[e.newParent].inputs[e.newInput].shadow;
                 }
@@ -1008,12 +1138,12 @@ class Blocks {
      * Block management: run all blocks.
      * @param {!object} runtime Runtime to run all blocks in.
      */
-    runAllMonitored (runtime) {
+    runAllMonitored (runtime: Runtime) {
         if (this._cache._monitored === null) {
             this._cache._monitored = Object.keys(this._blocks)
-                .filter(blockId => this.getBlock(blockId).isMonitored)
+                .filter(blockId => required(this.getBlock(blockId)).isMonitored)
                 .map(blockId => {
-                    const targetId = this.getBlock(blockId).targetId;
+                    const targetId = required(this.getBlock(blockId)).targetId;
                     return {
                         blockId,
                         target: targetId ? runtime.getTargetById(targetId) : null
@@ -1033,11 +1163,11 @@ class Blocks {
      * with the given ID does not exist.
      * @param {!string} blockId Id of block to delete
      */
-    deleteBlock (blockId) {
+    deleteBlock (blockId: string | null) {
         // @todo In runtime, stop threads running on this script.
 
         // Get block
-        const block = this._blocks[blockId];
+        const block = this._blocks[blockId ?? 'null'];
         if (!block) {
             // No block with the given ID exists
             return;
@@ -1062,10 +1192,10 @@ class Blocks {
         }
 
         // Delete any script starting with this block.
-        this._deleteScript(blockId);
+        this._deleteScript(String(blockId));
 
         // Delete block itself.
-        delete this._blocks[blockId];
+        delete this._blocks[blockId ?? 'null'];
         this.revision++;
 
         this.resetCache();
@@ -1091,24 +1221,26 @@ class Blocks {
      * for that ID. A variable reference contains the field referencing that variable
      * and also the type of the variable being referenced.
      */
-    getAllVariableAndListReferences (optBlocks, optIncludeBroadcast) {
-        const blocks = optBlocks ? optBlocks : this._blocks;
-        const allReferences = Object.create(null);
+    getAllVariableAndListReferences (optBlocks?: Record<string, Block> | Block[] | null, optIncludeBroadcast?: boolean) {
+        const blocks = optBlocks || this._blocks;
+        const allReferences: Record<string, {referencingField: Field; type: Variable['type']}[]> = {};
+        Reflect.setPrototypeOf(allReferences, null);
         for (const blockId in blocks) {
-            let varOrListField = null;
-            let varType = null;
-            if (blocks[blockId].fields.VARIABLE) {
-                varOrListField = blocks[blockId].fields.VARIABLE;
+            const block = Array.isArray(blocks) ? blocks[Number(blockId)] : blocks[blockId];
+            let varOrListField: Field | null = null;
+            let varType: Variable['type'] | null = null;
+            if (block.fields.VARIABLE) {
+                varOrListField = block.fields.VARIABLE;
                 varType = Variable.SCALAR_TYPE;
-            } else if (blocks[blockId].fields.LIST) {
-                varOrListField = blocks[blockId].fields.LIST;
+            } else if (block.fields.LIST) {
+                varOrListField = block.fields.LIST;
                 varType = Variable.LIST_TYPE;
-            } else if (optIncludeBroadcast && blocks[blockId].fields.BROADCAST_OPTION) {
-                varOrListField = blocks[blockId].fields.BROADCAST_OPTION;
+            } else if (optIncludeBroadcast && block.fields.BROADCAST_OPTION) {
+                varOrListField = block.fields.BROADCAST_OPTION;
                 varType = Variable.BROADCAST_MESSAGE_TYPE;
             }
-            if (varOrListField) {
-                const currVarId = varOrListField.id;
+            if (varOrListField && varType !== null) {
+                const currVarId = String(varOrListField.id);
                 if (allReferences[currVarId]) {
                     allReferences[currVarId].push({
                         referencingField: varOrListField,
@@ -1130,10 +1262,10 @@ class Blocks {
      * @param {string} varId The id of the variable that was renamed
      * @param {string} newName The new name of the variable that was renamed
      */
-    updateBlocksAfterVarRename (varId, newName) {
+    updateBlocksAfterVarRename (varId: string, newName: string) {
         const blocks = this._blocks;
         for (const blockId in blocks) {
-            let varOrListField = null;
+            let varOrListField: Field | null = null;
             if (blocks[blockId].fields.VARIABLE) {
                 varOrListField = blocks[blockId].fields.VARIABLE;
             } else if (blocks[blockId].fields.LIST) {
@@ -1153,7 +1285,7 @@ class Blocks {
      * Keep blocks up to date after they are shared between targets.
      * @param {boolean} isStage If the new target is a stage.
      */
-    updateTargetSpecificBlocks (isStage) {
+    updateTargetSpecificBlocks (isStage: boolean) {
         const blocks = this._blocks;
         for (const blockId in blocks) {
             if (isStage && blocks[blockId].opcode === 'event_whenthisspriteclicked') {
@@ -1176,8 +1308,8 @@ class Blocks {
      * that was renamed. This can be one of 'sprite','costume', 'sound', or
      * 'backdrop'.
      */
-    updateAssetName (oldName, newName, assetType) {
-        let getAssetField;
+    updateAssetName (oldName: string, newName: string, assetType: string) {
+        let getAssetField: (id: string) => Field | null;
         if (assetType === 'costume') {
             getAssetField = this._getCostumeField.bind(this);
         } else if (assetType === 'sound') {
@@ -1207,7 +1339,7 @@ class Blocks {
      * @param {string} targetName The name of the target the variable belongs to.
      * @return {boolean} Returns true if any of the blocks were updated.
      */
-    updateSensingOfReference (oldName, newName, targetName) {
+    updateSensingOfReference (oldName: string, newName: string, targetName: string) {
         const blocks = this._blocks;
         let blockUpdated = false;
         for (const blockId in blocks) {
@@ -1217,7 +1349,7 @@ class Blocks {
                 // If block and shadow are different, it means a block is inserted to OBJECT, and should be ignored.
                 block.inputs.OBJECT.block === block.inputs.OBJECT.shadow) {
                 const inputBlock = this.getBlock(block.inputs.OBJECT.block);
-                if (inputBlock.fields.OBJECT.value === targetName) {
+                if (required(inputBlock).fields.OBJECT.value === targetName) {
                     block.fields.PROPERTY.value = newName;
                     blockUpdated = true;
                 }
@@ -1237,7 +1369,7 @@ class Blocks {
      * Null if either a block with the given id doesn't exist or if a costume menu field
      * does not exist on the block with the given id.
      */
-    _getCostumeField (blockId) {
+    _getCostumeField (blockId: string) {
         const block = this.getBlock(blockId);
         if (block && Object.prototype.hasOwnProperty.call(block.fields, 'COSTUME')) {
             return block.fields.COSTUME;
@@ -1252,7 +1384,7 @@ class Blocks {
      * Null, if either a block with the given id doesn't exist or if a sound menu field
      * does not exist on the block with the given id.
      */
-    _getSoundField (blockId) {
+    _getSoundField (blockId: string) {
         const block = this.getBlock(blockId);
         if (block && Object.prototype.hasOwnProperty.call(block.fields, 'SOUND_MENU')) {
             return block.fields.SOUND_MENU;
@@ -1267,7 +1399,7 @@ class Blocks {
      * Null, if either a block with the given id doesn't exist or if a backdrop menu field
      * does not exist on the block with the given id.
      */
-    _getBackdropField (blockId) {
+    _getBackdropField (blockId: string) {
         const block = this.getBlock(blockId);
         if (block && Object.prototype.hasOwnProperty.call(block.fields, 'BACKDROP')) {
             return block.fields.BACKDROP;
@@ -1282,7 +1414,7 @@ class Blocks {
      * Null, if either a block with the given id doesn't exist or if a sprite menu field
      * does not exist on the block with the given id.
      */
-    _getSpriteField (blockId) {
+    _getSpriteField (blockId: string) {
         const block = this.getBlock(blockId);
         if (!block) {
             return null;
@@ -1306,7 +1438,7 @@ class Blocks {
      * @param {object<string, Comment>} comments Map of comments referenced by id
      * @return {string} String of XML representing this object's blocks.
      */
-    toXML (comments) {
+    toXML (comments?: Record<string, Comment>) {
         return this._scripts.map(script => this.blockToXML(script, comments)).join();
     }
 
@@ -1317,7 +1449,7 @@ class Blocks {
      * @param {object<string, Comment>} comments Map of comments referenced by id
      * @return {string} String of XML representing this block and any children.
      */
-    blockToXML (blockId, comments) {
+    blockToXML (blockId: string, comments?: Record<string, Comment>): string | undefined {
         const block = this._blocks[blockId];
         // block should exist, but currently some blocks' next property point
         // to a blockId for non-existent blocks. Until we track down that behavior,
@@ -1397,7 +1529,7 @@ class Blocks {
      * @param {!object} mutation Object representing a mutation.
      * @return {string} XML string representing a mutation.
      */
-    mutationToXML (mutation) {
+    mutationToXML (mutation: Mutation): string {
         let mutationString = `<${mutation.tagName}`;
         for (const prop in mutation) {
             if (prop === 'children' || prop === 'tagName') continue;
@@ -1425,13 +1557,13 @@ class Blocks {
      * @param {!object} block Block to be paramified.
      * @return {!object} object of param key/values.
      */
-    _getBlockParams (block) {
-        const params = {};
+    _getBlockParams (block: Block) {
+        const params: Record<string, string> = {};
         for (const key in block.fields) {
             params[key] = block.fields[key].value;
         }
         for (const inputKey in block.inputs) {
-            const inputBlock = this._blocks[block.inputs[inputKey].block];
+            const inputBlock = this._blocks[String(block.inputs[inputKey].block)];
             for (const key in inputBlock.fields) {
                 params[key] = inputBlock.fields[key].value;
             }
@@ -1444,9 +1576,9 @@ class Blocks {
      * @param {!object} defineBlock Outer define block.
      * @return {!object} internal definition block which has the mutation.
      */
-    _getCustomBlockInternal (defineBlock) {
+    _getCustomBlockInternal (defineBlock: Block) {
         if (defineBlock.inputs && defineBlock.inputs.custom_block) {
-            return this._blocks[defineBlock.inputs.custom_block.block];
+            return this._blocks[String(defineBlock.inputs.custom_block.block)];
         }
     }
 
@@ -1454,7 +1586,7 @@ class Blocks {
      * Helper to add a stack to `this._scripts`.
      * @param {?string} topBlockId ID of block that starts the script.
      */
-    _addScript (topBlockId, isNewBlock) {
+    _addScript (topBlockId: string, isNewBlock?: boolean) {
         const block = this._blocks[topBlockId];
         if (block && block.shadow) {
             block.topLevel = false;
@@ -1466,7 +1598,7 @@ class Blocks {
         this._blocks[topBlockId].topLevel = true;
     }
 
-    _indexOfScript (topBlockId) {
+    _indexOfScript (topBlockId: string) {
         const scripts = this._scripts;
         const hint = this._scriptPositions.get(topBlockId);
         let i = typeof hint === 'number' ? Math.min(hint, scripts.length - 1) : -1;
@@ -1480,7 +1612,7 @@ class Blocks {
      * Helper to remove a script from `this._scripts`.
      * @param {?string} topBlockId ID of block that starts the script.
      */
-    _deleteScript (topBlockId) {
+    _deleteScript (topBlockId: string) {
         const i = this._indexOfScript(topBlockId);
         if (i > -1) {
             this._scripts.splice(i, 1);
@@ -1491,4 +1623,14 @@ class Blocks {
     }
 }
 
-module.exports = Blocks;
+declare namespace Blocks {
+    type Context = Runtime;
+    interface Data {
+        id: string; opcode: string; inputs: Record<string, {name: string; block: string | null; shadow: string | null}>;
+        fields: Record<string, Field>; next: string | null; parent: string | null; topLevel: boolean; shadow: boolean;
+        comment?: string; x?: string | number; y?: string | number; mutation?: Mutation; booleanToggle?: boolean;
+        isMonitored?: boolean; targetId?: string | null;
+    }
+}
+
+export = Blocks;
