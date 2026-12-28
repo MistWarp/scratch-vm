@@ -1,6 +1,17 @@
+import type ExtensionCompiler = require('./extension-compiler');
+import type enums = require('./enums');
+
+type Input = Parameters<typeof ExtensionCompiler.buildCompFuncHelpers>[2];
+type Result = typeof enums.COMPILER_TYPES[keyof typeof enums.COMPILER_TYPES];
+interface Context {
+    input: Input;
+    mutation: {itemcount?: number | string};
+    runtime: string;
+}
+
 const COMPARE_OPERATORS = ['<', '>', '<=', '>=', '==', '!=', '===', '!=='];
 
-const c = (type, compile) => Object.freeze({type, compile, pure: true});
+const c = <T extends Result>(type: T, compile: (context: Context) => string) => Object.freeze({type, compile, pure: true});
 
 const mistsUtils = Object.freeze({
     notequals: c('boolean', ({input: i}) => `(${i.string('A')} !== ${i.string('B')})`),
@@ -58,8 +69,8 @@ const mistsUtils = Object.freeze({
     MaxInt: c('number', () => 'Number.MAX_SAFE_INTEGER')
 });
 
-const variadic = (name, input, mutation) => {
-    const count = Math.max(2, parseInt(mutation.itemcount, 10) || 2);
+const variadic = (name: 'min' | 'max', input: Input, mutation: Context['mutation']) => {
+    const count = Math.max(2, parseInt(String(mutation.itemcount), 10) || 2);
     return `Math.${name}(${Array.from({length: count}, (_, index) => input.number(`NUM${index + 1}`)).join(',')})`;
 };
 
@@ -72,7 +83,7 @@ const core = Object.freeze({
     operator_max: c('number', ({input, mutation}) => variadic('max', input, mutation))
 });
 
-const int32Binary = op => c('number', ({input: i}) => `(${i.numberOrNaN('LEFT')} ${op} ${i.numberOrNaN('RIGHT')})`);
+const int32Binary = (op: '&' | '|' | '^' | '>>' | '<<' | '>>>') => c('number', ({input: i}) => `(${i.numberOrNaN('LEFT')} ${op} ${i.numberOrNaN('RIGHT')})`);
 
 const gallery = Object.freeze({
     Bitwise_bitwiseAnd: int32Binary('&'),
@@ -140,4 +151,4 @@ const gallery = Object.freeze({
         `tfBase(${i.string('A')}, ${i.string('B')}, ${i.string('C')})`)
 });
 
-module.exports = {mistsUtils, core, gallery};
+export = {mistsUtils, core, gallery};

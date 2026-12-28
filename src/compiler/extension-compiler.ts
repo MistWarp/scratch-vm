@@ -1,7 +1,14 @@
-// @ts-check
+import BlockType = require('../extension-support/block-type');
+import enums = require('./enums.js');
+const {COMPILER_TYPES, isCompilerType} = enums;
+type CastMethod = keyof typeof CAST_METHODS;
+type Coercion = typeof CAST_METHODS[CastMethod];
+type Source = (name: string) => string;
+type Input = Source & Record<NonNullable<Coercion>, Source>;
+type Reference = {name: string; kind: 'input' | 'field'};
+type Token = Reference & {toString (): string; value?: unknown};
+type Cast = (token: Token | string) => string;
 
-const BlockType = require('../extension-support/block-type');
-const {COMPILER_TYPES, isCompilerType} = require('./enums.js');
 
 /**
  * The type of value a compiled block produces. A descriptor may declare one
@@ -12,7 +19,7 @@ const {COMPILER_TYPES, isCompilerType} = require('./enums.js');
  * @param {string|undefined} declared A COMPILER_TYPES value from the descriptor.
  * @returns {string|null} A COMPILER_TYPES value, or null if unsupported.
  */
-const resolveCompilerType = (blockType, declared) => {
+const resolveCompilerType = (blockType?: string, declared?: string) => {
     if (declared) {
         if (!isCompilerType(declared)) {
             throw new TypeError(`Unknown compiler returnType: ${declared}`);
@@ -59,7 +66,7 @@ const CAST_METHODS = Object.freeze({
  * @param {*} token A token from `args`, or a bare argument name.
  * @returns {string} The argument or field name.
  */
-const getTokenName = token => {
+const getTokenName = (token: Reference | string) => {
     if (typeof token === 'string') return token;
     if (token && typeof token.name === 'string') return token.name;
     throw new TypeError('cast helpers expect a block argument');
@@ -86,13 +93,15 @@ const getTokenName = token => {
  * @param {(name: string) => string} field Returns a field value as a JSON literal.
  * @returns {{args: Object.<string, CompFuncToken>, cast: Object.<string, (token: *) => string>}}
  */
-const buildCompFuncHelpers = (inputNames, fields, input, field) => {
+const buildCompFuncHelpers = (
+    inputNames: string[], fields: Record<string, unknown>, input: Input, field: Source
+) => {
     /**
      * @param {*} token A token or a bare argument name.
      * @param {string|null} type An `input` helper name, or null for "any".
      * @returns {string} JavaScript source for the value.
      */
-    const sourceOf = (token, type) => {
+    const sourceOf = (token: Reference | string, type: Coercion) => {
         const name = getTokenName(token);
         if (typeof token === 'object' && token.kind === 'field') {
             return field(name);
@@ -105,15 +114,15 @@ const buildCompFuncHelpers = (inputNames, fields, input, field) => {
      * @param {'input'|'field'} kind What the token refers to.
      * @returns {CompFuncToken}
      */
-    const makeToken = (name, kind) => {
+    const makeToken = (name: string, kind: Reference['kind']) => {
         /** @type {CompFuncToken} */
-        const token = {name, kind, toString: () => sourceOf({name, kind}, null)};
+        const token: Token = {name, kind, toString: () => sourceOf({name, kind}, null)};
         if (kind === 'field') token.value = fields[name];
         return token;
     };
 
     /** @type {Object.<string, CompFuncToken>} */
-    const args = {};
+    const args: Record<string, Token> = {};
     for (const name of inputNames) {
         args[name] = makeToken(name, 'input');
     }
@@ -121,16 +130,19 @@ const buildCompFuncHelpers = (inputNames, fields, input, field) => {
         args[name] = makeToken(name, 'field');
     }
 
-    /** @type {Object.<string, (token: *) => string>} */
-    const cast = {};
-    for (const [method, type] of Object.entries(CAST_METHODS)) {
-        cast[method] = token => sourceOf(token, type);
-    }
+    const cast: Record<CastMethod, Cast> = {
+        toAny: token => sourceOf(token, CAST_METHODS.toAny),
+        toNumber: token => sourceOf(token, CAST_METHODS.toNumber),
+        toNumberOrNaN: token => sourceOf(token, CAST_METHODS.toNumberOrNaN),
+        toString: token => sourceOf(token, CAST_METHODS.toString),
+        toBoolean: token => sourceOf(token, CAST_METHODS.toBoolean),
+        toRaw: token => sourceOf(token, CAST_METHODS.toRaw)
+    };
 
     return {args, cast};
 };
 
-module.exports = {
+export = {
     resolveCompilerType,
     buildCompFuncHelpers
 };
