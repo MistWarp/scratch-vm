@@ -17,7 +17,7 @@ interface Renderer extends NonNullable<CostumeRuntime['renderer']> {
     updateDrawablePosition (id: Drawable, pos: number[]): void;
     updateDrawableDirectionScale (id: Drawable, direction: number, scale: number[]): void;
     updateDrawableVisible (id: Drawable, visible: boolean): void;
-    updateDrawableSkinId (id: Drawable, skin: number | undefined): void;
+    updateDrawableSkinId (id: Drawable, skin: number | null | undefined): void;
     updateDrawableEffect (id: Drawable, name: string, value: number): void;
     getCurrentSkinSize (id: Drawable): number[];
     getBounds (id: Drawable): Bounds;

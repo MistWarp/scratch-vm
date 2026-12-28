@@ -166,7 +166,7 @@ const deserializeSound = function (sound: Media, runtime: Runtime, zip?: Zip | n
  * occurred.
  */
 const deserializeCostume = function (costume: Media, runtime: Runtime, zip?: Zip | null, assetFileName?: string,
-    textLayerFileName?: string) {
+    textLayerFileName?: string | null) {
     const storage = runtime.storage;
     const assetId = costume.assetId;
     const fileName = assetFileName ? assetFileName :

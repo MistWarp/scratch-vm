@@ -9,8 +9,8 @@ import xmlEscape = require('../util/xml-escape');
 class Comment {
     id: string;
     text: string;
-    x: number;
-    y: number;
+    x: number | null;
+    y: number | null;
     width: number;
     height: number;
     minimized: boolean;
@@ -26,7 +26,7 @@ class Comment {
      * @param {boolean} minimized Whether the comment is minimized.
      * @constructor
      */
-    constructor (id: string | null, text: string, x: number, y: number, width: number, height: number,
+    constructor (id: string | null, text: string, x: number | null, y: number | null, width: number, height: number,
         minimized?: boolean) {
         this.id = id || uid();
         this.text = text;

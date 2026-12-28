@@ -1,3 +1,65 @@
+type Runtime = ConstructorParameters<typeof Blocks>[0] & ConstructorParameters<typeof Sprite>[1] &
+    Parameters<typeof assetsLoader.deserializeCostume>[1] & Parameters<typeof costumeLoader.loadCostume>[2] & Parameters<typeof soundLoader.loadSound>[1] & {
+        monitorBlockInfo: Record<string, {getId (id: string, fields: Blocks.Data['fields']): string}>;
+        monitorBlocks: Blocks;
+        requestAddMonitor (record: MonitorRecord): void;
+        requestTargetsUpdate (target: RenderedTarget): void;
+        canAddCloudVariable (): boolean;
+        addCloudVariable (): void;
+        wrapAssetRequest<T> (request: () => Promise<T>): Promise<T>;
+    };
+type Zip = Parameters<typeof assetsLoader.deserializeCostume>[2];
+type Extensions = {extensionIDs: Set<string>; extensionURLs: Map<string, string>};
+type Orders = Map<RenderedTarget, number>;
+type Field = Blocks.Data['fields'][string];
+type Broadcast = (name: string, field: Field) => string;
+type VariableId = (name: string, type: string) => string;
+type Comments = Record<string, Comment[]>;
+type Spec = Exclude<typeof specMap[string], (block: readonly unknown[]) => unknown>;
+type Arg = Extract<Spec['argMap'][number], {type: 'input'}>;
+type State = {expectedArg?: Arg};
+const isArray = (value: unknown): value is unknown[] => Array.isArray(value);
+const isBlockList = (value: object): value is RawBlock[] => isArray(value) && Array.isArray(value[0]);
+const isBlock = (value: object): value is RawBlock => isArray(value) && typeof value[0] === 'string';
+const fieldScalar = (value: unknown) =>
+    typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? value : '';
+type RawBlock = [string, ...unknown[]];
+type Parsed = Blocks.Data & {children?: Parsed[]};
+type Monitor = {
+    cmd: string; param: string; listName: string; target: string; visible: boolean;
+    mode: 1 | 2 | 3 | string; sliderMin: number; sliderMax: number; isDiscrete: boolean;
+    x: number; y: number; width: number; height: number; deferredMonitor?: boolean;
+};
+type Project = {
+    objName: string;
+    costumes: {costumeName: string; bitmapResolution: number; baseLayerMD5: string; baseLayerID: number;
+        rotationCenterX: number; rotationCenterY: number; textLayerMD5?: string; textLayerID?: number}[];
+    sounds: {soundName: string; format: string; rate: number; sampleCount: number; md5: string; soundID: number}[];
+    children: (Project | Monitor)[];
+    variables: {name: string; value: Variable['value']; isPersistent: boolean}[];
+    lists: {listName: string; contents: Extract<Variable['value'], unknown[]>}[];
+    scripts: [number, number, RawBlock[]][];
+    scriptComments: [number, number, number, number, boolean, number, string][];
+    scratchX: number; scratchY: number; direction: number; isDraggable: boolean; scale: number;
+    visible: boolean; currentCostumeIndex: number; rotationStyle: string; tempoBPM: number;
+    videoAlpha: number; indexInLibrary: number;
+    info: {videoOn: boolean; savedExtensions?: {extensionName: string; javascriptURL: string}[]};
+};
+type Assets = {
+    costumePromises: Promise<Sprite.Costume>[];
+    soundPromises: Promise<Sprite.Sound>[];
+    soundBank: Sprite.Bank | null | undefined;
+    children: (Assets | null)[];
+};
+const isProject = (value: Project | Monitor): value is Project => Object.prototype.hasOwnProperty.call(value, 'objName');
+const required = <T>(value: T | null | undefined): T => {
+    if (value == null) throw new TypeError('Missing Scratch 2 data');
+    return value;
+};
+const text = (value: unknown) => {
+    if (typeof value !== 'string') throw new TypeError('Expected Scratch 2 text');
+    return value;
+};
 /**
  * @fileoverview
  * Partial implementation of an SB2 JSON importer.
@@ -5,25 +67,29 @@
  * scratch-vm runtime structures.
  */
 
-const Blocks = require('../engine/blocks');
-const RenderedTarget = require('../sprites/rendered-target');
-const Sprite = require('../sprites/sprite');
-const Color = require('../util/color');
-const log = require('../util/log');
-const uid = require('../util/uid');
-const StringUtil = require('../util/string-util');
-const MathUtil = require('../util/math-util');
-const specMap = require('./sb2_specmap');
-const Comment = require('../engine/comment');
-const Variable = require('../engine/variable');
-const MonitorRecord = require('../engine/monitor-record');
-const StageLayering = require('../engine/stage-layering');
-const ScratchXUtilities = require('../extension-support/tw-scratchx-utilities');
-const {CORE_OPCODE_PREFIXES} = require('../extension-support/core-extensions');
+import Blocks = require('../engine/blocks');
+import RenderedTarget = require('../sprites/rendered-target');
+import Sprite = require('../sprites/sprite');
+import Color = require('../util/color');
+import log = require('../util/log');
+import uid = require('../util/uid');
+import StringUtil = require('../util/string-util');
+import MathUtil = require('../util/math-util');
+import specMap = require('./sb2_specmap');
+import Comment = require('../engine/comment');
+import Variable = require('../engine/variable');
+import MonitorRecord = require('../engine/monitor-record');
+import StageLayering = require('../engine/stage-layering');
+import ScratchXUtilities = require('../extension-support/tw-scratchx-utilities');
+import core = require('../extension-support/core-extensions');
+const {CORE_OPCODE_PREFIXES} = core;
 
-const {loadCostume} = require('../import/load-costume.js');
-const {loadSound} = require('../import/load-sound.js');
-const {deserializeCostume, deserializeSound} = require('./deserialize-assets.js');
+import costumeLoader = require('../import/load-costume.js');
+const {loadCostume} = costumeLoader;
+import soundLoader = require('../import/load-sound.js');
+const {loadSound} = soundLoader;
+import assetsLoader = require('./deserialize-assets.js');
+const {deserializeCostume, deserializeSound} = assetsLoader;
 
 // Adjust script coordinates to account for
 // larger block size in scratch-blocks.
@@ -40,13 +106,13 @@ const SCRATCHX_OPCODE_SEPARATOR = /\u001f|\./;
  * @param {string} opcode
  * @returns {boolean}
  */
-const isPossiblyScratchXBlock = opcode => SCRATCHX_OPCODE_SEPARATOR.test(opcode);
+const isPossiblyScratchXBlock = (opcode: string) => SCRATCHX_OPCODE_SEPARATOR.test(opcode);
 
 /**
  * @param {string} opcode
  * @returns {string}
  */
-const mapScratchXOpcode = opcode => {
+const mapScratchXOpcode = (opcode: string) => {
     const [extensionName, extensionMethod] = opcode.split(SCRATCHX_OPCODE_SEPARATOR);
     const newOpcodeBase = ScratchXUtilities.generateExtensionId(extensionName);
     return `${newOpcodeBase}_${extensionMethod}`;
@@ -56,10 +122,10 @@ const mapScratchXOpcode = opcode => {
  * @param {object} block
  * @returns {object}
  */
-const mapScratchXBlock = block => {
+const mapScratchXBlock = (block: RawBlock): Spec => {
     const opcode = block[0];
     const argumentCount = block.length - 1;
-    const args = [];
+    const args: Arg[] = [];
     for (let i = 0; i < argumentCount; i++) {
         args.push({
             type: 'input',
@@ -80,8 +146,8 @@ const mapScratchXBlock = block => {
  * @param {string} procCode Scratch 2.0 procedure string.
  * @return {object} Argument map compatible with those in sb2specmap.
  */
-const parseProcedureArgMap = function (procCode) {
-    const argMap = [
+const parseProcedureArgMap = function (procCode: string) {
+    const argMap: (Arg | {type?: never})[] = [
         {} // First item in list is op string.
     ];
     const INPUT_PREFIX = 'input';
@@ -92,17 +158,11 @@ const parseProcedureArgMap = function (procCode) {
         const part = parts[i].trim();
         if (part.substring(0, 1) === '%') {
             const argType = part.substring(1, 2);
-            const arg = {
+            const arg: Arg = {
                 type: 'input',
-                inputName: INPUT_PREFIX + (inputCount++)
+                inputName: INPUT_PREFIX + (inputCount++),
+                inputOp: argType === 'n' ? 'math_number' : argType === 's' ? 'text' : 'boolean'
             };
-            if (argType === 'n') {
-                arg.inputOp = 'math_number';
-            } else if (argType === 's') {
-                arg.inputOp = 'text';
-            } else if (argType === 'b') {
-                arg.inputOp = 'boolean';
-            }
             argMap.push(arg);
         }
     }
@@ -115,9 +175,9 @@ const parseProcedureArgMap = function (procCode) {
  * @param {string} procCode Scratch 2.0 procedure string.
  * @return {Array.<string>} Array of argument id strings.
  */
-const parseProcedureArgIds = function (procCode) {
+const parseProcedureArgIds = function (procCode: string) {
     return parseProcedureArgMap(procCode)
-        .map(arg => arg.inputName)
+        .map(arg => arg.type === 'input' ? arg.inputName : undefined)
         .filter(name => name); // Filter out unnamed inputs which are labels
 };
 
@@ -127,8 +187,8 @@ const parseProcedureArgIds = function (procCode) {
  * @param {Array.<object>} blocks list generated by `parseBlockList`.
  * @return {Array.<object>} Flattened list to be passed to `blocks.createBlock`.
  */
-const flatten = function (blocks) {
-    let finalBlocks = [];
+const flatten = function (blocks: Parsed[]): Parsed[] {
+    let finalBlocks: Parsed[] = [];
     for (let i = 0; i < blocks.length; i++) {
         const block = blocks[i];
         finalBlocks.push(block);
@@ -158,10 +218,10 @@ const flatten = function (blocks) {
  * @return {Array<Array.<object>|int>} Tuple where first item is the Scratch VM-format block list, and
  * second item is the updated comment index
  */
-const parseBlockList = function (blockList, addBroadcastMsg, getVariableId, extensions, parseState, comments,
-    commentIndex) {
-    const resultingList = [];
-    let previousBlock = null; // For setting next.
+const parseBlockList = function (blockList: RawBlock[], addBroadcastMsg: Broadcast | null, getVariableId: VariableId,
+    extensions: Extensions, parseState: State, comments: Comments | null, commentIndex: number): [Parsed[], number] {
+    const resultingList: Parsed[] = [];
+    let previousBlock: Parsed | null = null; // For setting next.
     for (let i = 0; i < blockList.length; i++) {
         const block = blockList[i];
         // eslint-disable-next-line no-use-before-define
@@ -192,7 +252,8 @@ const parseBlockList = function (blockList, addBroadcastMsg, getVariableId, exte
  * @param {ImportedExtensionsInfo} extensions - (in/out) parsed extension information will be stored here.
  * @param {object} comments Comments that need to be attached to the blocks that need to be parsed
  */
-const parseScripts = function (scripts, blocks, addBroadcastMsg, getVariableId, extensions, comments) {
+const parseScripts = function (scripts: Project['scripts'], blocks: Blocks, addBroadcastMsg: Broadcast,
+    getVariableId: VariableId, extensions: Extensions, comments: Comments) {
     // Keep track of the index of the current script being
     // parsed in order to attach block comments correctly
     let scriptIndexForComment = 0;
@@ -232,12 +293,12 @@ const parseScripts = function (scripts, blocks, addBroadcastMsg, getVariableId, 
  * @return {string} variable ID
  */
 const generateVariableIdGetter = (function () {
-    let globalVariableNameMap = {};
-    const namer = (targetId, name, type) => `${targetId}-${StringUtil.replaceUnsafeChars(name)}-${type}`;
-    return function (targetId, topLevel) {
+    let globalVariableNameMap: Record<string, string> = {};
+    const namer = (targetId: string, name: string, type: string) => `${targetId}-${StringUtil.replaceUnsafeChars(name)}-${type}`;
+    return function (targetId: string, topLevel: boolean) {
         // Reset the global variable map if topLevel
         if (topLevel) globalVariableNameMap = {};
-        return function (name, type) {
+        return function (name: string, type: string) {
             if (topLevel) { // Store the name/id pair in the globalVariableNameMap
                 globalVariableNameMap[`${name}-${type}`] = namer(targetId, name, type);
                 return globalVariableNameMap[`${name}-${type}`];
@@ -250,13 +311,13 @@ const generateVariableIdGetter = (function () {
 }());
 
 const globalBroadcastMsgStateGenerator = (function () {
-    let broadcastMsgNameMap = {};
-    const allBroadcastFields = [];
+    let broadcastMsgNameMap: Record<string, string> = {};
+    const allBroadcastFields: Field[] = [];
     const emptyStringName = uid();
-    return function (topLevel) {
+    return function (topLevel: boolean) {
         if (topLevel) broadcastMsgNameMap = {};
         return {
-            broadcastMsgMapUpdater: function (name, field) {
+            broadcastMsgMapUpdater: function (name: string, field: Field) {
                 name = name.toLowerCase();
                 if (name === '') {
                     name = emptyStringName;
@@ -290,7 +351,7 @@ const globalBroadcastMsgStateGenerator = (function () {
  * @param {ImportedExtensionsInfo} extensions - (in/out) parsed extension information will be stored here.
  */
 
-const parseMonitorObject = (object, runtime, targets, extensions) => {
+const parseMonitorObject = (object: Monitor, runtime: Runtime, targets: RenderedTarget[], extensions: Extensions) => {
     // If we can't find the block in the spec map, ignore it.
     // This happens for things like Lego Wedo 1.0 monitors.
     const mapped = specMap[object.cmd];
@@ -304,7 +365,8 @@ const parseMonitorObject = (object, runtime, targets, extensions) => {
     // In the case of the tempo block, we should import it and load the music extension
     // only when the monitor is actually visible.
 
-    const opcode = specMap[object.cmd].opcode;
+    if (typeof mapped === 'function') throw new TypeError('Invalid monitor opcode');
+    const opcode = mapped.opcode;
     const extIndex = opcode.indexOf('_');
     const extID = opcode.substring(0, extIndex);
 
@@ -319,7 +381,7 @@ const parseMonitorObject = (object, runtime, targets, extensions) => {
         return;
     }
 
-    let target = null;
+    let target: RenderedTarget | null = null;
     // List blocks don't come in with their target name set.
     // Find the target by searching for a target with matching variable name/type.
     if (!Object.prototype.hasOwnProperty.call(object, 'target')) {
@@ -356,6 +418,7 @@ const parseMonitorObject = (object, runtime, targets, extensions) => {
     // Monitor blocks have special IDs to match the toolbox obtained from the getId
     // function in the runtime.monitorBlocksInfo. Variable monitors, however,
     // get their IDs from the variable id they reference.
+    if (!block) throw new TypeError('Missing monitor block');
     if (object.cmd === 'getVar:') {
         block.id = getVariableId(object.param, Variable.SCALAR_TYPE);
     } else if (object.cmd === 'contentsOfList:') {
@@ -438,13 +501,14 @@ const parseMonitorObject = (object, runtime, targets, extensions) => {
  *   Sprites. As well as a SoundBank for the sound assets. null for unsupported
  *   objects.
  */
-const parseScratchAssets = function (object, runtime, topLevel, zip) {
-    if (!Object.prototype.hasOwnProperty.call(object, 'objName')) {
+const parseScratchAssets = function (object: Project | Monitor, runtime: Runtime, topLevel: boolean,
+    zip: Zip): Assets | null {
+    if (!isProject(object)) {
         // Skip parsing monitors. Or any other objects missing objName.
         return null;
     }
 
-    const assets = {
+    const assets: Assets = {
         costumePromises: [],
         soundPromises: [],
         soundBank: runtime.audioEngine && runtime.audioEngine.createBank(),
@@ -457,7 +521,7 @@ const parseScratchAssets = function (object, runtime, topLevel, zip) {
         for (let i = 0; i < object.costumes.length; i++) {
             const costumeSource = object.costumes[i];
             const bitmapResolution = costumeSource.bitmapResolution || 1;
-            const costume = {
+            const baseCostume = {
                 name: costumeSource.costumeName,
                 bitmapResolution: bitmapResolution,
                 rotationCenterX: topLevel ? 240 * bitmapResolution : costumeSource.rotationCenterX,
@@ -472,19 +536,18 @@ const parseScratchAssets = function (object, runtime, topLevel, zip) {
             const md5ext = costumeSource.baseLayerMD5;
             const idParts = StringUtil.splitFirst(md5ext, '.');
             const md5 = idParts[0];
-            let ext;
+            let ext: string;
             if (idParts.length === 2 && idParts[1]) {
                 ext = idParts[1];
             } else {
                 // Default to 'png' if baseLayerMD5 is not formatted correctly
                 ext = 'png';
                 // Fix costume md5 for later
-                costume.md5 = `${costume.md5}.${ext}`;
+                baseCostume.md5 = `${baseCostume.md5}.${ext}`;
             }
-            costume.dataFormat = ext;
-            costume.assetId = md5;
+            const costume = Object.assign(baseCostume, {dataFormat: ext, assetId: md5});
             if (costumeSource.textLayerMD5) {
-                costume.textLayerMD5 = StringUtil.splitFirst(costumeSource.textLayerMD5, '.')[0];
+                Object.assign(costume, {textLayerMD5: StringUtil.splitFirst(costumeSource.textLayerMD5, '.')[0]});
             }
             // If there is no internet connection, or if the asset is not in storage
             // for some reason, and we are doing a local .sb2 import, (e.g. zip is provided)
@@ -502,7 +565,7 @@ const parseScratchAssets = function (object, runtime, topLevel, zip) {
     if (Object.prototype.hasOwnProperty.call(object, 'sounds')) {
         for (let s = 0; s < object.sounds.length; s++) {
             const soundSource = object.sounds[s];
-            const sound = {
+            const baseSound = {
                 name: soundSource.soundName,
                 format: soundSource.format,
                 rate: soundSource.rate,
@@ -519,9 +582,8 @@ const parseScratchAssets = function (object, runtime, topLevel, zip) {
             const md5ext = soundSource.md5;
             const idParts = StringUtil.splitFirst(md5ext, '.');
             const md5 = idParts[0];
-            const ext = idParts[1].toLowerCase();
-            sound.dataFormat = ext;
-            sound.assetId = md5;
+            const ext = required(idParts[1]).toLowerCase();
+            const sound = Object.assign(baseSound, {dataFormat: ext, assetId: md5});
             // If there is no internet connection, or if the asset is not in storage
             // for some reason, and we are doing a local .sb2 import, (e.g. zip is provided)
             // the file name of the sound should be the soundID (provided from the project.json)
@@ -529,7 +591,7 @@ const parseScratchAssets = function (object, runtime, topLevel, zip) {
             const assetFileName = `${soundSource.soundID}.${ext}`;
             soundPromises.push(runtime.wrapAssetRequest(() =>
                 deserializeSound(sound, runtime, zip, assetFileName)
-                    .then(() => loadSound(sound, runtime, soundBank))
+                    .then(() => loadSound(sound, runtime, soundBank ?? null))
             ));
         }
     }
@@ -558,8 +620,9 @@ const parseScratchAssets = function (object, runtime, topLevel, zip) {
  * @param {Map.<Target, number>} targetPaneOrders - (out) position of each parsed target in the sprite pane.
  * @return {!Promise.<Array.<Target>>} Promise for the loaded targets when ready, or null for unsupported objects.
  */
-const parseScratchObject = function (object, runtime, extensions, topLevel, zip, assets, targetPaneOrders) {
-    if (!Object.prototype.hasOwnProperty.call(object, 'objName')) {
+const parseScratchObject = function (object: Project | Monitor, runtime: Runtime, extensions: Extensions,
+    topLevel: boolean, zip: Zip, assets: Assets | null, targetPaneOrders: Orders): Promise<RenderedTarget[] | Monitor> {
+    if (!isProject(object)) {
         if (Object.prototype.hasOwnProperty.call(object, 'listName')) {
             // Shim these objects so they can be processed as monitors
             object.cmd = 'contentsOfList:';
@@ -572,14 +635,15 @@ const parseScratchObject = function (object, runtime, extensions, topLevel, zip,
     }
 
     // Blocks container for this object.
+    if (!assets) throw new TypeError('Missing sprite assets');
     const blocks = new Blocks(runtime);
     // @todo: For now, load all Scratch objects (stage/sprites) as a Sprite.
     const sprite = new Sprite(blocks, runtime);
     // Sprite/stage name from JSON.
-    if (Object.prototype.hasOwnProperty.call(object, 'objName')) {
+    if (isProject(object)) {
         if (topLevel && object.objName !== 'Stage') {
             for (const child of object.children) {
-                if (!Object.prototype.hasOwnProperty.call(child, 'objName') && child.target === object.objName) {
+                if (!isProject(child) && child.target === object.objName) {
                     child.target = 'Stage';
                 }
             }
@@ -624,7 +688,7 @@ const parseScratchObject = function (object, runtime, extensions, topLevel, zip,
 
     // If included, parse any and all comments on the object (this includes top-level
     // workspace comments as well as comments attached to specific blocks)
-    const blockComments = {};
+    const blockComments: Comments = {};
     if (Object.prototype.hasOwnProperty.call(object, 'scriptComments')) {
         const comments = object.scriptComments.map(commentDesc => {
             const [
@@ -652,12 +716,6 @@ const parseScratchObject = function (object, runtime, extensions, topLevel, zip,
                 // commentDesc[5] refers to the index of the block that this
                 // comment is attached to --  in a flattened version of the
                 // scripts array.
-                // If commentDesc[5] is -1, this is a workspace comment (we don't need to do anything
-                // extra at this point), otherwise temporarily save the flattened script array
-                // index as the blockId property of the new comment. We will
-                // change this to refer to the actual block id of the corresponding
-                // block when that block gets created
-                newComment.blockId = flattenedBlockIndex;
                 // Add this comment to the block comments object with its script index
                 // as the key
                 if (Object.prototype.hasOwnProperty.call(blockComments, flattenedBlockIndex)) {
@@ -679,22 +737,6 @@ const parseScratchObject = function (object, runtime, extensions, topLevel, zip,
     // If included, parse any and all scripts/blocks on the object.
     if (Object.prototype.hasOwnProperty.call(object, 'scripts')) {
         parseScripts(object.scripts, blocks, addBroadcastMsg, getVariableId, extensions, blockComments);
-    }
-
-    // If there are any comments referring to a numerical block ID, make them
-    // workspace comments. These are comments that were originally created as
-    // block comments, detached from the block, and then had the associated
-    // block deleted.
-    // These comments should be imported as workspace comments
-    // by making their blockIDs (which currently refer to non-existing blocks)
-    // null (See #1452).
-    for (const commentIndex in blockComments) {
-        const currBlockComments = blockComments[commentIndex];
-        currBlockComments.forEach(c => {
-            if (typeof c.blockId === 'number') {
-                c.blockId = null;
-            }
-        });
     }
 
     // Update stage specific blocks (e.g. sprite clicked <=> stage clicked)
@@ -787,7 +829,7 @@ const parseScratchObject = function (object, runtime, extensions, topLevel, zip,
     });
 
     // The stage will have child objects; recursively process them.
-    const childrenPromises = [];
+    const childrenPromises: Promise<RenderedTarget[] | Monitor>[] = [];
     if (object.children) {
         for (let m = 0; m < object.children.length; m++) {
             childrenPromises.push(
@@ -817,7 +859,7 @@ const parseScratchObject = function (object, runtime, extensions, topLevel, zip,
     }
 
     return Promise.all(
-        costumePromises.concat(soundPromises)
+        [...costumePromises, ...soundPromises]
     ).then(() =>
         Promise.all(
             childrenPromises
@@ -863,13 +905,14 @@ const parseScratchObject = function (object, runtime, extensions, topLevel, zip,
                 }
             }
             let targets = [target];
-            const deferredMonitors = [];
+            const deferredMonitors: Monitor[] = [];
             for (let n = 0; n < children.length; n++) {
-                if (children[n]) {
-                    if (children[n].deferredMonitor) {
-                        deferredMonitors.push(children[n]);
+                const child = children[n];
+                if (child) {
+                    if (!Array.isArray(child)) {
+                        deferredMonitors.push(child);
                     } else {
-                        targets = targets.concat(children[n]);
+                        targets = targets.concat(child);
                     }
                 }
             }
@@ -893,13 +936,14 @@ const parseScratchObject = function (object, runtime, extensions, topLevel, zip,
  * @param {Map<Target, number>} targetPaneOrders position of targets in sprite pane
  * @returns {{targets: Target[], layerOrder: number[]}} targets in sprite-pane order and their layer order
  */
-const reorderParsedTargets = function (targets, targetPaneOrders) {
+const reorderParsedTargets = function (targets: RenderedTarget[] | Monitor, targetPaneOrders: Orders) {
+    if (!Array.isArray(targets)) throw new TypeError('Expected a Scratch 2 sprite');
     const reordered = targets
         .map((target, index) => ({
             target,
             layerOrder: index
         }))
-        .sort((a, b) => targetPaneOrders.get(a.target) - targetPaneOrders.get(b.target));
+        .sort((a, b) => Number(targetPaneOrders.get(a.target)) - Number(targetPaneOrders.get(b.target)));
     return {
         targets: reordered.map(i => i.target),
         layerOrder: reordered.map(i => i.layerOrder)
@@ -916,12 +960,12 @@ const reorderParsedTargets = function (targets, targetPaneOrders) {
  * @param {?object} zip Optional zipped assets for local file import
  * @return {Promise.<ImportedProject>} Promise that resolves to the loaded targets when ready.
  */
-const sb2import = function (json, runtime, optForceSprite, zip) {
+const sb2import = function (json: Project, runtime: Runtime, optForceSprite?: boolean, zip?: Zip) {
     const extensions = {
-        extensionIDs: new Set(),
-        extensionURLs: new Map()
+        extensionIDs: new Set<string>(),
+        extensionURLs: new Map<string, string>()
     };
-    const targetPaneOrders = new Map();
+    const targetPaneOrders = new Map<RenderedTarget, number>();
     return Promise.resolve(parseScratchAssets(json, runtime, !optForceSprite, zip))
         // Force this promise to wait for the next loop in the js tick. Let
         // storage have some time to send off asset requests.
@@ -950,7 +994,7 @@ const sb2import = function (json, runtime, optForceSprite, zip) {
  * @param {!object} block a sb2 formatted block
  * @return {object} specmap block to parse this opcode
  */
-const specMapBlock = function (block) {
+const specMapBlock = function (block: RawBlock): Spec | null {
     const opcode = block[0];
     const mapped = opcode && specMap[opcode];
     if (!mapped) {
@@ -981,7 +1025,8 @@ const specMapBlock = function (block) {
  * @return {Array.<object|int>} Tuple where first item is the Scratch VM-format block (or null if unsupported object),
  * and second item is the updated comment index (after this block and its children are parsed)
  */
-const parseBlock = function (sb2block, addBroadcastMsg, getVariableId, extensions, parseState, comments, commentIndex) {
+const parseBlock = function (sb2block: RawBlock, addBroadcastMsg: Broadcast | null, getVariableId: VariableId,
+    extensions: Extensions, parseState: State, comments: Comments | null, commentIndex: number | null): [Parsed | null, number] {
     const commentsForParsedBlock = (comments && typeof commentIndex === 'number' && !isNaN(commentIndex)) ?
         comments[commentIndex] : null;
     const blockMetadata = specMapBlock(sb2block);
@@ -995,7 +1040,7 @@ const parseBlock = function (sb2block, addBroadcastMsg, getVariableId, extension
                 comment.x = comment.y = 0;
             });
         }
-        return [null, commentIndex + 1];
+        return [null, Number(commentIndex) + 1];
     }
     const oldOpcode = sb2block[0];
 
@@ -1007,7 +1052,7 @@ const parseBlock = function (sb2block, addBroadcastMsg, getVariableId, extension
     }
 
     // Block skeleton.
-    const activeBlock = {
+    const activeBlock: Parsed & {children: Parsed[]} = {
         id: uid(), // Generate a new block unique ID.
         opcode: blockMetadata.opcode, // Converted, e.g. "motion_movesteps".
         inputs: {}, // Inputs to this block and the blocks they point to.
@@ -1032,13 +1077,13 @@ const parseBlock = function (sb2block, addBroadcastMsg, getVariableId, extension
             }
         });
     }
-    commentIndex++;
+    commentIndex = Number(commentIndex) + 1;
 
     const parentExpectedArg = parseState.expectedArg;
 
     // For a procedure call, generate argument map from proc string.
     if (oldOpcode === 'call') {
-        blockMetadata.argMap = parseProcedureArgMap(sb2block[1]);
+        blockMetadata.argMap = parseProcedureArgMap(text(sb2block[1]));
     }
     // Look at the expected arguments in `blockMetadata.argMap.`
     // The basic problem here is to turn positional SB2 arguments into
@@ -1059,19 +1104,21 @@ const parseBlock = function (sb2block, addBroadcastMsg, getVariableId, extension
             };
             if (typeof providedArg === 'object' && providedArg) {
                 // Block or block list occupies the input.
-                let innerBlocks;
+                let innerBlocks: Parsed[];
                 parseState.expectedArg = expectedArg;
-                if (typeof providedArg[0] === 'object' && providedArg[0]) {
+                if (isBlockList(providedArg)) {
                     // Block list occupies the input.
                     [innerBlocks, commentIndex] = parseBlockList(providedArg, addBroadcastMsg, getVariableId,
                         extensions, parseState, comments, commentIndex);
-                } else {
+                } else if (isBlock(providedArg)) {
                     // Single block occupies the input.
                     const parsedBlockDesc = parseBlock(providedArg, addBroadcastMsg, getVariableId, extensions,
                         parseState, comments, commentIndex);
                     innerBlocks = parsedBlockDesc[0] ? [parsedBlockDesc[0]] : [];
                     // Update commentIndex
                     commentIndex = parsedBlockDesc[1];
+                } else {
+                    innerBlocks = [];
                 }
                 parseState.expectedArg = parentExpectedArg;
 
@@ -1079,7 +1126,7 @@ const parseBlock = function (sb2block, addBroadcastMsg, getVariableId, extension
                 // An empty list indicates that all the inner blocks from the sb2 have
                 // unknown opcodes and have been skipped.
                 if (innerBlocks.length > 0) {
-                    let previousBlock = null;
+                    let previousBlock: string | null = null;
                     for (let j = 0; j < innerBlocks.length; j++) {
                         if (j === 0) {
                             innerBlocks[j].parent = activeBlock.id;
@@ -1131,7 +1178,7 @@ const parseBlock = function (sb2block, addBroadcastMsg, getVariableId, extension
                 }
             } else if (expectedArg.inputOp === 'colour_picker') {
                 // Convert SB2 color to hex.
-                fieldValue = Color.decimalToHex(providedArg);
+                fieldValue = Color.decimalToHex(Number(providedArg));
                 fieldName = 'COLOUR';
                 if (shadowObscured) {
                     fieldValue = '#990000';
@@ -1175,10 +1222,10 @@ const parseBlock = function (sb2block, addBroadcastMsg, getVariableId, extension
                 // Filled drop-down menu.
                 fieldValue = '';
             }
-            const fields = {};
+            const fields: Blocks.Data['fields'] = {};
             fields[fieldName] = {
                 name: fieldName,
-                value: fieldValue
+                value: fieldScalar(fieldValue)
             };
             // event_broadcast_menus have some extra properties to add to the
             // field and a different value than the rest
@@ -1191,7 +1238,7 @@ const parseBlock = function (sb2block, addBroadcastMsg, getVariableId, extension
                 // replace this field's value with messageN
                 // once we can traverse through all the existing message names
                 // and come up with a fresh messageN.
-                const broadcastId = addBroadcastMsg(fieldValue, fields[fieldName]);
+                const broadcastId = required(addBroadcastMsg)(text(fieldValue), fields[fieldName]);
                 fields[fieldName].id = broadcastId;
                 fields[fieldName].variableType = expectedArg.variableType;
             }
@@ -1214,13 +1261,13 @@ const parseBlock = function (sb2block, addBroadcastMsg, getVariableId, extension
             // Add as a field on this block.
             activeBlock.fields[expectedArg.fieldName] = {
                 name: expectedArg.fieldName,
-                value: providedArg
+                value: fieldScalar(providedArg)
             };
 
             if (expectedArg.fieldName === 'CURRENTMENU') {
                 // In 3.0, the field value of the `sensing_current` block
                 // is in all caps.
-                activeBlock.fields[expectedArg.fieldName].value = providedArg.toUpperCase();
+                activeBlock.fields[expectedArg.fieldName].value = text(providedArg).toUpperCase();
                 if (providedArg === 'day of week') {
                     activeBlock.fields[expectedArg.fieldName].value = 'DAYOFWEEK';
                 }
@@ -1228,10 +1275,10 @@ const parseBlock = function (sb2block, addBroadcastMsg, getVariableId, extension
 
             if (expectedArg.fieldName === 'VARIABLE') {
                 // Add `id` property to variable fields
-                activeBlock.fields[expectedArg.fieldName].id = getVariableId(providedArg, Variable.SCALAR_TYPE);
+                activeBlock.fields[expectedArg.fieldName].id = getVariableId(String(providedArg), Variable.SCALAR_TYPE);
             } else if (expectedArg.fieldName === 'LIST') {
                 // Add `id` property to variable fields
-                activeBlock.fields[expectedArg.fieldName].id = getVariableId(providedArg, Variable.LIST_TYPE);
+                activeBlock.fields[expectedArg.fieldName].id = getVariableId(String(providedArg), Variable.LIST_TYPE);
             } else if (expectedArg.fieldName === 'BROADCAST_OPTION') {
                 // Add the name in this field to the broadcast msg name map.
                 // Also need to provide the fields[fieldName] object,
@@ -1240,7 +1287,7 @@ const parseBlock = function (sb2block, addBroadcastMsg, getVariableId, extension
                 // replace this field's value with messageN
                 // once we can traverse through all the existing message names
                 // and come up with a fresh messageN.
-                const broadcastId = addBroadcastMsg(providedArg, activeBlock.fields[expectedArg.fieldName]);
+                const broadcastId = required(addBroadcastMsg)(text(providedArg), activeBlock.fields[expectedArg.fieldName]);
                 activeBlock.fields[expectedArg.fieldName].id = broadcastId;
             }
             const varType = expectedArg.variableType;
@@ -1324,11 +1371,11 @@ const parseBlock = function (sb2block, addBroadcastMsg, getVariableId, extension
             children: [],
             mutation: {
                 tagName: 'mutation',
-                proccode: procData[0], // e.g., "abc %n %b %s"
+                proccode: text(procData[0]), // e.g., "abc %n %b %s"
                 argumentnames: JSON.stringify(procData[1]), // e.g. ['arg1', 'arg2']
-                argumentids: JSON.stringify(parseProcedureArgIds(procData[0])),
+                argumentids: JSON.stringify(parseProcedureArgIds(text(procData[0]))),
                 argumentdefaults: JSON.stringify(procData[2]), // e.g., [1, 'abc']
-                warp: procData[3], // Warp mode, e.g., true/false.
+                warp: typeof procData[3] === 'boolean' || typeof procData[3] === 'string' ? procData[3] : undefined, // Warp mode, e.g., true/false.
                 children: []
             }
         }];
@@ -1338,8 +1385,8 @@ const parseBlock = function (sb2block, addBroadcastMsg, getVariableId, extension
         activeBlock.mutation = {
             tagName: 'mutation',
             children: [],
-            proccode: sb2block[1],
-            argumentids: JSON.stringify(parseProcedureArgIds(sb2block[1]))
+            proccode: text(sb2block[1]),
+            argumentids: JSON.stringify(parseProcedureArgIds(text(sb2block[1])))
         };
     } else if (oldOpcode === 'getParam') {
         let returnCode = sb2block[2];
@@ -1362,6 +1409,6 @@ const parseBlock = function (sb2block, addBroadcastMsg, getVariableId, extension
     return [activeBlock, commentIndex];
 };
 
-module.exports = {
+export = {
     deserialize: sb2import
 };

@@ -412,12 +412,12 @@ class ScriptTreeGenerator {
         case 'data_get_list_as':
             return new IntermediateInput(InputOpcode.LIST_AS, InputType.STRING, {
                 list: this.descendVariable(block, 'LIST', LIST_TYPE),
-                format: block.fields.FORMAT?.value || block.fields.TYPE?.value || 'JSON'
+                format: String(block.fields.FORMAT?.value || block.fields.TYPE?.value || 'JSON')
             });
 
         case 'event_broadcast_menu': {
             const broadcastOption = block.fields.BROADCAST_OPTION;
-            const broadcastVariable = this.target.lookupBroadcastMsg(broadcastOption.id ?? null, broadcastOption.value);
+            const broadcastVariable = this.target.lookupBroadcastMsg(broadcastOption.id ?? null, String(broadcastOption.value));
             // TODO: empty string probably isn't the correct fallback
             const broadcastName = broadcastVariable ? broadcastVariable.name : '';
             return this.createConstantInput(broadcastName);
@@ -527,7 +527,7 @@ class ScriptTreeGenerator {
             });
         case 'operator_mathop': {
             const value = this.descendInputOfBlock(block, 'NUM').toType(InputType.NUMBER);
-            const operator = block.fields.OPERATOR.value.toLowerCase();
+            const operator = String(block.fields.OPERATOR.value).toLowerCase();
             switch (operator) {
             case 'abs': return new IntermediateInput(InputOpcode.OP_ABS, InputType.NUMBER_POS | InputType.NUMBER_ZERO, {value});
             case 'floor': return new IntermediateInput(InputOpcode.OP_FLOOR, InputType.NUMBER_INT | InputType.NUMBER_INF, {value});
@@ -645,7 +645,7 @@ class ScriptTreeGenerator {
                 mask: this.descendInputOfBlock(block, 'COLOR').toType(InputType.COLOR)
             });
         case 'sensing_current':
-            switch (block.fields.CURRENTMENU.value.toLowerCase()) {
+            switch (String(block.fields.CURRENTMENU.value).toLowerCase()) {
             case 'year': return new IntermediateInput(InputOpcode.SENSING_TIME_YEAR, InputType.NUMBER_POS_INT | InputType.NUMBER_ZERO);
             case 'month': return new IntermediateInput(InputOpcode.SENSING_TIME_MONTH, InputType.NUMBER_POS_INT);
             case 'date': return new IntermediateInput(InputOpcode.SENSING_TIME_DATE, InputType.NUMBER_POS_INT);
@@ -990,7 +990,7 @@ class ScriptTreeGenerator {
 
         case 'looks_changeeffectby':
             return new IntermediateStackBlock(StackOpcode.LOOKS_EFFECT_CHANGE, {
-                effect: block.fields.EFFECT.value.toLowerCase(),
+                effect: String(block.fields.EFFECT.value).toLowerCase(),
                 value: this.descendInputOfBlock(block, 'CHANGE').toType(InputType.NUMBER)
             });
         case 'looks_changesizeby':
@@ -1025,7 +1025,7 @@ class ScriptTreeGenerator {
             });
         case 'looks_seteffectto':
             return new IntermediateStackBlock(StackOpcode.LOOKS_EFFECT_SET, {
-                effect: block.fields.EFFECT.value.toLowerCase(),
+                effect: String(block.fields.EFFECT.value).toLowerCase(),
                 value: this.descendInputOfBlock(block, 'VALUE').toType(InputType.NUMBER)
             });
         case 'looks_setsizeto':
@@ -1401,7 +1401,7 @@ class ScriptTreeGenerator {
             return this.variableCache[id];
         }
 
-        const data = this._descendVariable(id, variable.value, type);
+        const data = this._descendVariable(id, String(variable.value), type);
         // If variable ID was null, this might do some unnecessary updates, but that is a rare
         // edge case and it won't have any adverse effects anyways.
         this.variableCache[String(data.id)] = data;
@@ -1516,7 +1516,7 @@ class ScriptTreeGenerator {
      */
     descendCompatLayerInput (block: Block): Input {
         const inputs: Record<string, Input> = {};
-        const fields: Record<string, string> = {};
+        const fields: Record<string, string | number | boolean> = {};
         for (const name of Object.keys(block.inputs)) {
             inputs[name] = this.descendInputOfBlock(block, name, true);
         }
@@ -1576,7 +1576,7 @@ class ScriptTreeGenerator {
         for (const name of Object.keys(block.inputs)) {
             inputs[name] = this.descendInputOfBlock(block, name, true);
         }
-        const fields: Record<string, string> = {};
+        const fields: Record<string, string | number | boolean> = {};
         for (const name of Object.keys(block.fields)) {
             fields[name] = block.fields[name].value;
         }
@@ -1615,7 +1615,7 @@ class ScriptTreeGenerator {
             if (name.startsWith('SUBSTACK')) continue;
             inputs[name] = this.descendInputOfBlock(block, name, true);
         }
-        const fields: Record<string, string> = {};
+        const fields: Record<string, string | number | boolean> = {};
         for (const name of Object.keys(block.fields)) {
             fields[name] = block.fields[name].value;
         }
@@ -1656,7 +1656,7 @@ class ScriptTreeGenerator {
             }
         }
 
-        const fields: Record<string, string> = {};
+        const fields: Record<string, string | number | boolean> = {};
         for (const name of Object.keys(block.fields)) {
             fields[name] = block.fields[name].value;
         }

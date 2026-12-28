@@ -1,7 +1,7 @@
 import type Sprite = require('../sprites/sprite');
 type Kind = Variable['type'];
 type Variables = Record<string, Variable>;
-type Reference = {type: Kind; referencingField: {id?: string | null; value: string}};
+type Reference = {type: Kind; referencingField: {id?: string | null; value: string | number | boolean}};
 type References = Record<string, Reference[]>;
 type CommentChange = Partial<Pick<Comment, 'text' | 'x' | 'y' | 'width' | 'height' | 'minimized' | 'blockId'>>;
 const emptyDictionary = <T> (): Record<string, T> => {
@@ -423,7 +423,7 @@ class Target<R extends Target.Runtime = Target.Runtime> extends EventEmitter {
      * @param {number} height The height of the comment when it is full size
      * @param {boolean} minimized Whether the comment is minimized.
      */
-    createComment (id: string, blockId: string | null, text: string, x: number, y: number, width: number,
+    createComment (id: string, blockId: string | null, text: string, x: number | null, y: number | null, width: number,
         height: number, minimized: boolean) {
         if (!Object.prototype.hasOwnProperty.call(this.comments, id)) {
             const newComment = new Comment(id, text, x, y,
@@ -921,7 +921,7 @@ class Target<R extends Target.Runtime = Target.Runtime> extends EventEmitter {
         for (const varId in allReferences) {
             // We don't care about which var ref we get, they should all have the same var info
             const varRef = allReferences[varId][0];
-            const varName = varRef.referencingField.value;
+            const varName = String(varRef.referencingField.value);
             const varType = varRef.type;
             if (this.lookupVariableById(varId)) {
                 // Found a variable with the id in either the target or the stage,

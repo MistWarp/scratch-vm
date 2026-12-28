@@ -2,7 +2,7 @@ type Link = string | null | undefined;
 interface LinkedBlock {
     id: string;
     inputs: Record<string, {block: Link; shadow?: Link}>;
-    parent: Link;
+    parent?: Link;
     next: Link;
     obscuredHeadShadows?: Link[];
 }

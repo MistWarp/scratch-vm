@@ -53,7 +53,7 @@ interface Mutation extends ReturnType<typeof mutationAdapter> {
     proccode?: string; warp?: boolean | string; return?: boolean | string; itemcount?: string | number;
     argumentids?: string; argumentnames?: string; argumentdefaults?: string;
 }
-type Field = {id?: string | null; name: string; value: string; variableType?: string};
+type Field = {id?: string | null; name: string; value: string | number | boolean; variableType?: string};
 type Block = Blocks.Data;
 type Result = ReturnType<typeof compile>;
 type ParametersList = [string[], string[], unknown[]];
@@ -85,7 +85,7 @@ interface Runtime {
     requestBlocksUpdate (): void;
     monitorBlocks: Blocks;
     monitorBlockInfo: Record<string, {isSpriteSpecific?: boolean}>;
-    requestUpdateMonitor (change: {id: string; params: Record<string, string>}): void;
+    requestUpdateMonitor (change: {id: string; params: Record<string, Field['value']>}): void;
     requestHideMonitor (id: string): void;
     requestShowMonitor (id: string): boolean;
     requestAddMonitor (monitor: InstanceType<typeof MonitorRecord>): void;
@@ -1551,7 +1551,7 @@ class Blocks {
      * @return {!object} object of param key/values.
      */
     _getBlockParams (block: Block) {
-        const params: Record<string, string> = {};
+        const params: Record<string, Field['value']> = {};
         for (const key in block.fields) {
             params[key] = block.fields[key].value;
         }
@@ -1620,7 +1620,7 @@ declare namespace Blocks {
     type Context = Runtime;
     interface Data {
         id: string; opcode: string; inputs: Record<string, {name: string; block: string | null; shadow: string | null}>;
-        fields: Record<string, Field>; next: string | null; parent: string | null; topLevel: boolean; shadow: boolean;
+        fields: Record<string, Field>; next: string | null; parent?: string | null; topLevel?: boolean; shadow: boolean;
         comment?: string; x?: string | number; y?: string | number; mutation?: Mutation; booleanToggle?: boolean;
         obscuredHeadShadows?: (string | null)[];
         isMonitored?: boolean; targetId?: string | null;

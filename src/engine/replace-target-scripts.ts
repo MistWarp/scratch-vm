@@ -211,7 +211,7 @@ const validateBlockIntegrity = (blocks: Workspace, checkIds?: Iterable<string, u
             }
         }
         const seen = new Set<string>();
-        let cursor: string | null = id;
+        let cursor: string | null | undefined = id;
         let steps = 0;
         while (cursor !== null && typeof cursor !== 'undefined' && hasOwn(blocks, cursor)) {
             if (seen.has(cursor) || ++steps > limit) {

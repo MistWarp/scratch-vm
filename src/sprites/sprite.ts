@@ -18,7 +18,7 @@ declare namespace Sprite {
         textLayerAsset?: Costume['asset'];
         textLayerMD5?: string;
         broken?: Partial<Omit<Costume, 'broken'>>;
-        skinId?: number;
+        skinId?: number | null;
         size?: number[];
         bitmapResolution?: number;
         rotationCenterX?: number;
