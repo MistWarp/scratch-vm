@@ -40,7 +40,7 @@
     "pack:vm": "npm run emit:vm && node scripts/stage-package.mjs && npm pack ./dist/package --pack-destination dist",
     "build": "npm run emit:vm && webpack --progress --colors --bail",
     "docs": "jsdoc -c .jsdoc.json",
-    "i18n:src": "mkdirp translations/core && format-message extract --out-file translations/core/en.json src/extensions/**/index.js",
+    "i18n:src": "npm run emit:vm && mkdirp translations/core && format-message extract --out-file translations/core/en.json dist/src/extensions/**/index.js",
     "i18n:push": "tx-push-src scratch-editor extensions translations/core/en.json",
     "postinstall": "node scripts/install.cjs",
     "lint": "eslint .",
