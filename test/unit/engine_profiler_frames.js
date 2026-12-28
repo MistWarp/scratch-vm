@@ -19,3 +19,14 @@ test('profiler decodes nested records and preserves distinct arguments', () => {
     profiler.reportFrames();
     assert.equal(frames.length, 4);
 });
+
+test('missing and string profiler IDs do not prevent later reports', () => {
+    const ids = [];
+    const profiler = new Profiler(frame => ids.push(frame.id));
+    for (const id of [undefined, 'custom', 3]) {
+        profiler.records.push(Profiler.START, id, null, 1, Profiler.STOP, 2);
+        profiler.reportFrames();
+        assert.equal(profiler.records.length, 0);
+    }
+    assert.deepEqual(ids, [undefined, 'custom', 3]);
+});

@@ -25,10 +25,7 @@ let nextId = 0;
  */
 const profilerNames: Record<string, number> = {};
 
-const readNumber = (value: unknown): number => {
-    if (typeof value !== 'number') throw new Error('Unable to decode Profiler records.');
-    return value;
-};
+type ProfileId = number | string | undefined;
 
 /**
  * The START event identifier in Profiler records.
@@ -72,7 +69,7 @@ const performance = typeof window === 'object' ? window.performance : undefined;
  * A set of information about a frame of execution that was recorded.
  */
 class ProfilerFrame {
-    id: number;
+    id: ProfileId;
     totalTime: number;
     selfTime: number;
     arg: unknown;
@@ -209,7 +206,7 @@ class Profiler {
      * Runtime._step.
      * @param {?*} arg An arbitrary argument value to store with the frame.
      */
-    start (id: number, arg?: unknown) {
+    start (id: ProfileId, arg?: unknown) {
         this.records.push(START, id, arg, performance!.now());
     }
 
@@ -278,7 +275,8 @@ class Profiler {
 
                 // Store id, arg, totalTime, and initialize selfTime.
                 const frame = stack[depth++];
-                frame.id = readNumber(this.records[i + 1]);
+                const id = this.records[i + 1];
+                frame.id = typeof id === 'number' || typeof id === 'string' ? id : undefined;
                 frame.arg = this.records[i + 2];
                 // totalTime is first set as the time recorded by this START
                 // event. Once the STOP event is reached the stored start time
@@ -289,7 +287,7 @@ class Profiler {
                 // totalTime is used this way as a convenient member to store a
                 // value between the two events without needing additional
                 // members on the Frame or in a shadow map.
-                frame.totalTime = readNumber(this.records[i + 3]);
+                frame.totalTime = Number(this.records[i + 3]);
                 // selfTime is decremented until we reach the STOP event for
                 // this frame. totalTime will be added to it then to get the
                 // time difference.
@@ -297,7 +295,7 @@ class Profiler {
 
                 i += START_SIZE;
             } else if (this.records[i] === STOP) {
-                const now = readNumber(this.records[i + 1]);
+                const now = Number(this.records[i + 1]);
 
                 const frame = stack[--depth];
                 // totalTime is the difference between the start event time
