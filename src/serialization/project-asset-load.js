@@ -12,10 +12,8 @@ class ProjectAssetLoad {
         this.downloadCompleted = 0;
         this.preparationTotal = 0;
         this.preparationCompleted = 0;
+        this.downloadsFinished = false;
         this.started = false;
-        this.preparationBarrier = new Promise(resolve => {
-            this.resolvePreparationBarrier = resolve;
-        });
     }
 
     static key (assetType, assetId, dataFormat) {
@@ -48,11 +46,12 @@ class ProjectAssetLoad {
 
     prepareReference (assetPromise, prepare) {
         this.preparationTotal++;
-        return this.preparationBarrier
-            .then(() => prepare(assetPromise))
+        const start = () => prepare(assetPromise);
+        return assetPromise
+            .then(start, start)
             .finally(() => {
                 this.preparationCompleted++;
-                this._emit('prepare');
+                if (this.downloadsFinished) this._emit('prepare');
             });
     }
 
@@ -83,8 +82,8 @@ class ProjectAssetLoad {
         this._emit('download');
         Promise.all(this.downloadPromises.map(promise => promise.catch(() => null)))
             .then(() => {
+                this.downloadsFinished = true;
                 this._emit('prepare');
-                this.resolvePreparationBarrier();
             });
     }
 

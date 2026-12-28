@@ -127,7 +127,6 @@ for (const format of ['sb', 'sb2', 'sb3']) {
             [0, 4], // 2 unique files plus 2 reference preparations
             [1, 4],
             [2, 4],
-            [2, 4], // phase changes from downloading to preparation
             [3, 4],
             [4, 4]
         ] : [
