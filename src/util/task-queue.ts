@@ -1,9 +1,30 @@
-const Timer = require('../util/timer');
+import Timer = require('../util/timer');
 
 /**
  * This class uses the token bucket algorithm to control a queue of tasks.
  */
+interface PendingTask<T> {
+    cost: number;
+    promise: Promise<T>;
+    cancel (): void;
+    wrappedTask (): void;
+}
+
+interface QueueOptions {
+    startingTokens?: number;
+    maxTotalCost?: number;
+}
+
 class TaskQueue {
+    _maxTokens: number;
+    _refillRate: number;
+    _pendingTaskRecords: PendingTask<unknown>[];
+    _tokenCount: number;
+    _maxTotalCost: number;
+    _timer: Timer;
+    _timeout: ReturnType<Timer['setTimeout']> | null;
+    _lastUpdateTime: number;
+
     /**
      * Creates an instance of TaskQueue.
      * To allow bursts, set `maxTokens` to several times the average task cost.
@@ -17,14 +38,14 @@ class TaskQueue {
      * @property {number} maxTotalCost - reject a task if total queue cost would pass this limit (default: no limit).
      * @memberof TaskQueue
      */
-    constructor (maxTokens, refillRate, options = {}) {
+    constructor (maxTokens: number, refillRate: number, options: QueueOptions = {}) {
         this._maxTokens = maxTokens;
         this._refillRate = refillRate;
         this._pendingTaskRecords = [];
         this._tokenCount = Object.prototype.hasOwnProperty.call(options, 'startingTokens') ?
-            options.startingTokens : maxTokens;
+            options.startingTokens! : maxTokens;
         this._maxTotalCost = Object.prototype.hasOwnProperty.call(options, 'maxTotalCost') ?
-            options.maxTotalCost : Infinity;
+            options.maxTotalCost! : Infinity;
         this._timer = new Timer();
         this._timer.start();
         this._timeout = null;
@@ -51,17 +72,15 @@ class TaskQueue {
      * @returns {Promise} - a promise for the task's return value.
      * @memberof TaskQueue
      */
-    do (task, cost = 1) {
+    do<T> (task: () => T | PromiseLike<T>, cost = 1): Promise<T> {
         if (this._maxTotalCost < Infinity) {
             const currentTotalCost = this._pendingTaskRecords.reduce((t, r) => t + r.cost, 0);
             if (currentTotalCost + cost > this._maxTotalCost) {
                 return Promise.reject(new Error('Maximum total cost exceeded'));
             }
         }
-        const newRecord = {
-            cost
-        };
-        newRecord.promise = new Promise((resolve, reject) => {
+        const newRecord = {cost} as PendingTask<T>;
+        newRecord.promise = new Promise<T>((resolve, reject) => {
             newRecord.cancel = () => {
                 reject(new Error('Task canceled'));
             };
@@ -92,7 +111,7 @@ class TaskQueue {
      * @returns {boolean} - true if the task was found, or false otherwise.
      * @memberof TaskQueue
      */
-    cancel (taskPromise) {
+    cancel (taskPromise: Promise<unknown>) {
         const taskIndex = this._pendingTaskRecords.findIndex(r => r.promise === taskPromise);
         if (taskIndex !== -1) {
             const [taskRecord] = this._pendingTaskRecords.splice(taskIndex, 1);
@@ -129,7 +148,7 @@ class TaskQueue {
      * @returns {boolean} true if we had enough tokens; false otherwise.
      * @memberof TaskQueue
      */
-    _refillAndSpend (cost) {
+    _refillAndSpend (cost: number) {
         this._refill();
         return this._spend(cost);
     }
@@ -157,7 +176,7 @@ class TaskQueue {
      * @returns {boolean} true if we had enough tokens; false otherwise.
      * @memberof TaskQueue
      */
-    _spend (cost) {
+    _spend (cost: number) {
         if (cost <= this._tokenCount) {
             this._tokenCount -= cost;
             return true;
@@ -200,4 +219,4 @@ class TaskQueue {
     }
 }
 
-module.exports = TaskQueue;
+export = TaskQueue;

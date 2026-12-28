@@ -7,13 +7,13 @@
  * unreliable browser APIs.
  */
 
-const Base64Util = require('./base64-util');
+import Base64Util = require('./base64-util');
 
 /**
  * @param {string} url
  * @returns {Response|null}
  */
-const staticFetch = url => {
+const staticFetch = (url: string) => {
     try {
         const simpleDataUrlMatch = url.match(/^data:([/-\w\d]*);base64,/i);
         if (simpleDataUrlMatch) {
@@ -23,7 +23,7 @@ const staticFetch = url => {
             return new Response(decoded, {
                 headers: {
                     'content-type': contentType,
-                    'content-length': decoded.byteLength
+                    'content-length': String(decoded.byteLength)
                 }
             });
         }
@@ -33,4 +33,4 @@ const staticFetch = url => {
     return null;
 };
 
-module.exports = staticFetch;
+export = staticFetch;

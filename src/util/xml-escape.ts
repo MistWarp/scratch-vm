@@ -1,4 +1,4 @@
-const log = require('./log');
+import log = require('./log');
 
 const UNSAFE_RE = /[<>&'"]/;
 
@@ -10,7 +10,7 @@ const UNSAFE_RE = /[<>&'"]/;
  * @param {!string | !Array.<string>} unsafe Unsafe string.
  * @return {string} XML-escaped string, for use within an XML tag.
  */
-const xmlEscape = function (unsafe) {
+const xmlEscape = function (unsafe: string | readonly string[]) {
     if (typeof unsafe !== 'string') {
         // This happens when we have hacked blocks from 2.0
         // See #1030
@@ -28,8 +28,9 @@ const xmlEscape = function (unsafe) {
         case '&': return '&amp;';
         case '\'': return '&apos;';
         case '"': return '&quot;';
+        default: return c;
         }
     });
 };
 
-module.exports = xmlEscape;
+export = xmlEscape;

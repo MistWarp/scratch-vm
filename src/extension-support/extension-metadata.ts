@@ -62,3 +62,46 @@
  * @property {*} value - the value of the block argument when this menu item is selected.
  * @property {string} text - the human-readable label of this menu item in the menu.
  */
+
+import type ArgumentType = require('./argument-type');
+import type BlockType = require('./block-type');
+import type ReporterScope = require('./reporter-scope');
+
+type ValueOf<T> = T[keyof T];
+
+export interface ExtensionMetadata {
+    id: string;
+    name?: string;
+    blockIconURI?: string;
+    menuIconURI?: string;
+    docsURI?: string;
+    blocks: (ExtensionBlockMetadata | string)[];
+    menus?: Record<string, ExtensionMenuMetadata>;
+}
+
+export interface ExtensionBlockMetadata {
+    opcode: string;
+    func?: string;
+    blockType: ValueOf<typeof BlockType>;
+    text: string;
+    hideFromPalette?: boolean;
+    isTerminal?: boolean;
+    disableMonitor?: boolean;
+    reporterScope?: ValueOf<typeof ReporterScope>;
+    isEdgeActivated?: boolean;
+    shouldRestartExistingThreads?: boolean;
+    branchCount?: number;
+    arguments?: Record<string, ExtensionArgumentMetadata>;
+}
+
+export interface ExtensionArgumentMetadata {
+    type: ValueOf<typeof ArgumentType>;
+    defaultValue?: unknown;
+    menu?: string;
+}
+
+export type ExtensionMenuItems = (string | {value: unknown; text: string})[];
+export type ExtensionMenuMetadata = string | ExtensionMenuItems | {
+    items: string | ExtensionMenuItems;
+    acceptReporters?: boolean;
+};

@@ -1,4 +1,25 @@
+type RequestId = string | number;
+interface Request {
+    jsonrpc: '2.0';
+    id?: RequestId | null;
+    method: string;
+    params?: unknown;
+}
+interface Response {
+    jsonrpc: '2.0';
+    id: RequestId;
+    error?: unknown;
+    result?: unknown;
+}
+interface Pending {
+    resolve (value: unknown): void;
+    reject (reason: unknown): void;
+}
+
 class JSONRPC {
+    _requestID: number;
+    _openRequests: Record<RequestId, Pending>;
+
     constructor () {
         this._requestID = 0;
         this._openRequests = {};
@@ -10,10 +31,10 @@ class JSONRPC {
      * @param {object} params - the parameters to pass to the remote method.
      * @returns {Promise} - a promise for the result of the call.
      */
-    sendRemoteRequest (method, params) {
+    sendRemoteRequest (method: string, params?: unknown) {
         const requestID = this._requestID++;
 
-        const promise = new Promise((resolve, reject) => {
+        const promise = new Promise<unknown>((resolve, reject) => {
             this._openRequests[requestID] = {resolve, reject};
         });
 
@@ -27,7 +48,7 @@ class JSONRPC {
      * @param {string} method - the remote method to call.
      * @param {object} params - the parameters to pass to the remote method.
      */
-    sendRemoteNotification (method, params) {
+    sendRemoteNotification (method: string, params?: unknown) {
         this._sendRequest(method, params);
     }
 
@@ -36,16 +57,16 @@ class JSONRPC {
      * @param {string} method - the method requested by the remote caller.
      * @param {object} params - the parameters sent with the remote caller's request.
      */
-    didReceiveCall (/* method , params */) {
+    didReceiveCall (..._args: [method: string, params?: unknown]): unknown {
         throw new Error('Must override didReceiveCall');
     }
 
-    _sendMessage (/* jsonMessageObject */) {
+    _sendMessage (..._args: [message: Request | Response]): void {
         throw new Error('Must override _sendMessage');
     }
 
-    _sendRequest (method, params, id) {
-        const request = {
+    _sendRequest (method: string, params: unknown, id?: RequestId | null) {
+        const request: Request = {
             jsonrpc: '2.0',
             method,
             params
@@ -58,19 +79,19 @@ class JSONRPC {
         this._sendMessage(request);
     }
 
-    _handleMessage (json) {
+    _handleMessage (json: Request | Response) {
         if (json.jsonrpc !== '2.0') {
             throw new Error(`Bad or missing JSON-RPC version in message: ${json}`);
         }
         if (Object.prototype.hasOwnProperty.call(json, 'method')) {
-            this._handleRequest(json);
+            this._handleRequest(json as Request);
         } else {
-            this._handleResponse(json);
+            this._handleResponse(json as Response);
         }
     }
 
-    _sendResponse (id, result, error) {
-        const response = {
+    _sendResponse (id: RequestId, result: unknown, error?: unknown) {
+        const response: Response = {
             jsonrpc: '2.0',
             id
         };
@@ -82,7 +103,7 @@ class JSONRPC {
         this._sendMessage(response);
     }
 
-    _handleResponse (json) {
+    _handleResponse (json: Response) {
         const {result, error, id} = json;
         const openRequest = this._openRequests[id];
         delete this._openRequests[id];
@@ -95,7 +116,7 @@ class JSONRPC {
         }
     }
 
-    _handleRequest (json) {
+    _handleRequest (json: Request) {
         const {method, params, id} = json;
         const rawResult = this.didReceiveCall(method, params);
         if (id !== null && typeof id !== 'undefined') {
@@ -111,4 +132,4 @@ class JSONRPC {
     }
 }
 
-module.exports = JSONRPC;
+export = JSONRPC;

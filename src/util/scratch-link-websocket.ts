@@ -12,7 +12,14 @@
  * - isOpen()
  */
 class ScratchLinkWebSocket {
-    constructor (type) {
+    _type: string;
+    _onOpen: WebSocket['onopen'];
+    _onClose: WebSocket['onclose'];
+    _onError: WebSocket['onerror'];
+    _handleMessage: ((message: unknown) => void) | null;
+    _ws: WebSocket | null;
+
+    constructor (type: string) {
         this._type = type;
         this._onOpen = null;
         this._onClose = null;
@@ -44,7 +51,7 @@ class ScratchLinkWebSocket {
         // those who need the fallback.
         // If both connections fail we should report only one error.
 
-        const setSocket = (socketToUse, socketToClose) => {
+        const setSocket = (socketToUse: WebSocket, socketToClose: WebSocket) => {
             socketToClose.onopen = socketToClose.onerror = null;
             socketToClose.close();
 
@@ -61,27 +68,27 @@ class ScratchLinkWebSocket {
         const connectTimeout = setTimeout(() => {
             // neither socket succeeded before the timeout
             setSocket(ws, wss);
-            this._ws.onerror(new Event('timeout'));
+            this._ws!.onerror!(new Event('timeout'));
         }, 15 * 1000);
         ws.onopen = openEvent => {
             clearTimeout(connectTimeout);
             setSocket(ws, wss);
-            this._ws.onopen(openEvent);
+            this._ws!.onopen!(openEvent);
         };
         wss.onopen = openEvent => {
             clearTimeout(connectTimeout);
             setSocket(wss, ws);
-            this._ws.onopen(openEvent);
+            this._ws!.onopen!(openEvent);
         };
 
-        let wsError;
-        let wssError;
+        let wsError: Event | undefined;
+        let wssError: Event | undefined;
         const errorHandler = () => {
             // if only one has received an error, we haven't overall failed yet
             if (wsError && wssError) {
                 clearTimeout(connectTimeout);
                 setSocket(ws, wss);
-                this._ws.onerror(wsError);
+                this._ws!.onerror!(wsError);
             }
         };
         ws.onerror = errorEvent => {
@@ -95,28 +102,28 @@ class ScratchLinkWebSocket {
     }
 
     close () {
-        this._ws.close();
+        this._ws!.close();
         this._ws = null;
     }
 
-    sendMessage (message) {
+    sendMessage (message: unknown) {
         const messageText = JSON.stringify(message);
-        this._ws.send(messageText);
+        this._ws!.send(messageText);
     }
 
-    setOnOpen (fn) {
+    setOnOpen (fn: WebSocket['onopen']) {
         this._onOpen = fn;
     }
 
-    setOnClose (fn) {
+    setOnClose (fn: WebSocket['onclose']) {
         this._onClose = fn;
     }
 
-    setOnError (fn) {
+    setOnError (fn: WebSocket['onerror']) {
         this._onError = fn;
     }
 
-    setHandleMessage (fn) {
+    setHandleMessage (fn: (message: unknown) => void) {
         this._handleMessage = fn;
     }
 
@@ -124,10 +131,10 @@ class ScratchLinkWebSocket {
         return this._ws && this._ws.readyState === this._ws.OPEN;
     }
 
-    _onMessage (e) {
+    _onMessage (e: MessageEvent<string>) {
         const json = JSON.parse(e.data);
-        this._handleMessage(json);
+        this._handleMessage!(json);
     }
 }
 
-module.exports = ScratchLinkWebSocket;
+export = ScratchLinkWebSocket;

@@ -1,3 +1,5 @@
+declare const global: Pick<typeof globalThis, 'fetch'>;
+
 /**
  * @callback FetchFunction
  * @param {RequestInfo|URL} input
@@ -16,7 +18,7 @@ let myFetch = global.fetch;
  * If there is no global `fetch`, then `fetchWithTimeout` will fail unless provided with an alternative.
  * @param {FetchFunction} newFetch The new `fetch` function to use within fetchWithTimeout.
  */
-const setFetch = newFetch => {
+const setFetch = (newFetch: typeof fetch) => {
     myFetch = newFetch;
 };
 
@@ -27,8 +29,8 @@ const setFetch = newFetch => {
  * @param {number} timeout The amount of time before the request is canceled, in milliseconds
  * @returns {Promise<Response>} The response from the server.
  */
-const fetchWithTimeout = (resource, init, timeout) => {
-    let timeoutID = null;
+const fetchWithTimeout = (resource: RequestInfo | URL, init: RequestInit | null | undefined, timeout: number) => {
+    let timeoutID: ReturnType<typeof setTimeout> | undefined;
     // Not supported in Safari <11
     const controller = window.AbortController ? new window.AbortController() : null;
     const signal = controller ? controller.signal : null;
@@ -41,7 +43,7 @@ const fetchWithTimeout = (resource, init, timeout) => {
             clearTimeout(timeoutID);
             throw error;
         }),
-        new Promise((resolve, reject) => {
+        new Promise<never>((resolve, reject) => {
             timeoutID = setTimeout(() => {
                 if (controller) controller.abort();
                 reject(new Error(`Fetch timed out after ${timeout} ms`));
@@ -50,7 +52,7 @@ const fetchWithTimeout = (resource, init, timeout) => {
     ]);
 };
 
-module.exports = {
+export = {
     fetchWithTimeout,
     setFetch
 };

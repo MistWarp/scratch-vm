@@ -1,7 +1,12 @@
-const Timer = require('../util/timer');
+import Timer = require('../util/timer');
 
 class Clock {
-    constructor (runtime) {
+    _projectTimer: Timer;
+    _pausedTime: number | null;
+    _paused: boolean;
+    runtime: {currentMSecs: number};
+
+    constructor (runtime: {currentMSecs: number}) {
         this._projectTimer = new Timer({now: () => runtime.currentMSecs});
         this._projectTimer.start();
         this._pausedTime = null;
@@ -15,7 +20,7 @@ class Clock {
 
     projectTimer () {
         if (this._paused) {
-            return this._pausedTime / 1000;
+            return this._pausedTime! / 1000;
         }
         return this._projectTimer.timeElapsed() / 1000;
     }
@@ -27,7 +32,7 @@ class Clock {
 
     resume () {
         this._paused = false;
-        const dt = this._projectTimer.timeElapsed() - this._pausedTime;
+        const dt = this._projectTimer.timeElapsed() - this._pausedTime!;
         this._projectTimer.startTime += dt;
     }
 
@@ -36,4 +41,4 @@ class Clock {
     }
 }
 
-module.exports = Clock;
+export = Clock;

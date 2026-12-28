@@ -1,24 +1,24 @@
-const log = require('./log');
+import log = require('./log');
 
-const needsReplacer = value => {
+const needsReplacer = (value: unknown): boolean => {
     if (typeof value === 'number') return !Number.isFinite(value);
     if (typeof value !== 'object' || value === null) return false;
-    if (typeof value.toJSON === 'function') return true;
+    if (typeof (value as {toJSON?: unknown}).toJSON === 'function') return true;
     if (Array.isArray(value)) return value.some(needsReplacer);
     for (const key of Object.keys(value)) {
-        if (needsReplacer(value[key])) return true;
+        if (needsReplacer((value as Record<string, unknown>)[key])) return true;
     }
     return false;
 };
 
 class StringUtil {
-    static withoutTrailingDigits (s) {
+    static withoutTrailingDigits (s: string) {
         let i = s.length - 1;
         while ((i >= 0) && ('0123456789'.indexOf(s.charAt(i)) > -1)) i--;
         return s.slice(0, i + 1);
     }
 
-    static unusedName (name, existingNames) {
+    static unusedName (name: string, existingNames: readonly string[]) {
         if (existingNames.indexOf(name) < 0) return name;
         name = StringUtil.withoutTrailingDigits(name);
         let i = 2;
@@ -31,8 +31,8 @@ class StringUtil {
      * @param {string[]} existingNames
      * @returns {string}
      */
-    static caseInsensitiveUnusedName (name, existingNames) {
-        const exists = needle => existingNames.some(i => i.toLowerCase() === needle.toLowerCase());
+    static caseInsensitiveUnusedName (name: string, existingNames: readonly string[]) {
+        const exists = (needle: string) => existingNames.some(i => i.toLowerCase() === needle.toLowerCase());
         if (!exists(name)) return name;
         name = StringUtil.withoutTrailingDigits(name);
         let i = 2;
@@ -55,7 +55,7 @@ class StringUtil {
      * // returns ['foo', '']
      * splitFirst('foo.', '.');
      */
-    static splitFirst (text, separator) {
+    static splitFirst (text: string, separator: string): [string, string | null] {
         const index = text.indexOf(separator);
         if (index >= 0) {
             return [text.substring(0, index), text.substring(index + 1)];
@@ -75,9 +75,9 @@ class StringUtil {
      * @param {!object} obj - The object to serialize
      * @return {!string} The JSON.stringified string with Infinity/NaN replaced with 0
      */
-    static stringify (obj) {
+    static stringify (obj: unknown): string | undefined {
         if (!needsReplacer(obj)) return JSON.stringify(obj);
-        return JSON.stringify(obj, (_key, value) => {
+        return JSON.stringify(obj, (_key: string, value: unknown) => {
             if (typeof value === 'number' &&
                (value === Infinity || value === -Infinity || isNaN(value))){
                 return 0;
@@ -94,7 +94,7 @@ class StringUtil {
      * In some cases this argument may be an array (e.g. hacked inputs from 2.0)
      * @return {string} String with control characters replaced.
      */
-    static replaceUnsafeChars (unsafe) {
+    static replaceUnsafeChars (unsafe: string | readonly string[]) {
         if (typeof unsafe !== 'string') {
             if (Array.isArray(unsafe)) {
                 // This happens when we have hacked blocks from 2.0
@@ -112,9 +112,10 @@ class StringUtil {
             case '&': return 'amp';
             case '\'': return 'apos';
             case '"': return 'quot';
+            default: return c;
             }
         });
     }
 }
 
-module.exports = StringUtil;
+export = StringUtil;

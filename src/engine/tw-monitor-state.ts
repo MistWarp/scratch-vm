@@ -2,9 +2,22 @@
  * @typedef {import('./monitor-record')} MonitorRecord
  */
 
-const MonitorRecord = require('./monitor-record');
+import MonitorRecord = require('./monitor-record');
+
+interface OrderedMonitors extends Iterable<[string, MonitorRecord]> {
+    readonly size: number;
+    get (id: string): MonitorRecord | undefined;
+    has (id: string): boolean;
+    toJS (): Record<string, MonitorRecord>;
+}
+declare function require (name: 'immutable'): {
+    OrderedMap (entries: ReadonlyMap<string, MonitorRecord>): OrderedMonitors;
+};
 
 class MonitorState {
+    map: Map<string, MonitorRecord>;
+    dirty: boolean;
+
     constructor () {
         /**
          * @type {Map<string, MonitorRecord>}
@@ -22,7 +35,7 @@ class MonitorState {
      * @param {string} id
      * @returns {MonitorRecord|null}
      */
-    get (id) {
+    get (id: string) {
         return this.map.get(id);
     }
 
@@ -30,7 +43,7 @@ class MonitorState {
      * @param {string} id
      * @returns {boolean}
      */
-    has (id) {
+    has (id: string) {
         return this.map.has(id);
     }
 
@@ -39,10 +52,10 @@ class MonitorState {
      * @param {string} id
      * @param {MonitorRecord.JSDelta} delta
      */
-    set (id, delta) {
+    set (id: string, delta: ConstructorParameters<typeof MonitorRecord>[0]) {
         if (this.map.has(id)) {
             const oldRecord = this.map.get(id);
-            if (oldRecord.merge(delta)) {
+            if (oldRecord!.merge(delta)) {
                 this.dirty = true;
             }
         } else {
@@ -54,7 +67,7 @@ class MonitorState {
     /**
      * @param {string} id
      */
-    delete (id) {
+    delete (id: string) {
         if (this.map.has(id)) {
             this.map.delete(id);
             this.dirty = true;
@@ -65,10 +78,10 @@ class MonitorState {
      * Removes monitors that do not satisfy callback.
      * @param {(record: MonitorRecord) => boolean} callback Returns true to keep.
      */
-    filter (callback) {
+    filter (callback: (record: MonitorRecord) => boolean) {
         for (const id of Array.from(this.map.keys())) {
             const record = this.map.get(id);
-            if (!callback(record)) {
+            if (!callback(record!)) {
                 this.map.delete(id);
                 this.dirty = true;
             }
@@ -121,4 +134,4 @@ class MonitorState {
     }
 }
 
-module.exports = MonitorState;
+export = MonitorState;

@@ -9,7 +9,7 @@
 // TODO this function should eventually be the single place where all monitor
 // IDs are obtained given an opcode for the reporter block and the list of
 // selected parameters.
-const getMonitorIdForBlockWithArgs = function (id, fields) {
+const getMonitorIdForBlockWithArgs = function (id: string, fields: Record<string, {value: string}>) {
     let fieldString = '';
     for (const fieldKey in fields) {
         let fieldValue = fields[fieldKey].value;
@@ -30,4 +30,4 @@ const getMonitorIdForBlockWithArgs = function (id, fields) {
     return `${id}${fieldString}`;
 };
 
-module.exports = getMonitorIdForBlockWithArgs;
+export = getMonitorIdForBlockWithArgs;

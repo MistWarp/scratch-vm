@@ -1,5 +1,21 @@
-const {readZipEntryOnce} = require('../serialization/read-zip-entry');
-const StringUtil = require('./string-util');
+import zipReader = require('../serialization/read-zip-entry');
+const {readZipEntryOnce} = zipReader;
+import StringUtil = require('./string-util');
+
+type ZipEntry = Parameters<typeof zipReader.readZipEntryOnce>[0];
+
+interface Archive {
+    file (path: string): ZipEntry | null;
+    file (pattern: RegExp): ZipEntry[];
+}
+
+interface AssetRuntime<Kind, Asset> {
+    wrapAssetRequest (load: () => Promise<Asset>): Promise<Asset>;
+    storage: {
+        createAsset (type: Kind, ext: string, data: Uint8Array, id: null, generateId: true): Asset;
+        load (type: Kind, id: string, ext: string): Promise<Asset>;
+    };
+}
 
 class AssetUtil {
     /**
@@ -9,10 +25,11 @@ class AssetUtil {
      * @param {string} md5ext full md5 with file extension
      * @returns {Promise<Storage.Asset>} scratch-storage asset object
      */
-    static getByMd5ext (runtime, zip, assetType, md5ext) {
+    static getByMd5ext<Kind, Asset> (runtime: AssetRuntime<Kind, Asset>, zip: Archive | null,
+        assetType: Kind, md5ext: string) {
         const idParts = StringUtil.splitFirst(md5ext, '.');
         const md5 = idParts[0];
-        const ext = idParts[1].toLowerCase();
+        const ext = idParts[1]!.toLowerCase();
 
         if (zip) {
             // Search the root of the zip
@@ -40,4 +57,4 @@ class AssetUtil {
     }
 }
 
-module.exports = AssetUtil;
+export = AssetUtil;

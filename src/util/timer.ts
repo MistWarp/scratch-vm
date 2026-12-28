@@ -12,7 +12,16 @@
  * to do some measurement yourself.
  */
 
+interface TimeSource {
+    now (): number;
+}
+
+declare const global: Pick<typeof globalThis, 'setTimeout' | 'clearTimeout'>;
+
 class Timer {
+    startTime: number;
+    nowObj: TimeSource;
+
     constructor (nowObj = Timer.nowObj) {
         /**
          * Used to store the start time of a timer action.
@@ -51,10 +60,10 @@ class Timer {
     /**
      * Use this object to route all time functions through single access points.
      */
-    static get nowObj () {
+    static get nowObj (): TimeSource {
         if (Timer.USE_PERFORMANCE && typeof self !== 'undefined' && self.performance && 'now' in self.performance) {
             return self.performance;
-        } else if (Date.now) {
+        } else if ((Date as Partial<DateConstructor>).now) {
             return Date;
         }
         return Timer.legacyDateCode;
@@ -86,7 +95,7 @@ class Timer {
      * @param {number} timeout - number of milliseconds to delay before calling the handler
      * @returns {number} - the ID of the new timeout
      */
-    setTimeout (handler, timeout) {
+    setTimeout (handler: () => void, timeout: number) {
         return global.setTimeout(handler, timeout);
     }
 
@@ -95,9 +104,9 @@ class Timer {
      * @param {number} timeoutId - the ID returned by `setTimeout()`
      * @memberof Timer
      */
-    clearTimeout (timeoutId) {
+    clearTimeout (timeoutId: ReturnType<typeof global.setTimeout>) {
         global.clearTimeout(timeoutId);
     }
 }
 
-module.exports = Timer;
+export = Timer;

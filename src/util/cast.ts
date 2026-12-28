@@ -1,4 +1,4 @@
-const Color = require('../util/color');
+import Color = require('../util/color');
 
 /**
  * @fileoverview
@@ -16,7 +16,7 @@ const Color = require('../util/color');
  * @param {*} val A value that evaluates to 0 in JS string-to-number conversation such as empty string, 0, or tab.
  * @returns {boolean} True if the value should not be treated as the number zero.
  */
-const isNotActuallyZero = val => {
+const isNotActuallyZero = (val: unknown) => {
     if (typeof val !== 'string') return false;
     for (let i = 0; i < val.length; i++) {
         const code = val.charCodeAt(i);
@@ -44,7 +44,7 @@ class Cast {
      * @param {*} value Value to cast to number.
      * @return {number} The Scratch-casted number value.
      */
-    static toNumber (value) {
+    static toNumber (value: unknown) {
         // If value is already a number we don't need to coerce it with
         // Number().
         if (typeof value === 'number') {
@@ -71,7 +71,7 @@ class Cast {
      * @param {*} value Value to cast to boolean.
      * @return {boolean} The Scratch-casted boolean value.
      */
-    static toBoolean (value) {
+    static toBoolean (value: unknown) {
         // Already a boolean?
         if (typeof value === 'boolean') {
             return value;
@@ -95,7 +95,7 @@ class Cast {
      * @param {*} value Value to cast to string.
      * @return {string} The Scratch-casted string value.
      */
-    static toString (value) {
+    static toString (value: unknown) {
         return String(value);
     }
 
@@ -104,7 +104,7 @@ class Cast {
      * @param {*} value Value to convert to RGB color array.
      * @return {Array.<number>} [r,g,b], values between 0-255.
      */
-    static toRgbColorList (value) {
+    static toRgbColorList (value: unknown) {
         const color = Cast.toRgbColorObject(value);
         return [color.r, color.g, color.b];
     }
@@ -114,8 +114,8 @@ class Cast {
      * @param {*} value Value to convert to RGB color object.
      * @return {RGBOject} [r,g,b], values between 0-255.
      */
-    static toRgbColorObject (value) {
-        let color;
+    static toRgbColorObject (value: unknown) {
+        let color: {r: number; g: number; b: number; a?: number} | null;
         if (typeof value === 'string' && value.substring(0, 1) === '#') {
             color = Color.hexToRgb(value);
 
@@ -132,7 +132,7 @@ class Cast {
      * @param {*} val value to check.
      * @return {boolean} True if the argument is all white spaces or null / empty.
      */
-    static isWhiteSpace (val) {
+    static isWhiteSpace (val: unknown) {
         return val === null || (typeof val === 'string' && val.trim().length === 0);
     }
 
@@ -143,7 +143,7 @@ class Cast {
      * @param {*} v2 Second value to compare.
      * @returns {number} Negative number if v1 < v2; 0 if equal; positive otherwise.
      */
-    static compare (v1, v2) {
+    static compare (v1: unknown, v2: unknown) {
         let n1 = Number(v1);
         let n2 = Number(v2);
         if (n1 === 0 && isNotActuallyZero(v1)) {
@@ -179,7 +179,7 @@ class Cast {
      * @param {*} val Value to check.
      * @return {boolean} True if number looks like an integer.
      */
-    static isInt (val) {
+    static isInt (val: unknown) {
         // Values that are already numbers.
         if (typeof val === 'number') {
             if (isNaN(val)) { // NaN is considered an integer.
@@ -197,11 +197,11 @@ class Cast {
         return false;
     }
 
-    static get LIST_INVALID () {
+    static get LIST_INVALID (): 'INVALID' {
         return 'INVALID';
     }
 
-    static get LIST_ALL () {
+    static get LIST_ALL (): 'ALL' {
         return 'ALL';
     }
 
@@ -215,7 +215,7 @@ class Cast {
      * @param {boolean} acceptAll Whether it should accept "all" or not.
      * @return {(number|string)} 1-based index for list, LIST_ALL, or LIST_INVALID.
      */
-    static toListIndex (index, length, acceptAll) {
+    static toListIndex (index: unknown, length: number, acceptAll: boolean) {
         if (typeof index !== 'number') {
             if (index === 'all') {
                 return acceptAll ? Cast.LIST_ALL : Cast.LIST_INVALID;
@@ -232,12 +232,12 @@ class Cast {
                 return Cast.LIST_INVALID;
             }
         }
-        index = Math.floor(Cast.toNumber(index));
-        if (index < 1 || index > length) {
+        const numericIndex = Math.floor(Cast.toNumber(index));
+        if (numericIndex < 1 || numericIndex > length) {
             return Cast.LIST_INVALID;
         }
-        return index;
+        return numericIndex;
     }
 }
 
-module.exports = Cast;
+export = Cast;

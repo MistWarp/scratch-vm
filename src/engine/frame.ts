@@ -4,10 +4,19 @@
  * in the block workspace.
  */
 
-const uid = require('../util/uid');
-const xmlEscape = require('../util/xml-escape');
+import uid = require('../util/uid');
+import xmlEscape = require('../util/xml-escape');
 
 class Frame {
+    id: string;
+    title: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    collapsed: boolean;
+    blocks: string[];
+
     /**
      * @param {string} id Id of the frame.
      * @param {string} title Text shown in the frame's title bar.
@@ -22,7 +31,8 @@ class Frame {
      *     from their positions and has to remember them. Empty unless collapsed.
      * @constructor
      */
-    constructor (id, title, x, y, width, height, collapsed, blocks) {
+    constructor (id: string | null, title: string, x: number, y: number, width: number, height: number,
+        collapsed?: boolean, blocks?: string[]) {
         this.id = id || uid();
         this.title = typeof title === 'string' ? title : '';
         this.x = x;
@@ -58,4 +68,4 @@ class Frame {
     }
 }
 
-module.exports = Frame;
+export = Frame;

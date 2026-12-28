@@ -1,9 +1,22 @@
-const readZipEntry = function (entry, maxBytes) {
+interface ZipEntry {
+    name: string;
+    _data?: {uncompressedSize?: number};
+    async (type: 'uint8array'): Promise<Uint8Array>;
+    internalStream (type: 'uint8array'): {
+        on (event: 'data', handler: (chunk: Uint8Array) => void): void;
+        on (event: 'error', handler: (error: unknown) => void): void;
+        on (event: 'end', handler: () => void): void;
+        pause (): void;
+        resume (): void;
+    };
+}
+
+const readZipEntry = function (entry: ZipEntry, maxBytes?: number) {
     const stated = entry._data && entry._data.uncompressedSize;
     const limit = typeof maxBytes === 'number' ? maxBytes : stated;
     if (typeof limit !== 'number') return entry.async('uint8array');
-    return new Promise((resolve, reject) => {
-        const chunks = [];
+    return new Promise<Uint8Array>((resolve, reject) => {
+        const chunks: Uint8Array[] = [];
         let size = 0;
         const stream = entry.internalStream('uint8array');
         stream.on('data', chunk => {
@@ -30,9 +43,9 @@ const readZipEntry = function (entry, maxBytes) {
     });
 };
 
-const readFiles = new WeakMap();
+const readFiles = new WeakMap<ZipEntry, Promise<Uint8Array>>();
 
-const readZipEntryOnce = function (entry) {
+const readZipEntryOnce = function (entry: ZipEntry) {
     let bytes = readFiles.get(entry);
     if (!bytes) {
         bytes = readZipEntry(entry);
@@ -42,4 +55,4 @@ const readZipEntryOnce = function (entry) {
     return bytes;
 };
 
-module.exports = {readZipEntry, readZipEntryOnce};
+export = {readZipEntry, readZipEntryOnce};

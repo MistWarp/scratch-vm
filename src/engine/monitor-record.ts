@@ -2,7 +2,7 @@
  * @param {unknown} obj
  * @returns {boolean}
  */
-const defined = obj => typeof obj !== 'undefined' && obj !== null;
+const defined = <T> (obj: T): obj is NonNullable<T> => typeof obj !== 'undefined' && obj !== null;
 
 /**
  * @typedef JSDelta Delta object using regular JS object.
@@ -35,11 +35,34 @@ const defined = obj => typeof obj !== 'undefined' && obj !== null;
 /**
  * @implements {JSDelta}
  */
+interface Fields {
+    id: string | null;
+    spriteName: string | null;
+    targetId: string | null;
+    opcode: string | null;
+    value: unknown;
+    params: unknown;
+    mode: string;
+    sliderMin: number;
+    sliderMax: number;
+    isDiscrete: boolean;
+    x: number | null;
+    y: number | null;
+    width: number;
+    height: number;
+    visible: boolean;
+}
+type Delta = {[Key in keyof Fields]?: Fields[Key] | null};
+type ExternalDelta = Delta | {toJS (): Delta} | Map<string, unknown>;
+
+interface MonitorRecord extends Fields {}
 class MonitorRecord {
+    static externalDeltaToJS: (obj: ExternalDelta) => Delta;
+
     /**
      * @param {JSDelta} delta
      */
-    constructor (delta) {
+    constructor (delta: Delta) {
         /**
          * Block ID
          */
@@ -76,7 +99,7 @@ class MonitorRecord {
      * Exists for compatibility with code expecting an immutable.js Map
      * @param {string} property
      */
-    get (property) {
+    get (property: string) {
         switch (property) {
         case 'id': return this.id;
         case 'spriteName': return this.spriteName;
@@ -101,7 +124,7 @@ class MonitorRecord {
      * @param {JSDelta} delta
      * @returns {boolean} true if modified
      */
-    merge (delta) {
+    merge (delta: Delta) {
         let didChange = false;
 
         if (defined(delta.id) && !Object.is(this.id, delta.id)) {
@@ -189,14 +212,14 @@ class MonitorRecord {
  * @returns {JSDelta}
  */
 MonitorRecord.externalDeltaToJS = obj => {
-    if (typeof obj.toJS === 'function') {
-        return obj.toJS();
+    if (typeof (obj as {toJS?: unknown}).toJS === 'function') {
+        return (obj as {toJS (): Delta}).toJS();
     }
     // Nothing in Scratch would pass a JS map into this, but some weird extensions do.
     if (obj instanceof Map) {
         return Object.fromEntries(Array.from(obj.entries()));
     }
-    return obj;
+    return obj as Delta;
 };
 
-module.exports = MonitorRecord;
+export = MonitorRecord;

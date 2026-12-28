@@ -1,4 +1,4 @@
-const Timer = require('../util/timer');
+import Timer = require('../util/timer');
 
 class RateLimiter {
     /**
@@ -9,7 +9,13 @@ class RateLimiter {
      * @param {number} maxRate the maximum number of sends allowed per second
      * @constructor
      */
-    constructor (maxRate) {
+    _maxTokens: number;
+    _refillInterval: number;
+    _count: number;
+    _timer: Timer;
+    _lastUpdateTime: number;
+
+    constructor (maxRate: number) {
         /**
          * The maximum number of tokens.
          * @type {number}
@@ -70,4 +76,4 @@ class RateLimiter {
     }
 }
 
-module.exports = RateLimiter;
+export = RateLimiter;

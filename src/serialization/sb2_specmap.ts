@@ -22,7 +22,7 @@
  * Finally, I filled in the expected arguments as below.
  */
 
-const Variable = require('../engine/variable');
+import Variable = require('../engine/variable');
 
 /**
  * @typedef {object} SB2SpecMap_blockInfo
@@ -41,7 +41,17 @@ const Variable = require('../engine/variable');
  * Mapping of Scratch 2.0 opcode to Scratch 3.0 block metadata.
  * @type {object.<SB2SpecMap_blockInfo>}
  */
-const specMap = {
+type Kind = Variable['type'];
+type Argument =
+    | {type: 'input'; inputOp: string; inputName: string; variableType?: Kind}
+    | {type: 'field'; fieldName: string; variableType?: Kind}
+    | {type?: never};
+interface BlockInfo {
+    opcode: string;
+    argMap: Argument[];
+}
+type Spec = BlockInfo | ((block: readonly unknown[]) => BlockInfo);
+const specMap: Record<string, Spec> = {
     'forward:': {
         opcode: 'motion_movesteps',
         argMap: [
@@ -1647,7 +1657,7 @@ const specMap = {
  * @param {string} sb2Opcode - the Scratch 2.0 opcode
  * @param {SB2SpecMap_blockInfo} blockInfo - the Scratch 3.0 block info
  */
-const addExtensionOp = function (sb2Extension, sb2Opcode, blockInfo) {
+const addExtensionOp = function (sb2Extension: string, sb2Opcode: string, blockInfo: BlockInfo) {
     /**
      * This string separates the name of an extension and the name of an opcode in more recent Scratch 2.0 projects.
      * Earlier projects used '.' as a separator, up until we added the 'LEGO WeDo 2.0' extension...
@@ -1815,4 +1825,4 @@ addExtensionOp(weDo2, 'getTilt', {
     ]
 });
 
-module.exports = specMap;
+export = specMap;

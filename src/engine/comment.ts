@@ -3,10 +3,19 @@
  * Object representing a Scratch Comment (block or workspace).
  */
 
-const uid = require('../util/uid');
-const xmlEscape = require('../util/xml-escape');
+import uid = require('../util/uid');
+import xmlEscape = require('../util/xml-escape');
 
 class Comment {
+    id: string;
+    text: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    minimized: boolean;
+    blockId: string | null;
+
     /**
      * @param {string} id Id of the comment.
      * @param {string} text Text content of the comment.
@@ -17,7 +26,8 @@ class Comment {
      * @param {boolean} minimized Whether the comment is minimized.
      * @constructor
      */
-    constructor (id, text, x, y, width, height, minimized) {
+    constructor (id: string | null, text: string, x: number, y: number, width: number, height: number,
+        minimized?: boolean) {
         this.id = id || uid();
         this.text = text;
         this.x = x;
@@ -53,4 +63,4 @@ class Comment {
 
 }
 
-module.exports = Comment;
+export = Comment;

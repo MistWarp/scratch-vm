@@ -3,10 +3,21 @@
  * Object representing a Scratch variable.
  */
 
-const uid = require('../util/uid');
-const xmlEscape = require('../util/xml-escape');
+import uid = require('../util/uid');
+import xmlEscape = require('../util/xml-escape');
+
+type VariableKind = '' | 'list' | 'broadcast_msg';
+type Scalar = string | boolean | number;
 
 class Variable {
+    id: string;
+    name: string;
+    type: VariableKind;
+    isCloud: boolean | undefined;
+    value: Scalar | Scalar[];
+    _monitorUpToDate?: boolean | number;
+    _searchIndex?: object | null;
+
     /**
      * Do not new() this class directly - use Variable.create instead.
      * @param {string | null} id Id of the variable.
@@ -15,7 +26,7 @@ class Variable {
      * @param {boolean} isCloud Whether the variable is stored in the cloud.
      * @constructor
      */
-    constructor (id, name, type, isCloud) {
+    constructor (id: string | null, name: string, type: VariableKind, isCloud?: boolean) {
         /** @type {string} */
         this.id = id || uid();
         this.name = name;
@@ -46,7 +57,7 @@ class Variable {
      * @param {boolean} isCloud Whether the variable is stored in the cloud.
      * @returns {Variable} The new variable.
      */
-    static create (id, name, type, isCloud) {
+    static create (id: string | null, name: string, type: VariableKind, isCloud?: boolean): Variable {
         // This looks silly, but all the JavaScript engines handle this by making a new hidden class for this variable.
         // That means that the browser engine can specialize compiled JS to take advantage of "this variable is always
         // a small integer" instead of having to use the much slower generic paths that one shared hidden class forces.
@@ -72,14 +83,14 @@ class Variable {
      * @param {boolean} isCloud Whether the variable is stored in the cloud.
      * @returns {Variable} The new variable.
      */
-    static createSibling (original, id, name, type, isCloud) {
+    static createSibling (original: Variable, id: string | null, name: string, type: VariableKind, isCloud?: boolean): Variable {
         // Use the same hidden class. We reuse compiled JS across clones, so swapping out to a new hidden class would
         // force that code to take slower routes instead of the specialization we want.
-        const SpecializedVariable = original.constructor;
+        const SpecializedVariable = original.constructor as typeof Variable;
         return new SpecializedVariable(id, name, type, isCloud);
     }
 
-    toXML (isLocal) {
+    toXML (isLocal?: boolean) {
         isLocal = (isLocal === true);
         return `<variable type="${this.type}" id="${this.id}" islocal="${isLocal
         }" iscloud="${this.isCloud}">${xmlEscape(this.name)}</variable>`;
@@ -91,7 +102,7 @@ class Variable {
      * for compatibility with blockly.
      * @const {string}
      */
-    static get SCALAR_TYPE () {
+    static get SCALAR_TYPE (): '' {
         return ''; // used by compiler
     }
 
@@ -99,7 +110,7 @@ class Variable {
      * Type representation for list variables.
      * @const {string}
      */
-    static get LIST_TYPE () {
+    static get LIST_TYPE (): 'list' {
         return 'list'; // used by compiler
     }
 
@@ -107,7 +118,7 @@ class Variable {
      * Type representation for list variables.
      * @const {string}
      */
-    static get BROADCAST_MESSAGE_TYPE () {
+    static get BROADCAST_MESSAGE_TYPE (): 'broadcast_msg' {
         return 'broadcast_msg';
     }
 }
@@ -117,4 +128,4 @@ class Variable {
  */
 class ListSpecializedVariable extends Variable {}
 
-module.exports = Variable;
+export = Variable;

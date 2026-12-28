@@ -1,5 +1,17 @@
+interface Reference {
+    referencingField: {id: string; value: string};
+}
+
+type References = Record<string, Reference[]>;
+
+interface ReferenceTarget {
+    blocks: {
+        getAllVariableAndListReferences (block: null, broadcasts?: boolean): References;
+    };
+}
+
 class VariableUtil {
-    static _mergeVarRefObjects (accum, obj2) {
+    static _mergeVarRefObjects (accum: References, obj2: References) {
         for (const id in obj2) {
             if (accum[id]) {
                 accum[id] = accum[id].concat(obj2[id]);
@@ -19,7 +31,7 @@ class VariableUtil {
      * @return {object} An object with variable ids as the keys and a list of block fields referencing
      * the variable.
      */
-    static getAllVarRefsForTargets (targets, shouldIncludeBroadcast) {
+    static getAllVarRefsForTargets (targets: ReferenceTarget[], shouldIncludeBroadcast?: boolean) {
         return targets
             .map(t => t.blocks.getAllVariableAndListReferences(null, shouldIncludeBroadcast))
             .reduce(VariableUtil._mergeVarRefObjects, {});
@@ -34,7 +46,7 @@ class VariableUtil {
      * variable name in the references being updated should be replaced with this new name.
      * If this parameter is not provided or is '', no name change occurs.
      */
-    static updateVariableIdentifiers (referencesToUpdate, newId, optNewName) {
+    static updateVariableIdentifiers (referencesToUpdate: Reference[], newId: string, optNewName?: string) {
         referencesToUpdate.map(ref => {
             ref.referencingField.id = newId;
             if (optNewName) {
@@ -45,4 +57,4 @@ class VariableUtil {
     }
 }
 
-module.exports = VariableUtil;
+export = VariableUtil;
