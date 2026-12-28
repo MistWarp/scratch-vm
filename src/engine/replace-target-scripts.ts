@@ -44,7 +44,7 @@ interface VariableChanges {
     set?: Record<string, Value>;
     restoring?: boolean;
 }
-type PrimitiveIds = Record<string, Record<string, {block?: string; shadow?: string}>>;
+type PrimitiveIds = Record<string, Record<string, {block?: string | null; shadow?: string | null}>>;
 type Serialized = Record<string, object>;
 type Shadow = {id: string; blocks: Workspace};
 type Change = {
