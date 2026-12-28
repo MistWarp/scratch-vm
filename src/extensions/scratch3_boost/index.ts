@@ -1956,7 +1956,7 @@ class Scratch3BoostBlocks {
      * @return {number} - returns the motor's position.
      */
     getMotorPosition (args: {MOTOR_REPORTER_ID: Input}) {
-        let portID = null;
+        let portID: number | null = null;
         switch (args.MOTOR_REPORTER_ID) {
 
         case BoostMotorLabel.A:
