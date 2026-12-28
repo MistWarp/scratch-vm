@@ -4,7 +4,7 @@ const fs = require('fs');
 const nodeVM = require('vm');
 
 const source = fs.readFileSync(
-    require.resolve('../../src/extension-support/tw-iframe-extension-worker-entry'), 'utf8'
+    require.resolve('../../dist/src/extension-support/tw-iframe-extension-worker-entry'), 'utf8'
 );
 
 test('a sandboxed extension only takes messages from the page that made it', () => {

@@ -32,7 +32,7 @@ const setup = () => {
 };
 
 const load = () => {
-    delete require.cache[require.resolve('../../src/extension-support/tw-load-script-element')];
+    delete require.cache[require.resolve('../../dist/src/extension-support/tw-load-script-element')];
     return require('../../src/extension-support/tw-load-script-element');
 };
 

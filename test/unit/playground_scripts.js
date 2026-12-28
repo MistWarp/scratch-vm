@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const {test} = require('node:test');
 const {runInNewContext} = require('node:vm');
 
-const script = name => fs.readFileSync(require.resolve(`../../src/playground/${name}.js`), 'utf8');
+const script = name => fs.readFileSync(require.resolve(`../../dist/src/playground/${name}.js`), 'utf8');
 
 test('benchmark suite executes as a classic script without CommonJS globals', async () => {
     const window = {};
