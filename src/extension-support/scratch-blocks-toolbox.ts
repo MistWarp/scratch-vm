@@ -103,7 +103,8 @@ interface Definition {
     nextStatement?: null;
     checkboxInFlyout?: boolean;
     [key: `message${number}`]: string;
-    [key: `args${number | "undefined"}`]: Input[];
+    [key: `args${number}`]: Input[];
+    argsundefined?: Input[];
     [key: `lastDummyAlign${number}`]: string;
 }
 type Converted = {info: Block; json: Definition; xml: string} |
