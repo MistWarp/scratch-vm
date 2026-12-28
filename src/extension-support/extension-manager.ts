@@ -136,22 +136,6 @@ const stringField = (value: unknown, key: string) => {
 const isPromise = (value: unknown): value is Promise<unknown> => value instanceof Promise;
 declare function require (name: './tw-unsandboxed-extension-runner'): Runner;
 declare function require (name: 'worker-loader?name=js/extension-worker/extension-worker.[hash].js!./extension-worker'): new () => Port;
-declare function require (name: '../blocks/scratch3_core_example'): Builtin;
-declare function require (name: '../extensions/scratch3_pen'): Builtin;
-declare function require (name: '../extensions/scratch3_wedo2'): Builtin;
-declare function require (name: '../extensions/scratch3_music'): Builtin;
-declare function require (name: '../extensions/scratch3_microbit'): Builtin;
-declare function require (name: '../extensions/scratch3_text2speech'): Builtin;
-declare function require (name: '../extensions/scratch3_translate'): Builtin;
-declare function require (name: '../extensions/scratch3_video_sensing'): Builtin;
-declare function require (name: '../extensions/scratch3_ev3'): Builtin;
-declare function require (name: '../extensions/scratch3_makeymakey'): Builtin;
-declare function require (name: '../extensions/scratch3_boost'): Builtin;
-declare function require (name: '../extensions/scratch3_gdx_for'): Builtin;
-declare function require (name: '../extensions/mistwarp_patching'): Builtin;
-declare function require (name: '../extensions/rotur'): typeof import('../extensions/rotur');
-declare function require (name: '../extensions/mistwarp_games'): typeof import('../extensions/mistwarp_games');
-declare function require (name: '../extensions/tw'): Builtin;
 import dispatch = require('../dispatch/central-dispatch');
 import log = require('../util/log');
 import maybeFormatMessage = require('../util/maybe-format-message');
@@ -166,45 +150,13 @@ const {keepOwnBlocks} = xml;
 import raw = require('../compiler/raw-source-opcodes');
 const {isRawSourceOpcode} = raw;
 import capture = require('./tw-console-capture');
+import parts = require('../parts');
+import compilerParts = require('../compiler/parts');
 const {CONSOLE_LEVELS, MAX_CONSOLE_TEXT, formatConsoleArgs, locateInStack} = capture;
 
 // These extensions are currently built into the VM repository but should not be loaded at startup.
 // TODO: move these out into a separate repository?
 // TODO: change extension spec so that library info, including extension ID, can be collected through static methods
-
-const defaultBuiltinExtensions = {
-    // This is an example that isn't loaded with the other core blocks,
-    // but serves as a reference for loading core blocks as extensions.
-    coreExample: () => require('../blocks/scratch3_core_example'),
-    // These are the non-core built-in extensions.
-    pen: () => require('../extensions/scratch3_pen'),
-    wedo2: () => require('../extensions/scratch3_wedo2'),
-    music: () => require('../extensions/scratch3_music'),
-    microbit: () => require('../extensions/scratch3_microbit'),
-    text2speech: () => require('../extensions/scratch3_text2speech'),
-    translate: () => require('../extensions/scratch3_translate'),
-    videoSensing: () => require('../extensions/scratch3_video_sensing'),
-    ev3: () => require('../extensions/scratch3_ev3'),
-    makeymakey: () => require('../extensions/scratch3_makeymakey'),
-    boost: () => require('../extensions/scratch3_boost'),
-    gdxfor: () => require('../extensions/scratch3_gdx_for'),
-    patching: () => require('../extensions/mistwarp_patching'),
-    rotur: () => require('../extensions/rotur').RoturAccount,
-    roturEconomy: () => require('../extensions/rotur').RoturEconomy,
-    roturKeys: () => require('../extensions/rotur').RoturKeys,
-    roturStatus: () => require('../extensions/rotur').RoturStatus,
-    roturSocial: () => require('../extensions/rotur').RoturSocial,
-    roturShop: () => require('../extensions/rotur').RoturShop,
-    roturGroups: () => require('../extensions/rotur').RoturGroups,
-    roturFiles: () => require('../extensions/rotur').RoturFiles,
-    mistwarpPlayers: () => require('../extensions/mistwarp_games').MistWarpPlayers,
-    mistwarpMultiplayer: () => require('../extensions/mistwarp_games').MistWarpMultiplayer,
-    mistwarpData: () => require('../extensions/mistwarp_games').MistWarpData,
-    mistwarpMarketplace: () => require('../extensions/mistwarp_games').MistWarpMarketplace,
-    mistwarpInventory: () => require('../extensions/mistwarp_games').MistWarpInventory,
-    // tw: core extension
-    tw: () => require('../extensions/tw')
-};
 
 /**
  * @typedef {object} ArgumentInfo - Information about an extension block argument
@@ -358,7 +310,8 @@ class ExtensionManager {
     runtime: Runtime;
     loadingAsyncExtensions: number;
     asyncExtensionsLoadedCallbacks: Waiting[];
-    builtinExtensions: Record<string, () => Builtin>;
+    builtinExtensions: Record<string, () => Builtin | Promise<Builtin>>;
+    _startingBuiltins: Map<string, Promise<void>>;
     coreExtensions: string[];
 
     constructor (vm: VM) {
@@ -447,7 +400,8 @@ class ExtensionManager {
         this.loadingAsyncExtensions = 0;
         this.asyncExtensionsLoadedCallbacks = [];
 
-        this.builtinExtensions = Object.assign({}, defaultBuiltinExtensions);
+        this.builtinExtensions = Object.assign({}, parts.extensions);
+        this._startingBuiltins = new Map<string, Promise<void>>();
         this.coreExtensions = coreExtensions;
 
         dispatch.setService('extensions', createExtensionService(this)).catch((e: unknown) => {
@@ -491,7 +445,7 @@ class ExtensionManager {
      * fail if the provided id is not does not match an internal extension.
      * @param {string} extensionId - the ID of an internal extension
      */
-    loadExtensionIdSync (extensionId: string) {
+    loadExtensionIdSync (extensionId: string, active = () => true): Promise<void> | undefined {
         if (!this.isBuiltinExtension(extensionId)) {
             log.warn(`Could not find extension ${extensionId} in the built in extensions.`);
             return;
@@ -505,9 +459,47 @@ class ExtensionManager {
         }
 
         const extension = this.builtinExtensions[extensionId]();
+        if (extension instanceof Promise) return this._startBuiltinLater(extensionId, extension, active);
+        this._startBuiltin(extensionId, extension);
+    }
+
+    _startBuiltin (extensionId: string, extension: Builtin) {
         const extensionInstance = new extension(this.runtime);
         const serviceName = this._registerInternalExtension(extensionInstance);
         this._loadedExtensions.set(extensionId, serviceName);
+    }
+
+    _startBuiltinLater (extensionId: string, extension: Promise<Builtin>, active: () => boolean) {
+        const starting = (this._startingBuiltins.get(extensionId) || Promise.resolve())
+            .then(() => extension)
+            .then(loaded => {
+                this.addBuiltinExtension(extensionId, loaded);
+                if (active() && !this.isExtensionLoaded(extensionId)) this._startBuiltin(extensionId, loaded);
+            });
+        const settled = starting.catch((error: unknown) => {
+            log.error(`Could not load the built in extension ${extensionId}`, error);
+        });
+        this._startingBuiltins.set(extensionId, settled);
+        return starting;
+    }
+
+    async prepareBuiltinExtensions (extensionIds = Object.keys(this.builtinExtensions)) {
+        const waiting = extensionIds.filter(id => this.isBuiltinExtension(id) && !this.isExtensionLoaded(id));
+        const results = await Promise.allSettled(waiting.map(async extensionId => {
+            const load = this.builtinExtensions[extensionId];
+            const extension = await load();
+            if (this.builtinExtensions[extensionId] === load) this.addBuiltinExtension(extensionId, extension);
+        }));
+        results.forEach((result, index) => {
+            if (result.status === 'fulfilled') return;
+            const reason: unknown = result.reason;
+            log.warn(`The built in extension ${waiting[index]} is not ready`, reason);
+        });
+    }
+
+    async _prepareForUnsandboxedCode () {
+        const compiler = Promise.allSettled([compilerParts.compile(), compilerParts.internals()]);
+        await Promise.all([compiler, this.prepareBuiltinExtensions()]);
     }
 
     addBuiltinExtension (extensionId: string, extensionClass: Builtin) {
@@ -566,6 +558,7 @@ class ExtensionManager {
         sandboxMode: Mode; loadedURL: string; extensionObjects: Awaited<ReturnType<Runner['load']>> | null;
     }> {
         const {load} = require('./tw-unsandboxed-extension-runner');
+        await this._prepareForUnsandboxedCode();
         try {
             const extensionObjects = await load(pinnedURL, this.vm);
             return {sandboxMode: 'unsandboxed' as const, loadedURL: pinnedURL, extensionObjects};
@@ -585,7 +578,7 @@ class ExtensionManager {
 
     async _loadExtensionURL (extensionURL: string) {
         if (this.isBuiltinExtension(extensionURL)) {
-            this.loadExtensionIdSync(extensionURL);
+            await this.loadExtensionIdSync(extensionURL);
             return;
         }
 
@@ -1525,6 +1518,7 @@ class ExtensionManager {
         if (mode === 'unsandboxed') {
             const {load} = require('./tw-unsandboxed-extension-runner');
             let objects: Awaited<ReturnType<Runner['load']>>;
+            await this._prepareForUnsandboxedCode();
             try {
                 objects = await load(url, this.vm, source);
             } catch (error) {

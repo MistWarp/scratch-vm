@@ -1,11 +1,12 @@
 import log = require('../util/log');
-import compile = require('../compiler/compile');
+import compiler = require('../compiler/parts');
 import flow = require('../compiler/name-flow');
 import type Timer = require('../util/timer');
 import type BlockUtility = require('./block-utility');
 const {refreshNameFlow} = flow;
-type CompilerThread = Parameters<typeof compile>[0];
-type Result = ReturnType<typeof compile>;
+type CompilerThread = Parameters<typeof import('../compiler/compile')>[0];
+type Result = ReturnType<typeof import('../compiler/compile')>;
+let awaitedCompiler: ReturnType<typeof compiler.compile> | null = null;
 type Procedures = Parameters<Result['startingFunction']>[1];
 type Cached = {success: true; value: Result} | {success: false};
 import type execute = require('./execute');
@@ -700,6 +701,14 @@ class Thread {
         if (cachedResult) {
             result = cachedResult.value;
         } else {
+            const compile = compiler.compile();
+            if (compile instanceof Promise) {
+                if (awaitedCompiler !== compile) {
+                    awaitedCompiler = compile;
+                    compile.catch((error: unknown) => log.warn('The compiler is not ready', error));
+                }
+                return;
+            }
             try {
                 result = compile(this);
                 if (canCache) {

@@ -16,7 +16,7 @@ import type validateProject = require('./serialization/validate-project');
 
 type Dict<T> = Record<string, T>;
 type Input = Parameters<typeof validateProject>[0] | object;
-type LoadOptions = {editSessionActive? (): boolean};
+type LoadOptions = {editSessionActive? (): boolean; shippedWithHost?: boolean};
 type SaveOptions = Parameters<typeof SB3.serialize>[2];
 type Active = () => boolean;
 type Interceptor = (input: Input, options: LoadOptions,
@@ -68,10 +68,6 @@ declare function require (name: 'text-encoding'): {TextEncoder: typeof TextEncod
 declare function require (name: 'canvas-toBlob'): unknown;
 declare function require (name: 'buffer'): {Buffer: {from (value: ArrayBuffer | string): Uint8Array}};
 declare function require (name: '@turbowarp/jszip'): new () => Archive;
-declare function require (name: 'scratch-sb1-converter'): {
-    SB1File: new (input: Input) => {json: Project2 & {projectVersion: 2}; zip: Zip};
-    ValidationError: new (...args: never[]) => Error;
-};
 declare function require (name: 'format-message'): {
     setup (options?: {locale?: string; translations?: Dict<MessageTable>; missingTranslation?: string}): {locale: string};
 };
@@ -80,23 +76,19 @@ const required = <T>(value: T | null | undefined): T => {
     return value;
 };
 const isRecord = (value: unknown): value is Dict<unknown> => value !== null && typeof value === 'object';
+const isShippedProject = (value: unknown): value is Project3 => isRecord(value) && Array.isArray(value.targets);
 const dictionary = <T> (): Dict<T> => {
     const result: Dict<T> = {};
     Reflect.setPrototypeOf(result, null);
     return result;
 };
 declare function require (name: './compiler/enums.js'): typeof import('./compiler/enums.js');
-declare function require (name: './compiler/intermediate.js'): typeof import('./compiler/intermediate.js');
-declare function require (name: './compiler/irgen.js'): typeof import('./compiler/irgen.js');
-declare function require (name: './compiler/jsgen.js'): typeof import('./compiler/jsgen.js');
 declare function require (name: './compiler/old-compiler-compatibility.js'): typeof import('./compiler/old-compiler-compatibility.js');
 declare function require (name: './engine/execute.js'): typeof import('./engine/execute.js');
 declare function require (name: './engine/thread.js'): typeof import('./engine/thread.js');
 declare function require (name: './extension-support/mw-penguinmod-extensions'): typeof import('./extension-support/mw-penguinmod-extensions');
 declare function require (name: './extension-support/tw-default-extension-urls'): typeof import('./extension-support/tw-default-extension-urls');
-declare function require (name: './serialization/sb2'): typeof import('./serialization/sb2');
 declare function require (name: './serialization/sb3'): typeof import('./serialization/sb3');
-declare function require (name: './serialization/validate-project'): typeof import('./serialization/validate-project');
 
 let _TextEncoder: typeof TextEncoder;
 if (typeof TextEncoder === 'undefined') {
@@ -115,6 +107,7 @@ const Buffer = require('buffer').Buffer;
 import centralDispatch = require('./dispatch/central-dispatch');
 import ExtensionManager = require('./extension-support/extension-manager');
 import log = require('./util/log');
+import parts = require('./parts');
 import MathUtil = require('./util/math-util');
 import Runtime = require('./engine/runtime');
 import VirtualMachineEvents = require('./virtual-machine-events');
@@ -126,6 +119,7 @@ const formatMessage = require('format-message');
 import Variable = require('./engine/variable');
 import newBlockIds = require('./util/new-block-ids');
 import compilerEnums = require('./compiler/enums.js');
+import compilerParts = require('./compiler/parts');
 const {ReturnType, isCompilerType} = compilerEnums;
 
 import costumeLoader = require('./import/load-costume.js');
@@ -456,15 +450,18 @@ class VirtualMachine extends EventEmitter {
 
             these_broke_before_and_will_break_again: () => {
                 console.warn('You are using unsupported APIs. WHEN your code breaks, do not expect help.');
+                const internals = compilerParts.internals();
+                if (internals instanceof Promise) throw new Error('The compiler is still loading');
+                const {JSGenerator, irgen, intermediate} = internals;
                 return {
-                    JSGenerator: require('./compiler/jsgen.js'),
-                    IRGenerator: require('./compiler/irgen.js').IRGenerator,
-                    ScriptTreeGenerator: require('./compiler/irgen.js').ScriptTreeGenerator,
-                    IntermediateStackBlock: require('./compiler/intermediate.js').IntermediateStackBlock,
-                    IntermediateInput: require('./compiler/intermediate.js').IntermediateInput,
-                    IntermediateStack: require('./compiler/intermediate.js').IntermediateStack,
-                    IntermediateScript: require('./compiler/intermediate.js').IntermediateScript,
-                    IntermediateRepresentation: require('./compiler/intermediate.js').IntermediateRepresentation,
+                    JSGenerator,
+                    IRGenerator: irgen.IRGenerator,
+                    ScriptTreeGenerator: irgen.ScriptTreeGenerator,
+                    IntermediateStackBlock: intermediate.IntermediateStackBlock,
+                    IntermediateInput: intermediate.IntermediateInput,
+                    IntermediateStack: intermediate.IntermediateStack,
+                    IntermediateScript: intermediate.IntermediateScript,
+                    IntermediateRepresentation: intermediate.IntermediateRepresentation,
                     StackOpcode: require('./compiler/enums.js').StackOpcode,
                     InputOpcode: require('./compiler/enums.js').InputOpcode,
                     InputType: require('./compiler/enums.js').InputType,
@@ -760,7 +757,8 @@ class VirtualMachine extends EventEmitter {
         const run = (index: number, currentInput: Input, currentOptions: LoadOptions): Promise<void> => {
             if (index < 0) return this._loadProjectDirectly(currentInput, currentOptions);
             const next = (nextInput = currentInput, nextOptions = currentOptions) =>
-                run(index - 1, nextInput, nextOptions);
+                run(index - 1, nextInput, nextOptions.shippedWithHost && nextInput !== currentInput ?
+                    {...nextOptions, shippedWithHost: false} : nextOptions);
             try {
                 return Promise.resolve(interceptors[index](currentInput, currentOptions, next));
             } catch (error) {
@@ -800,19 +798,12 @@ class VirtualMachine extends EventEmitter {
         if ((input instanceof ArrayBuffer || ArrayBuffer.isView(input)) && input.byteLength === 0) {
             return Promise.reject(new Error('The project file is empty.'));
         }
-        const validationPromise = new Promise<Validated>((resolve, reject) => {
-            const validate = require('./serialization/validate-project');
-            // The second argument of false below indicates to the validator that the
-            // input should be parsed/validated as an entire project (and not a single sprite)
-            validate(input, false, (error, res) => {
-                if (error) {
-                    return reject(error);
-                }
-                resolve(required(res));
-            }, (stage, loaded, total) => this.emitLoadProgress(stage, loaded, total));
-        })
-            .catch((error: unknown) => {
-                const {SB1File, ValidationError} = require('scratch-sb1-converter');
+        const validationPromise = (options.shippedWithHost ? this._readShippedProject(input) :
+            this._checkProject(input, false, (stage, loaded, total) => this.emitLoadProgress(stage, loaded, total)))
+            .catch(async (error: unknown) => {
+                const converter = await Promise.resolve(parts.sb1()).catch(() => null);
+                if (!converter) throw error;
+                const {SB1File, ValidationError} = converter;
 
                 try {
                     const sb1 = new SB1File(input);
@@ -837,8 +828,9 @@ class VirtualMachine extends EventEmitter {
                 return Promise.reject(error);
             });
 
-        return validationPromise
-            .then(validatedInput => {
+        return Promise.all([validationPromise, options.shippedWithHost ? null : this._prepareCompiler()])
+            .then(async ([validatedInput]) => {
+                if (validatedInput[0].projectVersion === 2) await parts.sb2();
                 if (!active()) throw new Error('Project load cancelled');
                 return this.deserializeProject(validatedInput[0], validatedInput[1], active);
             })
@@ -854,6 +846,32 @@ class VirtualMachine extends EventEmitter {
                 }
                 return Promise.reject(error);
             });
+    }
+
+    _checkProject (input: Input, isSprite: boolean, onProgress?: Parameters<typeof validateProject>[3]) {
+        const check = (validate: typeof validateProject) => new Promise<Validated>((resolve, reject) => {
+            validate(input as Parameters<typeof validateProject>[0], isSprite, (error, res) => {
+                if (error) return reject(error);
+                resolve(required(res));
+            }, onProgress);
+        });
+        const validate = parts.validateProject();
+        return validate instanceof Promise ? validate.then(check) : check(validate);
+    }
+
+    async _readShippedProject (input: Input): Promise<Validated> {
+        const text = typeof input === 'string' ? input : new TextDecoder().decode(input as ArrayBuffer);
+        const project: unknown = JSON.parse(text);
+        if (!isShippedProject(project)) throw new Error('This is not a Scratch 3 project');
+        return [Object.assign(project, {projectVersion: 3 as const}), null];
+    }
+
+    async _prepareCompiler () {
+        try {
+            await Promise.all([compilerParts.compile(), compilerParts.internals()]);
+        } catch (error) {
+            log.warn('The compiler did not load, so scripts are interpreted', error);
+        }
     }
 
     /**
@@ -1162,8 +1180,7 @@ class VirtualMachine extends EventEmitter {
         const deserializePromise = function () {
             const projectVersion = projectJSON.projectVersion;
             if (projectVersion === 2) {
-                const sb2 = require('./serialization/sb2');
-                return sb2.deserialize(projectJSON, runtime, false, zip);
+                return Promise.resolve(parts.sb2()).then(sb2 => sb2.deserialize(projectJSON, runtime, false, zip));
             }
             if (projectVersion === 3) {
                 const sb3 = require('./serialization/sb3');
@@ -1213,6 +1230,11 @@ class VirtualMachine extends EventEmitter {
         const ensureActive = () => {
             if (!active()) throw new Error('Project load cancelled');
         };
+        const firstIDs = [...extensionIDs];
+        if (firstIDs.length > 0) {
+            await Promise.all([this._prepareCompiler(), this.extensionManager.prepareBuiltinExtensions(firstIDs)]);
+            ensureActive();
+        }
         const loadFromProject = async (extensionID: string, url: string) => {
             const failed = (error: unknown) => {
                 if (!active()) return;
@@ -1280,7 +1302,8 @@ class VirtualMachine extends EventEmitter {
                 // Already loaded
             } else if (this.extensionManager.isBuiltinExtension(extensionID)) {
                 // Builtin extension
-                this.extensionManager.loadExtensionIdSync(extensionID);
+                await this.extensionManager.loadExtensionIdSync(extensionID, active);
+                ensureActive();
             } else {
                 // Custom extension
                 let url: string | null | undefined = extensionURLs.get(extensionID) || unloadedURLs.get(extensionID);
@@ -1494,18 +1517,7 @@ class VirtualMachine extends EventEmitter {
             input = JSON.stringify(input);
         }
 
-        const validationPromise = new Promise<Validated>((resolve, reject) => {
-            const validate = require('./serialization/validate-project');
-            // The second argument of true below indicates to the parser/validator
-            // that the given input should be treated as a single sprite and not
-            // an entire project
-            validate(input, true, (error, res) => {
-                if (error) return reject(error);
-                resolve(required(res));
-            });
-        });
-
-        return validationPromise
+        return this._checkProject(input, true)
             .then(validatedInput => {
                 const projectVersion = validatedInput[0].projectVersion;
                 if (projectVersion === 2) {
@@ -1539,8 +1551,7 @@ class VirtualMachine extends EventEmitter {
     _addSprite2 (sprite: Project2, zip: Zip, active: Active) {
         // Validate & parse
 
-        const sb2 = require('./serialization/sb2');
-        return sb2.deserialize(sprite, this.runtime, true, zip)
+        return Promise.resolve(parts.sb2()).then(sb2 => sb2.deserialize(sprite, this.runtime, true, zip))
             .then(({targets, extensions, layerOrder}) =>
                 this.installTargets(targets, extensions, false, layerOrder, active));
     }
