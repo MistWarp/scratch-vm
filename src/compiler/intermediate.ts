@@ -6,16 +6,39 @@ type Reporter = typeof InputOpcode[keyof typeof InputOpcode];
 type Command = typeof enums.StackOpcode[keyof typeof enums.StackOpcode];
 type Scalar = string | number | boolean;
 type Constant = Scalar | number[];
+import type ExtensionCompiler = require('./extension-compiler');
+interface Descriptor {
+    type: typeof enums.COMPILER_TYPES[keyof typeof enums.COMPILER_TYPES];
+    pure?: boolean;
+    compile (context: {
+        input: Parameters<typeof ExtensionCompiler.buildCompFuncHelpers>[2];
+        field (name: string): string;
+        rethrowRetire (error: string): string;
+        mutation: {itemcount?: number | string};
+        runtime: string;
+        target: string;
+        stage: string;
+    }): string;
+}
+type LegacyNode = Record<string, unknown>;
 type InputValue = Constant | IntermediateInput | IntermediateStack | null | undefined |
-    InputValue[] | {[key: string]: InputValue};
+    InputValue[] | Descriptor | LegacyNode;
 interface Inputs {
     [name: string]: InputValue;
+    compiler?: Descriptor;
+    oldNode?: LegacyNode;
 }
 interface AnalysisState {
     variables: Record<string, number>;
     cleared: boolean;
     clone (): AnalysisState;
     clear (): boolean;
+    mutate (other: AnalysisState, stateMutator: (id: string) => number): boolean;
+    or (other: AnalysisState): boolean;
+    after (other: AnalysisState): boolean;
+    overwrite (other: AnalysisState): boolean;
+    setVariableType (variable: {id: string}, type: number): boolean;
+    getVariableType (variable: {id: string}): number;
 }
 type Procedure = (...args: Scalar[]) => Scalar | void | Generator<unknown, Scalar | void, unknown>;
 type Factory = (target: Target, procedures: Record<string, Procedure>, checks: (() => boolean)[]) => Procedure;
