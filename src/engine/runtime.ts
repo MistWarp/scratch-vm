@@ -387,7 +387,7 @@ class Runtime extends EventEmitter {
     interpolationEnabled;
     loadsOtherCostumesLater;
     waitingForCostumes;
-    _restartTimerAfterCostumes;
+    _greenFlagWaitsForCostumes;
     isPackaged;
     nameFlowStale;
     platform;
@@ -792,7 +792,7 @@ class Runtime extends EventEmitter {
 
         this.waitingForCostumes = false;
 
-        this._restartTimerAfterCostumes = false;
+        this._greenFlagWaitsForCostumes = false;
 
         this.extendableOperators = true;
 
@@ -2265,7 +2265,7 @@ class Runtime extends EventEmitter {
         this.emit(Runtime.PROJECT_START);
         this.updateCurrentMSecs();
         this.ioDevices.clock.resetProjectTimer();
-        this._restartTimerAfterCostumes = Boolean(this.renderer?.waitingSkinCount);
+        this._greenFlagWaitsForCostumes = Boolean(this.renderer?.waitingSkinCount);
         this.targets.forEach(target => target.clearEdgeActivatedValues());
         // Inform all targets of the green flag.
         for (let i = 0; i < this.targets.length; i++) {
@@ -2280,6 +2280,7 @@ class Runtime extends EventEmitter {
     stopAll () {
         // Emit stop event to allow blocks to clean up any state.
         this.emit(Runtime.PROJECT_STOP_ALL);
+        this._greenFlagWaitsForCostumes = false;
         this._loggedScriptErrors.clear();
 
         // Dispose all clones.
@@ -2617,14 +2618,15 @@ class Runtime extends EventEmitter {
     }
 
     _scriptsWaitForCostumes () {
-        const waiting = Boolean(this.renderer?.waitingSkinCount) && this.threads.some(thread => !thread.updateMonitor);
+        const waiting = Boolean(this.renderer?.waitingSkinCount) &&
+            (this._greenFlagWaitsForCostumes || this.threads.some(thread => !thread.updateMonitor));
         if (waiting) this.renderer?.loadWaitingSkins?.();
         if (waiting !== this.waitingForCostumes) {
             this.waitingForCostumes = waiting;
             this.emit(Runtime.WAITING_FOR_COSTUMES, waiting);
         }
-        if (this._restartTimerAfterCostumes && !waiting) {
-            this._restartTimerAfterCostumes = false;
+        if (this._greenFlagWaitsForCostumes && !waiting) {
+            this._greenFlagWaitsForCostumes = false;
             this.updateCurrentMSecs();
             this.ioDevices.clock.resetProjectTimer();
         }
