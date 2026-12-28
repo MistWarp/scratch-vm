@@ -599,3 +599,15 @@ test('duplicate keeps free comment entries in the fractch map pointing at the ne
         assert.strictEqual(duplicate.comments.free.text, 'a note');
     });
 });
+
+test('legacy audio player passes target and sound ID to the sound bank', t => {
+    const runtime = new Runtime();
+    const sprite = new Sprite(null, runtime);
+    const target = new RenderedTarget(sprite, runtime);
+    const finished = Promise.resolve();
+    const playSound = t.mock.fn(() => finished);
+    sprite.soundBank = {playSound};
+    t.mock.method(console, 'warn', () => {});
+    assert.strictEqual(target.audioPlayer.playSound('sample'), finished);
+    assert.deepStrictEqual(playSound.mock.calls[0].arguments, [target, 'sample']);
+});

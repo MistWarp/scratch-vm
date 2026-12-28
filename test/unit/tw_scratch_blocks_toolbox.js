@@ -218,6 +218,20 @@ test('conversion goes through Runtime methods that can be replaced', () => {
     assert.ok(calls.includes('arg:STEPS'));
     assert.ok(runtime.getBlocksXML()[0].xml.includes('<shadow type="toolboxtest__reporterMenu">'));
     assert.ok(category.menus.some(menu => menu.json.type === 'toolboxtest__staticMenu'));
+
+    const func = () => 'custom';
+    runtime._convertForScratchBlocks = info => ({
+        info: {func},
+        json: {type: info.blockType || 'separator'},
+        xml: '<block/>'
+    });
+    runtime._registerExtensionPrimitives({
+        id: 'overrides',
+        blocks: ['---', {blockType: BlockType.LABEL}, {blockType: BlockType.BUTTON}, {blockType: BlockType.XML}]
+    });
+    for (const opcode of ['separator', BlockType.LABEL, BlockType.BUTTON, BlockType.XML]) {
+        assert.strictEqual(runtime._primitives[opcode], func);
+    }
 });
 
 test('toolbox methods stay writable prototype methods', () => {

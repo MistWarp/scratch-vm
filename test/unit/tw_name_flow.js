@@ -748,3 +748,47 @@ test('a variable renamed without the editor is analysed again', async () => {
     assert.strictEqual(valueOf(vm, 'Owner', 'remote'), '2');
     assert.strictEqual(targetNamed(vm, 'Reader').currentCostume, 0, 'costume picked by name, not by index');
 });
+
+test('a call and definition without a procedure code still match in both modes', async () => {
+    for (const enabled of [false, true]) {
+        const blocks = stack({
+            hat: block('event_whenflagclicked'),
+            invoke: call('missing', undefined),
+            write: setTo('result', text('ran'))
+        }, 'hat', 'invoke');
+        procedure(blocks, 'missing', undefined);
+        stack(blocks, 'missingDefinition', 'write');
+        const vm = await load(makeProject({variables: ['result'], blocks}));
+        vm.setCompilerOptions({enabled});
+        run(vm);
+        assert.strictEqual(valueOf(vm, 'Stage', 'result'), 'ran');
+    }
+});
+
+test('legacy null defaults leave calls and unrelated scripts runnable in both modes', async () => {
+    for (const enabled of [false, true]) {
+        const blocks = stack({
+            hat: block('event_whenflagclicked'),
+            invoke: call('legacy', 'legacy %s', text('supplied')),
+            write: setTo('result', text('ran')),
+            second: block('event_whenflagclicked'),
+            other: setTo('unrelated', text('ok'))
+        }, 'hat', 'invoke');
+        procedure(blocks, 'legacy', 'legacy %s', 'value');
+        blocks.legacyPrototype.mutation.argumentdefaults = '[null]';
+        stack(blocks, 'legacyDefinition', 'write');
+        stack(blocks, 'second', 'other');
+        const vm = await load(makeProject({variables: ['result', 'unrelated'], blocks}));
+        vm.setCompilerOptions({enabled});
+        const errors = [];
+        vm.runtime.emitCompileError = (target, error) => errors.push(error);
+        run(vm);
+        assert.deepStrictEqual(errors, []);
+        assert.strictEqual(valueOf(vm, 'Stage', 'result'), 'ran');
+        assert.strictEqual(valueOf(vm, 'Stage', 'unrelated'), 'ok');
+        const store = vm.runtime.getTargetForStage().blocks;
+        assert.deepStrictEqual(store.getProcedureParamNamesIdsAndDefaults('legacy %s')[2], [null]);
+        store.resetCache();
+        assert.deepStrictEqual(store.getProcedureParamNamesIdsAndDefaults('legacy %s')[2], [null]);
+    }
+});

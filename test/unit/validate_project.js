@@ -2,7 +2,7 @@ const {test} = require('node:test');
 const assert = require('node:assert');
 
 const unpackPath = require.resolve('scratch-parser/lib/unpack');
-const validatePath = require.resolve('../../src/serialization/validate-project');
+const validatePath = require.resolve('../../dist/src/serialization/validate-project');
 const originalUnpack = require(unpackPath);
 
 require.cache[unpackPath].exports = () => {

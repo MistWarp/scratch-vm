@@ -353,3 +353,58 @@ test('Runtime manages products and test entitlements', () => {
 
     vm.quit();
 });
+
+test('Games parent bridge accepts replies only from the parent and matches request ids', async t => {
+    const previous = global.window;
+    const messages = [];
+    const callbacks = [];
+    const parent = {postMessage: message => messages.push(message)};
+    global.window = {parent, addEventListener: (name, callback) => callbacks.push(callback)};
+    t.after(() => {
+        if (previous === undefined) delete global.window;
+        else global.window = previous;
+    });
+    t.mock.timers.enable({apis: ['setTimeout']});
+    const runtime = {startHats: t.mock.fn()};
+    const {getHost, getState} = require('../../src/extensions/mistwarp_games/core');
+    const host = getHost(runtime);
+    const deliver = (data, source = parent) => callbacks.forEach(callback => callback({source, data}));
+    const user = {username: 'guest', loggedIn: true, id: '42'};
+    deliver({type: 'mw:games-user', user}, {});
+    assert.equal(host.getUser().loggedIn, false);
+    deliver({type: 'mw:games-user', user});
+    await host.whenReady();
+    assert.deepEqual(host.getUser(), user);
+    const response = host.call('data.load', []);
+    const id = messages.at(-1).id;
+    const reply = {type: 'mw:games-result', id, ok: true};
+    deliver({...reply, result: 'other frame'}, {});
+    deliver({...reply, id: String(id), result: 'wrong id'});
+    deliver({...reply, result: {revision: 1}});
+    assert.deepEqual(await response, {revision: 1});
+    deliver({type: 'mw:games-event', event: {type: 'player_joined', player: null}});
+    assert.equal(runtime.startHats.mock.callCount(), 0);
+    deliver({type: 'mw:games-event', event: {type: 'player_joined', player: {id: '7'}}});
+    assert.equal(getState(runtime).joinedPlayer, '7');
+    assert.equal(runtime.startHats.mock.callCount(), 1);
+});
+
+test('MistWarp Marketplace does not grant a purchase on a malformed status', async () => {
+    const runtime = makeRuntime();
+    const marketplace = new MistWarpMarketplace(runtime);
+    runtime.mistwarpGameHost.call = async () => ({status: 402});
+    await marketplace.purchase({PRODUCT: 'vip'});
+    assert.strictEqual(marketplace.status(), 'error');
+    assert.strictEqual(marketplace.purchasedProduct(), '');
+    assert.deepStrictEqual(runtime.hats, []);
+});
+
+test('legacy IDs and nullable names survive in product and item menus', () => {
+    const runtime = makeRuntime();
+    runtime.getProducts = runtime.getItems = () => [{id: 'vip', name: null}, {id: 7, name: 'Hat'}];
+    const expected = [{text: 'vip', value: 'vip'}, {text: 'Hat (7)', value: 7}];
+    const market = new MistWarpMarketplace(runtime);
+    assert.deepStrictEqual(market.getProductSelectMenu(), expected);
+    assert.deepStrictEqual(market.getProductsFilterMenu().slice(1), expected);
+    assert.deepStrictEqual(new MistWarpInventory(runtime).getItemSelectMenu(), expected);
+});

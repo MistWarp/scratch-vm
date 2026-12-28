@@ -97,3 +97,20 @@ test('BlockUtility basic behaviors', () => {
     // ioQuery
     assert.strictEqual(bu.ioQuery('keyboard', 'query', [1]), 'ok');
 });
+
+test('I/O calls preserve the device receiver with and without arguments', () => {
+    const mouse = {
+        position: 12,
+        getScratchX () {
+            return this.position;
+        },
+        custom (offset) {
+            return this.position + offset;
+        }
+    };
+    const utility = new BlockUtility({runtime: {ioDevices: {mouse}}});
+    assert.strictEqual(utility.ioQuery('mouse', 'getScratchX'), 12);
+    assert.strictEqual(utility.ioQuery('mouse', 'custom', [5]), 17);
+    assert.strictEqual(utility.ioQuery('mouse', 'missing'), undefined);
+    assert.strictEqual(utility.ioQuery('unknown', 'missing'), undefined);
+});

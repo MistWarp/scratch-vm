@@ -132,3 +132,28 @@ test('deleteSprite does not skip half of the clones', () => {
     assert.strictEqual(sprite.clones.length, 0, 'all clones removed from the sprite');
     assert.strictEqual(vm.runtime.targets.length, 0, 'all clones removed from the runtime');
 });
+
+test('sharing blocks with a deleted target rejects asynchronously', async () => {
+    const vm = new VirtualMachine();
+    const pending = vm.shareBlocksToTarget([], 'deleted');
+    await assert.rejects(pending, TypeError);
+});
+
+test('SVG edits still save after attaching a renderer to an unrendered costume', () => {
+    const vm = new VirtualMachine();
+    const costume = {name: 'costume'};
+    vm.runtime.renderer = {
+        updateSVGSkin (id) {
+            assert.strictEqual(id, undefined);
+        },
+        getSkinSize: () => [12, 16]
+    };
+    vm.runtime.storage = {
+        AssetType: {ImageVector: {}},
+        DataFormat: {SVG: 'svg'},
+        createAsset: (type, format, data) => ({assetId: 'edited', data})
+    };
+    vm._updateSvg(costume, '<svg/>', 6, 8);
+    assert.strictEqual(costume.md5, 'edited.svg');
+    assert.strictEqual(new TextDecoder().decode(costume.asset.data), '<svg/>');
+});

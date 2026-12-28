@@ -1,8 +1,8 @@
 const fs = require('fs');
 const path = require('path');
 const nodeVM = require('vm');
-const Runtime = require('../src/engine/runtime');
-const {EXTENDABLE_OPERATORS} = require('../src/serialization/sb3');
+const Runtime = require('../dist/src/engine/runtime');
+const {EXTENDABLE_OPERATORS} = require('../dist/src/serialization/sb3');
 
 const OUTPUT = path.resolve(__dirname, '../src/engine/opcodes.generated.json');
 const DEFAULT_SCRATCH_BLOCKS = path.resolve(__dirname, '../../scratch-blocks');

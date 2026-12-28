@@ -1,5 +1,5 @@
 const path = require('path');
-const VirtualMachine = require('../src/index');
+const VirtualMachine = require('../dist/src/index');
 const makeTestStorage = require('../test/fixtures/make-test-storage');
 const readFileToBuffer = require('../test/fixtures/readProjectFile').readFileToBuffer;
 

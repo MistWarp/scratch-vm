@@ -395,3 +395,22 @@ test('reuses frame memory without changing results', () => {
     assert.strictEqual(reused.motionAmount, fresh.motionAmount);
     assert.strictEqual(reused.motionDirection, fresh.motionDirection);
 });
+
+test('privacy restrictions stop motion analysis before reading a target', () => {
+    const sensing = new VideoSensing({privacyRestrictionsActive: true});
+    sensing.detect.analyzeFrame = () => assert.fail('motion analysis must be disabled');
+    assert.strictEqual(sensing.videoOn({SUBJECT: VideoSensing.SensingSubject.SPRITE}), -1);
+    assert.strictEqual(sensing.whenMotionGreaterThan({REFERENCE: 0}), false);
+});
+
+test('each target gets an independent motion state', () => {
+    const sensing = new VideoSensing(fakeRuntime);
+    const target = () => {
+        const state = new Map();
+        return {getCustomState: key => state.get(key), setCustomState: (key, value) => state.set(key, value)};
+    };
+    const first = target();
+    sensing._getMotionState(first).motionAmount = 50;
+    assert.strictEqual(sensing._getMotionState(first).motionAmount, 50);
+    assert.strictEqual(sensing._getMotionState(target()).motionAmount, 0);
+});

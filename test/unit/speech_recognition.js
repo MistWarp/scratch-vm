@@ -1,0 +1,31 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const Speech = require('../../src/extensions/scratch3_speech2text');
+const RuntimeEvents = require('../../src/engine/runtime-events');
+const EventEmitter = require('events');
+
+test('speech recognition ignores incomplete responses and accepts a final transcript', async () => {
+    const runtime = new EventEmitter();
+    runtime.targets = [];
+    const states = [];
+    runtime.emitMicListening = active => states.push(active);
+    const speech = new Speech(runtime);
+    speech._startListening = () => runtime.emitMicListening(true);
+    const first = speech.listenAndWait();
+    const second = speech.listenAndWait();
+    const reply = data => speech._onTranscriptionFromServer({data: JSON.stringify(data)});
+    reply(null);
+    reply({alternatives: []});
+    reply({alternatives: [{transcript: 42}], isFinal: true});
+    reply({alternatives: [{transcript: 'partial'}], stability: 0.1});
+    assert.equal(speech.getSpeech(), '');
+    assert.deepEqual(states, [true]);
+    reply({alternatives: [{transcript: ' Hello! '}], isFinal: true});
+    await Promise.all([first, second]);
+    assert.deepEqual(states, [true, false]);
+    assert.equal(speech.getSpeech(), 'hello');
+    assert.equal(speech.whenIHearHat({PHRASE: 'HELLO?'}), true);
+    runtime.emit(RuntimeEvents.PROJECT_START);
+    assert.equal(speech.whenIHearHat({PHRASE: 'hello'}), false);
+    assert.equal(speech.getSpeech(), 'hello');
+});

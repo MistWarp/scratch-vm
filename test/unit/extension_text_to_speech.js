@@ -39,3 +39,53 @@ test('use localized spoken language name in place of localized written language 
     // i.e. should not be 'Chino (simplificado)'
     assert.strictEqual(localizedNameForChineseInSpanish, 'Chino (mandarín)');
 });
+
+test('speech encodes the request, waits for stop and releases the player', async t => {
+    const {setFetch} = require('../../src/util/fetch-with-timeout');
+    const previousWindow = global.window;
+    global.window = {AbortController};
+    t.after(() => {
+        setFetch(global.fetch);
+        if (previousWindow === undefined) delete global.window;
+        else global.window = previousWindow;
+    });
+    let request;
+    setFetch(url => {
+        request = new URL(url);
+        return Promise.resolve(new Response(new Uint8Array([2])));
+    });
+    let stop;
+    const player = {
+        id: 'speech',
+        setPlaybackRate () {},
+        connect () {},
+        play () {},
+        on (event, callback) {
+            if (event === 'stop') stop = callback;
+        },
+        stop () {
+            stop();
+        }
+    };
+    const speech = new TextToSpeech({
+        ...fakeRuntime,
+        getTargetForStage: () => ({textToSpeechLanguage: 'en'}),
+        audioEngine: {
+            decodeSoundPlayer: () => Promise.resolve(player),
+            createEffectChain: () => ({set () {}})
+        }
+    });
+    const state = {};
+    const target = {
+        getCustomState: key => state[key],
+        setCustomState: (key, value) => { state[key] = value; }
+    };
+    const words = 'a & b?' + 'z'.repeat(130);
+    const pending = speech.speakAndWait({WORDS: words}, {target});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.strictEqual(request.searchParams.get('text'), words.slice(0, 128));
+    assert.strictEqual(speech._soundPlayers.get(player.id), player);
+    speech._stopAllSpeech();
+    await pending;
+    assert.strictEqual(speech._soundPlayers.size, 0);
+});

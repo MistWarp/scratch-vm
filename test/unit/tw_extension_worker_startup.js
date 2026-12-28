@@ -2,7 +2,7 @@ const {test} = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
 const vm = require('vm');
-const source = fs.readFileSync(require.resolve('../../src/extension-support/extension-worker'), 'utf8');
+const source = fs.readFileSync(require.resolve('../../dist/src/extension-support/extension-worker'), 'utf8');
 
 const startWorker = behavior => {
     let finish;
@@ -12,6 +12,7 @@ const startWorker = behavior => {
     const result = new Promise(resolve => { finish = resolve; });
     const context = {
         module: {exports: {}},
+        exports: {},
         setTimeout: (callback, ms) => {
             timers.push({callback, ms, cleared: false});
             return timers.length;
