@@ -9,13 +9,17 @@ interface Runtime extends CostumeRuntime {
     audioEngine?: Sprite.AudioEngine | null;
     isPackaged?: boolean;
     assetManager: AssetManager;
-    storage: NonNullable<CostumeRuntime['storage']> & {
+    storage?: NonNullable<CostumeRuntime['storage']> & {
         AssetType: {ImageVector: AssetType; ImageBitmap: AssetType; Sound: AssetType};
         createAsset (type: AssetType, format: string, data: Uint8Array, id: string, generate: false): Asset;
     };
     extensionManager?: {securityManager?: {canFetch (url: string): boolean | Promise<boolean>}};
 }
 
+const requireStorage = (runtime: Runtime) => {
+    if (!runtime.storage) throw new TypeError('Missing storage');
+    return runtime.storage;
+};
 import Cast = require('../util/cast');
 import Base64Util = require('../util/base64-util');
 import staticFetch = require('../util/tw-static-fetch');
@@ -105,7 +109,7 @@ class Scratch3AssetsBlocks {
     }
 
     _retag (asset: Asset, assetType: AssetType): Asset {
-        return this.runtime.storage.createAsset(
+        return requireStorage(this.runtime).createAsset(
             assetType,
             asset.dataFormat,
             asset.data,
@@ -149,7 +153,7 @@ class Scratch3AssetsBlocks {
             return;
         }
 
-        const storage = this.runtime.storage;
+        const storage = requireStorage(this.runtime);
         const dataFormat = entry.asset.dataFormat;
         const assetType = dataFormat === 'svg' ?
             storage.AssetType.ImageVector :
@@ -181,7 +185,7 @@ class Scratch3AssetsBlocks {
             return;
         }
 
-        const storage = this.runtime.storage;
+        const storage = requireStorage(this.runtime);
         const dataFormat = entry.asset.dataFormat;
         const asset = this._retag(entry.asset, storage.AssetType.Sound);
 

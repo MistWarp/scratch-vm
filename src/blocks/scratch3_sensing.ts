@@ -9,7 +9,7 @@ interface Runtime {
     screenRefreshTime: number;
     audioEngine?: {getLoudness (): number};
     getSpriteTargetByName (name: string): Target | null | undefined;
-    getTargetForStage (): Target | null;
+    getTargetForStage (): Target | null | undefined;
     on (event: 'ANSWER', listener: (answer: string) => void): void;
     on (event: 'STOP_FOR_TARGET', listener: (target: Target) => void): void;
     on (event: 'PROJECT_START' | 'PROJECT_STOP_ALL' | 'RUNTIME_DISPOSED', listener: () => void): void;

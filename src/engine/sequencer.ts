@@ -50,7 +50,7 @@ interface Runtime extends execute.Runtime {
     currentMSecs: number;
     stopAll (): void;
     stopForTarget (target: Target, thread: Thread): void;
-    startHats (opcode: string, match?: Record<string, string> | null, target?: Target | null): Thread[];
+    startHats (opcode: string, match?: Record<string, string> | null, target?: Target | null): Thread[] | undefined;
     ioDevices: Record<string, object>;
     currentStepTime: number;
     threads: Thread[];

@@ -1,3 +1,7 @@
+const required = <T>(value: T | undefined): T => {
+    if (!value) throw new TypeError('Missing stage or renderer');
+    return value;
+};
 import type Target = require('../sprites/rendered-target');
 type Input = string | number | boolean;
 type Fields = Record<string, {value: string}>;
@@ -5,7 +9,7 @@ import type BaseTarget = require('../engine/target');
 type Bubble = BaseTarget.CustomStates['Scratch.looks'];
 type Thread = {status: number};
 interface HatStarter {
-    startHats (opcode: 'event_whenbackdropswitchesto', match: {BACKDROP: string}): Thread[];
+    startHats (opcode: 'event_whenbackdropswitchesto', match: {BACKDROP: string}): Thread[] | undefined;
 }
 interface Util extends HatStarter {
     target: Target;
@@ -17,13 +21,13 @@ interface Runtime extends HatStarter {
     targets: Target[];
     threads: Thread[];
     isWaitingThread (thread: Thread): boolean;
-    getTargetForStage (): Target;
+    getTargetForStage (): Target | undefined;
     requestRedraw (): void;
     on (event: 'PROJECT_STOP_ALL', listener: () => void): void;
     on (event: 'targetWasRemoved', listener: (target: Target) => void): void;
     on (event: 'SAY', listener: (target: Target, type: Bubble['type'], text: Input) => void): void;
     emit (event: 'SAY', target: Target, type: Bubble['type'], message: Input): void;
-    renderer: {
+    renderer?: {
         createDrawable (layer: string): number;
         destroyDrawable (id: number, layer: string): void;
         destroySkin (id: number): void;
@@ -167,8 +171,8 @@ class Scratch3LooksBlocks {
     _onTargetWillExit (target: Target) {
         const bubbleState = target.getCustomState(Scratch3LooksBlocks.STATE_KEY);
         if (bubbleState && bubbleState.drawableId && bubbleState.skinId) {
-            this.runtime.renderer.destroyDrawable(bubbleState.drawableId, StageLayering.SPRITE_LAYER);
-            this.runtime.renderer.destroySkin(bubbleState.skinId);
+            required(this.runtime.renderer).destroyDrawable(bubbleState.drawableId, StageLayering.SPRITE_LAYER);
+            required(this.runtime.renderer).destroySkin(bubbleState.skinId);
             bubbleState.drawableId = null;
             bubbleState.skinId = null;
             this.runtime.requestRedraw();
@@ -197,7 +201,7 @@ class Scratch3LooksBlocks {
     _positionBubble (target: Target) {
         if (!target.visible) return;
         const bubbleState = this._getBubbleState(target);
-        const [bubbleWidth, bubbleHeight] = this.runtime.renderer.getCurrentSkinSize(bubbleState.drawableId!);
+        const [bubbleWidth, bubbleHeight] = required(this.runtime.renderer).getCurrentSkinSize(bubbleState.drawableId!);
         let targetBounds: NonNullable<ReturnType<Target['getBoundsForBubble']>>;
         try {
             targetBounds = target.getBoundsForBubble()!;
@@ -211,7 +215,7 @@ class Scratch3LooksBlocks {
                 bottom: target.y
             };
         }
-        const stageSize = this.runtime.renderer.getNativeSize();
+        const stageSize = required(this.runtime.renderer).getNativeSize();
         const stageBounds = {
             left: -stageSize[0] / 2,
             right: stageSize[0] / 2,
@@ -227,7 +231,7 @@ class Scratch3LooksBlocks {
             bubbleState.onSpriteRight = true;
             this._renderBubble(target);
         } else {
-            this.runtime.renderer.updateDrawablePosition(bubbleState.drawableId!, [
+            required(this.runtime.renderer).updateDrawablePosition(bubbleState.drawableId!, [
                 bubbleState.onSpriteRight ? (
                     Math.max(
                         stageBounds.left, // Bubble should not extend past left edge of stage
@@ -521,7 +525,7 @@ class Scratch3LooksBlocks {
     }
 
     switchBackdrop (args: {BACKDROP: Input}, util: Util) {
-        this._setBackdrop(this.runtime.getTargetForStage(), args.BACKDROP, false, util);
+        this._setBackdrop(required(this.runtime.getTargetForStage()), args.BACKDROP, false, util);
     }
 
     switchBackdropAndWait (args: {BACKDROP: Input}, util: Util) {
@@ -529,12 +533,12 @@ class Scratch3LooksBlocks {
         if (!util.stackFrame.startedThreads) {
             // No - switch the backdrop.
             util.stackFrame.startedThreads = this._setBackdrop(
-                this.runtime.getTargetForStage(),
+                required(this.runtime.getTargetForStage()),
                 args.BACKDROP,
                 false,
                 util
             );
-            if (util.stackFrame.startedThreads.length === 0) {
+            if (required(util.stackFrame.startedThreads).length === 0) {
                 // Nothing was started.
                 return;
             }
@@ -545,14 +549,14 @@ class Scratch3LooksBlocks {
         // runtime.threads. Threads that have run all their blocks, or are
         // marked done but still in runtime.threads are still considered to
         // be waiting.
-        const waiting = util.stackFrame.startedThreads
+        const waiting = required(util.stackFrame.startedThreads)
             .some(thread => instance.runtime.threads.indexOf(thread) !== -1);
         if (waiting) {
             // If all threads are waiting for the next tick or later yield
             // for a tick as well. Otherwise yield until the next loop of
             // the threads.
             if (
-                util.stackFrame.startedThreads
+                required(util.stackFrame.startedThreads)
                     .every(thread => instance.runtime.isWaitingThread(thread))
             ) {
                 util.yieldTick();
@@ -563,7 +567,7 @@ class Scratch3LooksBlocks {
     }
 
     nextBackdrop (args: unknown, util: Util) {
-        const stage = this.runtime.getTargetForStage();
+        const stage = required(this.runtime.getTargetForStage());
         this._setBackdrop(
             stage, stage.currentCostume + 1, true, util
         );
@@ -645,7 +649,7 @@ class Scratch3LooksBlocks {
     }
 
     getBackdropNumberName (args: {NUMBER_NAME: Input}) {
-        const stage = this.runtime.getTargetForStage();
+        const stage = required(this.runtime.getTargetForStage());
         if (args.NUMBER_NAME === 'number') {
             return stage.currentCostume + 1;
         }

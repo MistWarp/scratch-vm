@@ -392,8 +392,8 @@ class Blocks {
      * @param {?string} id ID of block to query.
      * @return {?string} ID of top-level script block.
      */
-    getTopLevelScript (id: string) {
-        let block = this._blocks[id];
+    getTopLevelScript (id: string | null) {
+        let block = this._blocks[String(id)];
         if (typeof block === 'undefined') return null;
         while (block.parent !== null) {
             block = this._blocks[String(block.parent)];
@@ -909,7 +909,7 @@ class Blocks {
      * Block management: change block field values
      * @param {!object} args Blockly change event to be processed
      */
-    changeBlock (args: Change, _runtime?: Runtime) {
+    changeBlock (args: Change, _runtime?: object) {
         // Validate
         if (['field', 'mutation', 'checkbox'].indexOf(args.element) === -1) return;
         let block = this._blocks[args.id];

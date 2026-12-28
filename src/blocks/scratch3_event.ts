@@ -5,7 +5,7 @@ interface Thread {status: number; topBlock: string}
 interface Runtime {
     audioEngine?: {getLoudness (): number} | null;
     on (event: 'KEY_PRESSED', handler: (key: string) => void): void;
-    startHats (opcode: string, fields: {KEY_OPTION: string}): Thread[];
+    startHats (opcode: string, fields: {KEY_OPTION: string}): Thread[] | undefined;
     threads: Thread[];
     isWaitingThread (thread: Thread): boolean;
 }

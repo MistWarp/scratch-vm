@@ -1,17 +1,8 @@
-interface HatBlock {
-    opcode: string;
-}
-type Fields = Record<string, {value: string | number | boolean}>;
+type Fields = Record<string, {value: unknown}>;
 interface ScriptList extends Array<RuntimeScriptCache> {
     fieldIndex?: {field: string; byValue: Map<unknown, RuntimeScriptCache[]>};
 }
-interface Container {
-    _scripts: string[];
-    _cache: {scripts: Record<string, ScriptList>};
-    getBlock (id: string): HatBlock;
-    getFields (block: HatBlock): Fields;
-    getInputs (block: HatBlock): Record<string, {block: string}>;
-}
+type Container = import('./blocks');
 
 /**
  * @fileoverview
@@ -69,6 +60,7 @@ class RuntimeScriptCache {
 
         const block = container.getBlock(blockId);
         const fields = container.getFields(block);
+        if (!fields) throw new TypeError('Missing script fields');
 
         /**
          * Formatted fields or fields of input blocks ready for comparison in
@@ -110,7 +102,7 @@ const NO_SCRIPTS = Object.freeze([]);
  * @returns {Array.<RuntimeScriptCache>} - Array of RuntimeScriptCache cache
  *   objects
  */
-const getScripts = function (blocks: Container, opcode: string) {
+const getScripts = function (blocks: Container, opcode: string): ScriptList {
     let scripts = blocks._cache.scripts[opcode];
     if (!scripts) {
         scripts = blocks._cache.scripts[opcode] = [];
@@ -119,6 +111,7 @@ const getScripts = function (blocks: Container, opcode: string) {
         for (let i = 0; i < allScripts.length; i++) {
             const topBlockId = allScripts[i];
             const block = blocks.getBlock(topBlockId);
+            if (!block) throw new TypeError('Missing top-level script');
             if (block.opcode === opcode) {
                 scripts.push(new RuntimeScriptCache(blocks, topBlockId));
             }

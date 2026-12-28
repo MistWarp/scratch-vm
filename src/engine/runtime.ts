@@ -1,85 +1,217 @@
+interface Events {
+    on <Args extends unknown[]>(event: string, listener: (...args: Args) => void): this;
+    off <Args extends unknown[]>(event: string, listener: (...args: Args) => void): this;
+    emit (event: string, ...args: unknown[]): boolean;
+    once <Args extends unknown[]>(event: string, listener: (...args: Args) => void): this;
+    removeListener <Args extends unknown[]>(event: string, listener: (...args: Args) => void): this;
+    removeAllListeners (event?: string): this;
+    listenerCount (event: string): number;
+}
+declare function require (name: 'events'): new () => Events;
+
+declare function require (name: 'uuid'): {v1 (): string};
 const EventEmitter = require('events');
 const uuid = require('uuid');
 
-const Blocks = require('./blocks');
-const BlocksRuntimeCache = require('./blocks-runtime-cache');
-const Profiler = require('./profiler');
-const Sequencer = require('./sequencer');
-const execute = require('./execute.js');
-const compilerExecute = require('../compiler/jsexecute');
-const listSearch = require('../compiler/list-search');
+import Blocks = require('./blocks');
+import BlocksRuntimeCache = require('./blocks-runtime-cache');
+import Profiler = require('./profiler');
+import Sequencer = require('./sequencer');
+import execute = require('./execute.js');
+import compilerExecute = require('../compiler/jsexecute');
+import listSearch = require('../compiler/list-search');
+import compilers = require('../compiler/mists-utils');
 const {
     mistsUtils: mistsUtilsCompiler,
     core: mistWarpCompiler,
     gallery: galleryCompiler
-} = require('../compiler/mists-utils');
-const {resolveCompilerType} = require('../compiler/extension-compiler');
-const TargetType = require('../extension-support/target-type');
-const Thread = require('./thread');
+} = compilers;
+import extensionCompiler = require('../compiler/extension-compiler');
+const {resolveCompilerType} = extensionCompiler;
+import TargetType = require('../extension-support/target-type');
+import Thread = require('./thread');
 const STATUS_DONE = Thread.STATUS_DONE;
-const ArrayUtil = require('../util/array-util');
-const log = require('../util/log');
-const maybeFormatMessage = require('../util/maybe-format-message');
-const StageLayering = require('./stage-layering');
-const Variable = require('./variable');
-const xmlEscape = require('../util/xml-escape');
-const ScratchLinkWebSocket = require('../util/scratch-link-websocket');
-const FontManager = require('./tw-font-manager');
-const AssetManager = require('./mw-asset-manager');
-const fetchWithTimeout = require('../util/fetch-with-timeout');
-const platform = require('./tw-platform.js');
-const safeStringify = require('../util/tw-safe-stringify.js');
-const MonitorState = require('./tw-monitor-state.js');
-const Sampler = require('./tw-sampler.js');
-const RuntimeEvents = require('./runtime-events');
-const ScratchBlocksToolbox = require('../extension-support/scratch-blocks-toolbox');
-const ProjectOptionsComment = require('../serialization/project-options-comment');
+import ArrayUtil = require('../util/array-util');
+import log = require('../util/log');
+import maybeFormatMessage = require('../util/maybe-format-message');
+import StageLayering = require('./stage-layering');
+import Variable = require('./variable');
+import xmlEscape = require('../util/xml-escape');
+import ScratchLinkWebSocket = require('../util/scratch-link-websocket');
+import FontManager = require('./tw-font-manager');
+import AssetManager = require('./mw-asset-manager');
+import fetchWithTimeout = require('../util/fetch-with-timeout');
+import platform = require('./tw-platform.js');
+import safeStringify = require('../util/tw-safe-stringify.js');
+import MonitorState = require('./tw-monitor-state.js');
+import Sampler = require('./tw-sampler.js');
+import RuntimeEvents = require('./runtime-events');
+import ScratchBlocksToolbox = require('../extension-support/scratch-blocks-toolbox');
+import ProjectOptionsComment = require('../serialization/project-options-comment');
 
 // Virtual I/O devices.
-const Clock = require('../io/clock');
-const Cloud = require('../io/cloud');
-const Keyboard = require('../io/keyboard');
-const Mouse = require('../io/mouse');
-const MouseWheel = require('../io/mouseWheel');
-const UserData = require('../io/userData');
-const Video = require('../io/video');
+import Clock = require('../io/clock');
+import Cloud = require('../io/cloud');
+import Keyboard = require('../io/keyboard');
+import Mouse = require('../io/mouse');
+import MouseWheel = require('../io/mouseWheel');
+import UserData = require('../io/userData');
+import Video = require('../io/video');
 
-const StringUtil = require('../util/string-util');
-const MathUtil = require('../util/math-util');
-const uid = require('../util/uid');
+import StringUtil = require('../util/string-util');
+import MathUtil = require('../util/math-util');
+import uid = require('../util/uid');
 
-const defaultBlockPackages = {
-    scratch3_control: require('../blocks/scratch3_control'),
-    scratch3_event: require('../blocks/scratch3_event'),
-    scratch3_looks: require('../blocks/scratch3_looks'),
-    scratch3_motion: require('../blocks/scratch3_motion'),
-    scratch3_operators: require('../blocks/scratch3_operators'),
-    scratch3_sound: require('../blocks/scratch3_sound'),
-    scratch3_sensing: require('../blocks/scratch3_sensing'),
-    scratch3_data: require('../blocks/scratch3_data'),
-    scratch3_procedures: require('../blocks/scratch3_procedures'),
-    scratch3_assets: require('../blocks/scratch3_assets')
+import scratch3_control = require('../blocks/scratch3_control');
+import scratch3_event = require('../blocks/scratch3_event');
+import scratch3_looks = require('../blocks/scratch3_looks');
+import scratch3_motion = require('../blocks/scratch3_motion');
+import scratch3_operators = require('../blocks/scratch3_operators');
+import scratch3_sound = require('../blocks/scratch3_sound');
+import scratch3_sensing = require('../blocks/scratch3_sensing');
+import scratch3_data = require('../blocks/scratch3_data');
+import scratch3_procedures = require('../blocks/scratch3_procedures');
+import scratch3_assets = require('../blocks/scratch3_assets');
+import type Target = require('../sprites/rendered-target');
+import type Sprite = require('../sprites/sprite');
+import type ExtensionManager = require('../extension-support/extension-manager');
+import type BlockUtility = require('./block-utility');
+import type IR = require('../compiler/intermediate');
+import type SB3 = require('../serialization/sb3');
+
+type Dict<T> = Record<string, T>;
+type Listener = () => void;
+type Toolbox = typeof ScratchBlocksToolbox;
+type InputOf<K extends keyof Toolbox, N extends number> = Toolbox[K] extends (...args: infer A) => unknown ? A[N] : never;
+type Fill = Parameters<Toolbox['fillExtensionCategory']>;
+type Category = InputOf<'getBlocksJSON', 0>[number];
+type Header = Fill[1];
+type Extension = Fill[2];
+type Descriptor = NonNullable<InstanceType<typeof IR.IntermediateInput>['inputs']['compiler']>;
+type CompilerBlock = {opcode?: string; blockType: string; returnType?: string; type?: string;
+    compFunc?: string | NonNullable<Descriptor['compFunc']>};
+type CompilerInfo = {id?: string; blocks?: (CompilerBlock | string)[] | null};
+type ThreadOptions = {stackClick?: boolean; updateMonitor?: boolean; target?: Target | null};
+type RuntimeOptions = {maxClones: number; miscLimits: boolean; fencing: boolean; caseSensitiveLists: boolean};
+type CompilerOptions = {enabled: boolean; warpTimer: boolean};
+type Addon = {
+    procedureCode: string;
+    arguments?: string[];
+    argumentDefaults?: unknown[];
+    return?: 1 | 2;
+    yields?: boolean;
+    hidden?: boolean;
+    callback (args: Dict<unknown> | null, util: BlockUtility): unknown;
+};
+type Products = Dict<unknown>[];
+type ProjectSettings = {
+    framerate?: number; turbo?: boolean; hq?: boolean; width?: number; height?: number;
+    runtimeOptions?: Partial<RuntimeOptions>; interpolation?: boolean; products?: Products;
+    items?: Products; categoryOrder?: string[]; testEntitlements?: Dict<string[]>; mistwarpTheme?: unknown;
+};
+type IoDevices = {
+    clock: Clock; cloud: Cloud; keyboard: Keyboard; mouse: Mouse; mouseWheel: MouseWheel;
+    userData: UserData; video: Video;
+};
+type Peripheral = {
+    scan (): void; connect (id: string | number): void; disconnect (): void; isConnected (): boolean;
+};
+type SocketFactory = (type: string) => ScratchLinkWebSocket;
+type Renderer = NonNullable<Target.Runtime['renderer']> & NonNullable<ConstructorParameters<typeof Video>[0]['renderer']> &
+    ConstructorParameters<typeof scratch3_looks>[0]['renderer'] & {
+        pick (x: number, y: number): number;
+        draw (): void;
+        setStageSize (left: number, right: number, bottom: number, top: number): void;
+        setLayerGroupOrdering (layers: string[]): void;
+        setUseHighQualityRender (enabled: boolean): void;
+        setCustomFonts? (fonts: Dict<string>): void | Promise<void>;
+        setPrivateSkinAccess? (enabled: boolean): void;
+        offscreenTouching: boolean; useHighQualityRender: boolean;
+    };
+type StorageServices = NonNullable<Parameters<typeof SB3.serialize>[0]['storage']> &
+    NonNullable<ConstructorParameters<typeof FontManager>[0]['storage']> &
+    NonNullable<ConstructorParameters<typeof AssetManager>[0]['storage']> &
+    ConstructorParameters<typeof scratch3_assets>[0]['storage'] & {
+        scratchFetch: {
+            setMetadata (key: string, value: string): void;
+            RequestMetadata: {RunId: string};
+            scratchFetch: Parameters<typeof fetchWithTimeout.setFetch>[0];
+        };
+    };
+type Storage = Omit<StorageServices, 'createAsset'> & {
+    createAsset (kind: {name: string} | null, format: string, data: Uint8Array, id: string | null,
+        generate: boolean): NonNullable<Sprite.Costume['asset']> & AssetManager['assets'][number]['asset'];
+};
+type AudioEngine = Sprite.AudioEngine & {getLoudness (): number};
+type AssetProgress = Parameters<ConstructorParameters<typeof import('../serialization/project-asset-load')>[0]['emitAssetProgress']>[0];
+type BitmapAdapter = Parameters<typeof SB3.serialize>[0]['v2BitmapAdapter'];
+type PauseMap = Map<Thread, {status: number; time: number}>;
+type Script = ReturnType<typeof BlocksRuntimeCache.getScripts>[number];
+type State = ReturnType<typeof cloudDataManager>;
+const required = <T>(value: T | null | undefined): T => {
+    if (value == null) throw new TypeError('Missing VM runtime state');
+    return value;
+};
+const executable = (thread: Thread): thread is Thread & Parameters<typeof compilerExecute>[0] =>
+    thread.target !== null && (thread.compiledFunction !== null || thread.generator !== null);
+const messageOf = (error: unknown) => error && typeof error === 'object' && 'message' in error ?
+    error.message : undefined;
+const member = (object: object, key: string) => {
+    const value: unknown = Reflect.get(object, key);
+    return value;
+};
+const isArray = (value: unknown): value is unknown[] => Array.isArray(value);
+const isCompiler = (value: unknown): value is NonNullable<Descriptor['compFunc']> => typeof value === 'function';
+const isRecord = (value: unknown): value is Dict<unknown> => !!value && typeof value === 'object';
+const isProducts = (value: unknown): value is Products => Array.isArray(value) && value.every(isRecord);
+const isEntitlements = (value: unknown): value is Dict<string[]> => isRecord(value) &&
+    Object.values(value).every(users => Array.isArray(users) && users.every((user: unknown) => typeof user === 'string'));
+const isRuntimeOptions = (value: unknown): value is Partial<RuntimeOptions> => isRecord(value) &&
+    (value.maxClones === undefined || typeof value.maxClones === 'number') &&
+    ['miscLimits', 'fencing', 'caseSensitiveLists'].every(k => value[k] === undefined || typeof value[k] === 'boolean');
+const isPackageName = (key: string): key is keyof typeof defaultBlockPackages =>
+    Object.prototype.hasOwnProperty.call(defaultBlockPackages, key);
+const isPrimitive = (value: unknown): value is NonNullable<Fill[0]['_primitives'][string]> =>
+    typeof value === 'function';
+type BlockPackage = {
+    getPrimitives? (): Dict<unknown>;
+    getHats? (): Fill[0]['_hats'];
+    getMonitored? (): object;
 };
 
-const withListener = (listeners, listener) => (listeners === null ? [listener] : listeners.concat(listener));
+const defaultBlockPackages = {
+    scratch3_control,
+    scratch3_event,
+    scratch3_looks,
+    scratch3_motion,
+    scratch3_operators,
+    scratch3_sound,
+    scratch3_sensing,
+    scratch3_data,
+    scratch3_procedures,
+    scratch3_assets
+};
 
-const withoutListener = (listeners, listener) => {
+const withListener = (listeners: Listener[] | null, listener: Listener) => (listeners === null ? [listener] : listeners.concat(listener));
+
+const withoutListener = (listeners: Listener[] | null, listener?: Listener) => {
+    if (!listener) return listeners;
     const index = listeners === null ? -1 : listeners.indexOf(listener);
-    if (index === -1) return listeners;
+    if (!listeners || index === -1) return listeners;
     if (listeners.length === 1) return null;
     return listeners.slice(0, index).concat(listeners.slice(index + 1));
 };
 
-const callListeners = listeners => {
+const callListeners = (listeners: Listener[]) => {
     for (let i = 0; i < listeners.length; i++) {
         listeners[i]();
     }
 };
 
-const ThreadPause = require('./thread-pause');
-const interpolate = require('./tw-interpolate');
-const FrameLoop = require('./tw-frame-loop');
-const MonitorRecord = require('./monitor-record.js');
+import ThreadPause = require('./thread-pause');
+import interpolate = require('./tw-interpolate');
+import FrameLoop = require('./tw-frame-loop');
+import MonitorRecord = require('./monitor-record.js');
 
 /**
  * A pair of functions used to manage the cloud variable limit,
@@ -109,7 +241,7 @@ const MonitorRecord = require('./monitor-record.js');
  * @return {CloudDataManager} The functions to be used when adding or removing a
  * cloud variable.
  */
-const cloudDataManager = cloudOptions => {
+const cloudDataManager = (cloudOptions: {limit: number}) => {
     let count = 0;
 
     const canAddCloudVariable = () => count < cloudOptions.limit;
@@ -156,6 +288,166 @@ let stepThreadsProfilerId = -1;
 const RAW_SOURCE_EXTENSION_IDS = new Set(['patching', 'mistsutils']);
 
 class Runtime extends EventEmitter {
+    declare static readonly SCRIPT_GLOW_ON: typeof RuntimeEvents.SCRIPT_GLOW_ON;
+    declare static readonly SCRIPT_GLOW_OFF: typeof RuntimeEvents.SCRIPT_GLOW_OFF;
+    declare static readonly BLOCK_GLOW_ON: typeof RuntimeEvents.BLOCK_GLOW_ON;
+    declare static readonly BLOCK_GLOW_OFF: typeof RuntimeEvents.BLOCK_GLOW_OFF;
+    declare static readonly HAS_CLOUD_DATA_UPDATE: typeof RuntimeEvents.HAS_CLOUD_DATA_UPDATE;
+    declare static readonly TURBO_MODE_ON: typeof RuntimeEvents.TURBO_MODE_ON;
+    declare static readonly TURBO_MODE_OFF: typeof RuntimeEvents.TURBO_MODE_OFF;
+    declare static readonly RUNTIME_OPTIONS_CHANGED: typeof RuntimeEvents.RUNTIME_OPTIONS_CHANGED;
+    declare static readonly COMPILER_OPTIONS_CHANGED: typeof RuntimeEvents.COMPILER_OPTIONS_CHANGED;
+    declare static readonly FRAMERATE_CHANGED: typeof RuntimeEvents.FRAMERATE_CHANGED;
+    declare static readonly INTERPOLATION_CHANGED: typeof RuntimeEvents.INTERPOLATION_CHANGED;
+    declare static readonly STAGE_SIZE_CHANGED: typeof RuntimeEvents.STAGE_SIZE_CHANGED;
+    declare static readonly COMPILE_ERROR: typeof RuntimeEvents.COMPILE_ERROR;
+    declare static readonly BEFORE_EXECUTE: typeof RuntimeEvents.BEFORE_EXECUTE;
+    declare static readonly RUNTIME_PAUSED: typeof RuntimeEvents.RUNTIME_PAUSED;
+    declare static readonly RUNTIME_UNPAUSED: typeof RuntimeEvents.RUNTIME_UNPAUSED;
+    declare static readonly AFTER_EXECUTE: typeof RuntimeEvents.AFTER_EXECUTE;
+    declare static readonly ASSET_PROGRESS: typeof RuntimeEvents.ASSET_PROGRESS;
+    declare static readonly PROJECT_START: typeof RuntimeEvents.PROJECT_START;
+    declare static readonly PROJECT_RUN_START: typeof RuntimeEvents.PROJECT_RUN_START;
+    declare static readonly PROJECT_RUN_STOP: typeof RuntimeEvents.PROJECT_RUN_STOP;
+    declare static readonly PROJECT_STOP_ALL: typeof RuntimeEvents.PROJECT_STOP_ALL;
+    declare static readonly STOP_FOR_TARGET: typeof RuntimeEvents.STOP_FOR_TARGET;
+    declare static readonly VISUAL_REPORT: typeof RuntimeEvents.VISUAL_REPORT;
+    declare static readonly PROJECT_LOADED: typeof RuntimeEvents.PROJECT_LOADED;
+    declare static readonly PROJECT_CHANGED: typeof RuntimeEvents.PROJECT_CHANGED;
+    declare static readonly TOOLBOX_EXTENSIONS_NEED_UPDATE: typeof RuntimeEvents.TOOLBOX_EXTENSIONS_NEED_UPDATE;
+    declare static readonly TARGETS_UPDATE: typeof RuntimeEvents.TARGETS_UPDATE;
+    declare static readonly SPRITE_INFO_CHANGED: typeof RuntimeEvents.SPRITE_INFO_CHANGED;
+    declare static readonly MONITORS_UPDATE: typeof RuntimeEvents.MONITORS_UPDATE;
+    declare static readonly BLOCK_DRAG_UPDATE: typeof RuntimeEvents.BLOCK_DRAG_UPDATE;
+    declare static readonly BLOCK_DRAG_END: typeof RuntimeEvents.BLOCK_DRAG_END;
+    declare static readonly EXTENSION_ADDED: typeof RuntimeEvents.EXTENSION_ADDED;
+    declare static readonly EXTENSION_REMOVED: typeof RuntimeEvents.EXTENSION_REMOVED;
+    declare static readonly EXTENSIONS_REORDERED: typeof RuntimeEvents.EXTENSIONS_REORDERED;
+    declare static readonly EXTENSION_FIELD_ADDED: typeof RuntimeEvents.EXTENSION_FIELD_ADDED;
+    declare static readonly PERIPHERAL_LIST_UPDATE: typeof RuntimeEvents.PERIPHERAL_LIST_UPDATE;
+    declare static readonly USER_PICKED_PERIPHERAL: typeof RuntimeEvents.USER_PICKED_PERIPHERAL;
+    declare static readonly PERIPHERAL_CONNECTED: typeof RuntimeEvents.PERIPHERAL_CONNECTED;
+    declare static readonly PERIPHERAL_DISCONNECTED: typeof RuntimeEvents.PERIPHERAL_DISCONNECTED;
+    declare static readonly PERIPHERAL_REQUEST_ERROR: typeof RuntimeEvents.PERIPHERAL_REQUEST_ERROR;
+    declare static readonly PERIPHERAL_CONNECTION_LOST_ERROR: typeof RuntimeEvents.PERIPHERAL_CONNECTION_LOST_ERROR;
+    declare static readonly PERIPHERAL_SCAN_TIMEOUT: typeof RuntimeEvents.PERIPHERAL_SCAN_TIMEOUT;
+    declare static readonly MIC_LISTENING: typeof RuntimeEvents.MIC_LISTENING;
+    declare static readonly BLOCKSINFO_UPDATE: typeof RuntimeEvents.BLOCKSINFO_UPDATE;
+    declare static readonly RUNTIME_STARTED: typeof RuntimeEvents.RUNTIME_STARTED;
+    declare static readonly RUNTIME_STOPPED: typeof RuntimeEvents.RUNTIME_STOPPED;
+    declare static readonly RUNTIME_DISPOSED: typeof RuntimeEvents.RUNTIME_DISPOSED;
+    declare static readonly BLOCKS_NEED_UPDATE: typeof RuntimeEvents.BLOCKS_NEED_UPDATE;
+    declare static readonly PLATFORM_MISMATCH: typeof RuntimeEvents.PLATFORM_MISMATCH;
+    declare static readonly THREAD_ERROR: typeof RuntimeEvents.THREAD_ERROR;
+    declare static readonly THREAD_STARTED: typeof RuntimeEvents.THREAD_STARTED;
+    declare static readonly HATS_STARTED: typeof RuntimeEvents.HATS_STARTED;
+    declare static readonly CLONE_LIMIT_REACHED: typeof RuntimeEvents.CLONE_LIMIT_REACHED;
+    declare static readonly BREAKPOINT_HIT: typeof RuntimeEvents.BREAKPOINT_HIT;
+    declare static readonly PRODUCTS_CHANGED: typeof RuntimeEvents.PRODUCTS_CHANGED;
+    declare static readonly ITEMS_CHANGED: typeof RuntimeEvents.ITEMS_CHANGED;
+    declare static readonly ENTITLEMENTS_CHANGED: typeof RuntimeEvents.ENTITLEMENTS_CHANGED;
+    declare static readonly EXTENSION_CONSOLE: typeof RuntimeEvents.EXTENSION_CONSOLE;
+    declare static readonly EXTENSION_ERROR: typeof RuntimeEvents.EXTENSION_ERROR;
+    declare static readonly EXTENSION_RELOADED: typeof RuntimeEvents.EXTENSION_RELOADED;
+    declare static readonly PROJECT_CODE_ALLOWED: typeof RuntimeEvents.PROJECT_CODE_ALLOWED;
+    declare static readonly TARGET_SCRIPTS_REPLACED: typeof RuntimeEvents.TARGET_SCRIPTS_REPLACED;
+    declare static readonly KEY_PRESSED: typeof RuntimeEvents.KEY_PRESSED;
+    declare static readonly SAY: typeof RuntimeEvents.SAY;
+    declare static readonly QUESTION: typeof RuntimeEvents.QUESTION;
+    declare static readonly ANSWER: typeof RuntimeEvents.ANSWER;
+    declare static readonly PLAY_NOTE: typeof RuntimeEvents.PLAY_NOTE;
+    declare static readonly TARGET_WAS_CREATED: typeof RuntimeEvents.TARGET_WAS_CREATED;
+    declare static readonly TARGET_WAS_REMOVED: typeof RuntimeEvents.TARGET_WAS_REMOVED;
+    _cloneCounter;
+    _defaultStoredSettings;
+    _lastDrawTime;
+    _nonMonitorThreadCount;
+    _paused;
+    _refreshTargets;
+    _targetCachesDirty;
+    _threadMapStale;
+    _threadsKilled;
+    addCloudVariable;
+    breakpointsRevision;
+    canAddCloudVariable;
+    cloudOptions;
+    compiledRawSource;
+    currentStepTime;
+    debug;
+    enforcePrivacy;
+    extendableOperators;
+    externalCommunicationMethods;
+    finishedAssetRequests;
+    getNumberOfCloudVariables;
+    hasCloudData;
+    interpolationEnabled;
+    isPackaged;
+    nameFlowStale;
+    platform;
+    privacyRestrictionsActive;
+    projectName;
+    redrawRequested;
+    removeCloudVariable;
+    screenRefreshTime;
+    stageHeight;
+    stageWidth;
+    totalAssetRequests;
+    turboMode;
+    _targets: Target[];
+    _targetsById: Map<string, Target>;
+    _spriteTargetsByName: Map<string, Target>;
+    executableTargets: Target[];
+    threads: Thread[];
+    _threadMap: Map<string, Thread>;
+    _beforeStepListeners: Listener[] | null;
+    _afterStepListeners: Listener[] | null;
+    _pausedThreads: PauseMap | null;
+    _monitorThreads: Map<string, Thread>;
+    sequencer: Sequencer;
+    flyoutBlocks: Blocks;
+    monitorBlocks: Blocks;
+    _editingTarget: Target | null;
+    _primitives: Fill[0]['_primitives'];
+    _blockInfo: Category[];
+    _hats: Fill[0]['_hats'];
+    _flowing: Fill[0]['_flowing'];
+    _scriptGlowsPreviousFrame: string[];
+    _lastStepDoneThreads: Thread[] | null;
+    monitorBlockInfo: Dict<{isSpriteSpecific?: boolean; getId (targetId: string | null | undefined, fields: Blocks.Data['fields']): string}>;
+    _monitorState: MonitorState;
+    frameLoop: FrameLoop;
+    currentMSecs!: number;
+    ioDevices: IoDevices;
+    peripheralExtensions: Dict<Peripheral>;
+    profiler: Profiler | null;
+    sampler: Sampler;
+    origin: string | null;
+    _stageTarget: Target | null;
+    _linkSocketFactory?: SocketFactory;
+    addonBlocks: Dict<Addon & {namesIdsDefaults: [string[], string[], string[]]}>;
+    runtimeOptions: RuntimeOptions;
+    compilerOptions: CompilerOptions;
+    compilerExtensions: Map<string, Descriptor>;
+    _seededCompilers: Map<string, Descriptor>;
+    _userSuppliedExtensionIds: Set<string>;
+    _loggedScriptErrors: Map<string, boolean>;
+    _extensionCompilerOpcodes: Map<string, Set<string>>;
+    breakpoints: Set<string> | null;
+    _storedProjectOptions?: Dict<unknown> | null;
+    _products?: Products;
+    _items?: Products;
+    _testEntitlements?: Dict<string[]>;
+    extensionButtons: Map<string, () => void>;
+    fontManager: FontManager;
+    assetManager: AssetManager;
+    extensionStorage: Dict<unknown>;
+    extensionManager?: ExtensionManager;
+    renderer?: Renderer;
+    storage?: Storage;
+    audioEngine?: AudioEngine;
+    v2BitmapAdapter?: BitmapAdapter;
+    [key: `ext_${string}`]: unknown;
+
     constructor () {
         super();
 
@@ -170,8 +462,8 @@ class Runtime extends EventEmitter {
          * hot enough that a linear scan of every clone shows up on profiles.
          * @type {Map.<string, !Target>}
          */
-        this._targetsById = new Map();
-        this._spriteTargetsByName = new Map();
+        this._targetsById = new Map<string, Target>();
+        this._spriteTargetsByName = new Map<string, Target>();
         this._targetCachesDirty = true;
 
         /**
@@ -187,7 +479,7 @@ class Runtime extends EventEmitter {
          */
         this.threads = [];
 
-        this._threadMap = new Map();
+        this._threadMap = new Map<string, Thread>();
 
         this._threadMapStale = false;
 
@@ -204,7 +496,7 @@ class Runtime extends EventEmitter {
          * thread for every monitored block, on every frame.
          * @type {Map.<string, Thread>}
          */
-        this._monitorThreads = new Map();
+        this._monitorThreads = new Map<string, Thread>();
 
         /** @type {!Sequencer} */
         this.sequencer = new Sequencer(this);
@@ -459,7 +751,7 @@ class Runtime extends EventEmitter {
         };
 
         // Compiler implementations registered by unsandboxed extensions.
-        this.compilerExtensions = new Map();
+        this.compilerExtensions = new Map<string, Descriptor>();
         for (const [opcode, compiler] of Object.entries(mistsUtilsCompiler)) {
             this.compilerExtensions.set(`mistsutils_${opcode}`, compiler);
         }
@@ -472,10 +764,10 @@ class Runtime extends EventEmitter {
 
         this._seededCompilers = new Map(this.compilerExtensions);
 
-        this._userSuppliedExtensionIds = new Set();
+        this._userSuppliedExtensionIds = new Set<string>();
 
-        this._loggedScriptErrors = new Map();
-        this._extensionCompilerOpcodes = new Map();
+        this._loggedScriptErrors = new Map<string, boolean>();
+        this._extensionCompilerOpcodes = new Map<string, Set<string>>();
 
         this.debug = false;
 
@@ -515,7 +807,7 @@ class Runtime extends EventEmitter {
             cloudVariables: false,
             customExtensions: false
         };
-        this.on(Runtime.HAS_CLOUD_DATA_UPDATE, enabled => {
+        this.on(Runtime.HAS_CLOUD_DATA_UPDATE, (enabled: boolean) => {
             this.setExternalCommunicationMethod('cloudVariables', enabled);
         });
 
@@ -537,7 +829,7 @@ class Runtime extends EventEmitter {
          * Internal map of opaque identifiers to the callback to run that function.
          * @type {Map<string, function>}
          */
-        this.extensionButtons = new Map();
+        this.extensionButtons = new Map<string, () => void>();
 
         /**
          * Responsible for managing custom fonts.
@@ -613,7 +905,7 @@ class Runtime extends EventEmitter {
     // -----------------------------------------------------------------------------
 
     // Helper function for initializing the addCloudVariable function
-    _initializeAddCloudVariable (newCloudDataManager) {
+    _initializeAddCloudVariable (newCloudDataManager: State) {
         // The addCloudVariable function
         return (() => {
             const hadCloudVarsBefore = this.hasCloudData();
@@ -625,7 +917,7 @@ class Runtime extends EventEmitter {
     }
 
     // Helper function for initializing the removeCloudVariable function
-    _initializeRemoveCloudVariable (newCloudDataManager) {
+    _initializeRemoveCloudVariable (newCloudDataManager: State) {
         return (() => {
             const hadCloudVarsBefore = this.hasCloudData();
             newCloudDataManager.removeCloudVariable();
@@ -642,16 +934,17 @@ class Runtime extends EventEmitter {
      */
     _registerBlockPackages () {
         for (const packageName in defaultBlockPackages) {
-            if (Object.prototype.hasOwnProperty.call(defaultBlockPackages, packageName)) {
+            if (isPackageName(packageName)) {
                 // @todo pass a different runtime depending on package privilege?
-                const packageObject = new (defaultBlockPackages[packageName])(this);
+                const packageObject: BlockPackage = new (defaultBlockPackages[packageName])(this);
                 // Collect primitives from package.
                 if (packageObject.getPrimitives) {
                     const packagePrimitives = packageObject.getPrimitives();
                     for (const op in packagePrimitives) {
                         if (Object.prototype.hasOwnProperty.call(packagePrimitives, op)) {
-                            this._primitives[op] =
-                                packagePrimitives[op].bind(packageObject);
+                            const primitive = packagePrimitives[op];
+                            if (!isPrimitive(primitive)) throw new TypeError('Invalid block primitive');
+                            this._primitives[op] = primitive.bind(packageObject);
                         }
                     }
                 }
@@ -674,7 +967,7 @@ class Runtime extends EventEmitter {
         }
     }
 
-    compilerRegisterExtension (name, extensionObject, extensionInfo) {
+    compilerRegisterExtension (name: string, extensionObject: object & {getInfo? (): CompilerInfo}, extensionInfo?: CompilerInfo) {
         this[`ext_${name}`] = extensionObject;
 
         // Core block packages register before the compiler-extension map exists.
@@ -685,7 +978,7 @@ class Runtime extends EventEmitter {
             try {
                 info = extensionObject.getInfo();
             } catch (e) {
-                log.warn(`Could not read extension info for compiler registration: ${e.message}`);
+                log.warn(`Could not read extension info for compiler registration: ${messageOf(e)}`);
                 return;
             }
         }
@@ -702,11 +995,11 @@ class Runtime extends EventEmitter {
             // An explicit compiler.register entry always wins.
             if (this.compilerExtensions.has(opcode)) continue;
 
-            let type;
+            let type: ReturnType<typeof resolveCompilerType>;
             try {
                 type = resolveCompilerType(blockInfo.blockType, blockInfo.returnType || blockInfo.type);
             } catch (e) {
-                log.warn(`Invalid compiler returnType for ${opcode}: ${e.message}`);
+                log.warn(`Invalid compiler returnType for ${opcode}: ${messageOf(e)}`);
                 continue;
             }
             if (!type) {
@@ -714,10 +1007,10 @@ class Runtime extends EventEmitter {
                 continue;
             }
 
-            const compFunc = typeof blockInfo.compFunc === 'string' ?
-                extensionObject[blockInfo.compFunc] :
+            const compFunc: unknown = typeof blockInfo.compFunc === 'string' ?
+                member(extensionObject, blockInfo.compFunc) :
                 blockInfo.compFunc;
-            if (typeof compFunc !== 'function') {
+            if (!isCompiler(compFunc)) {
                 log.warn(`Could not find compiler function "${blockInfo.compFunc}" for block ${opcode}`);
                 continue;
             }
@@ -727,9 +1020,9 @@ class Runtime extends EventEmitter {
                 compFunc: compFunc.bind(extensionObject)
             }));
             if (!this._extensionCompilerOpcodes.has(extensionId)) {
-                this._extensionCompilerOpcodes.set(extensionId, new Set());
+                this._extensionCompilerOpcodes.set(extensionId, new Set<string>());
             }
-            this._extensionCompilerOpcodes.get(extensionId).add(opcode);
+            required(this._extensionCompilerOpcodes.get(extensionId)).add(opcode);
             registered = true;
         }
 
@@ -742,8 +1035,8 @@ class Runtime extends EventEmitter {
      * @param {Thread} thread The thread that threw.
      * @param {*} error The thrown value.
      */
-    reportScriptError (thread, error) {
-        const message = error && error.message ? error.message : String(error);
+    reportScriptError (thread: Thread, error: unknown) {
+        const message = messageOf(error) || String(error);
         const target = thread.target;
         const original = target && target.sprite && target.sprite.clones[0];
         const owner = original ? original.id : (target ? target.id : '');
@@ -761,7 +1054,7 @@ class Runtime extends EventEmitter {
      * and drop compiled scripts that may have inlined them or captured its block functions.
      * @param {string} extensionId The extension ID.
      */
-    compilerUnregisterExtension (extensionId) {
+    compilerUnregisterExtension (extensionId: string) {
         const prefix = `${extensionId}_`;
         const opcodes = new Set(this._extensionCompilerOpcodes.get(extensionId));
         for (const opcode of this.compilerExtensions.keys()) {
@@ -773,7 +1066,7 @@ class Runtime extends EventEmitter {
         const suppressed = this._userSuppliedExtensionIds.has(extensionId);
         for (const opcode of opcodes) {
             if (this._seededCompilers.has(opcode) && !suppressed) {
-                this.compilerExtensions.set(opcode, this._seededCompilers.get(opcode));
+                this.compilerExtensions.set(opcode, required(this._seededCompilers.get(opcode)));
             } else {
                 this.compilerExtensions.delete(opcode);
             }
@@ -782,7 +1075,7 @@ class Runtime extends EventEmitter {
         this.resetAllCaches();
     }
 
-    suppressSeededCompilers (extensionId) {
+    suppressSeededCompilers (extensionId: string) {
         this._userSuppliedExtensionIds.add(extensionId);
         const prefix = `${extensionId}_`;
         let dropped = false;
@@ -806,7 +1099,10 @@ class Runtime extends EventEmitter {
      * @returns {string} - the constructed ID.
      * @private
      */
-    _makeExtensionMenuId (menuName, extensionId) {
+    _makeExtensionMenuId (
+        menuName: InputOf<'makeExtensionMenuId', 0>,
+        extensionId: InputOf<'makeExtensionMenuId', 1>
+    ): ReturnType<Toolbox['makeExtensionMenuId']> {
         return ScratchBlocksToolbox.makeExtensionMenuId(menuName, extensionId);
     }
 
@@ -815,8 +1111,8 @@ class Runtime extends EventEmitter {
      * @param {Target} [target] - the target to use as context. If a target is not provided, default to the current
      * editing target or the stage.
      */
-    makeMessageContextForTarget (target) {
-        const context = {};
+    makeMessageContextForTarget (target?: Target | null) {
+        const context: {targetType?: string} = {};
         target = target || this.getEditingTarget() || this.getTargetForStage();
         if (target) {
             context.targetType = (target.isStage ? TargetType.STAGE : TargetType.SPRITE);
@@ -829,11 +1125,12 @@ class Runtime extends EventEmitter {
      * @param {ExtensionMetadata} extensionInfo - information about the extension (id, blocks, etc.)
      * @private
      */
-    _registerExtensionPrimitives (extensionInfo) {
+    _registerExtensionPrimitives (extensionInfo: Extension) {
         const categoryInfo = {id: extensionInfo.id};
         this._fillExtensionCategoryHeader(categoryInfo, extensionInfo);
 
-        this._blockInfo.push(categoryInfo);
+        const categories: Header[] = this._blockInfo;
+        categories.push(categoryInfo);
 
         this._fillExtensionCategory(categoryInfo, extensionInfo);
 
@@ -853,7 +1150,10 @@ class Runtime extends EventEmitter {
         if (RAW_SOURCE_EXTENSION_IDS.has(categoryInfo.id)) this.resetAllCaches();
     }
 
-    _fillExtensionCategoryHeader (categoryInfo, extensionInfo) {
+    _fillExtensionCategoryHeader (
+        categoryInfo: InputOf<'fillExtensionCategoryHeader', 0>,
+        extensionInfo: InputOf<'fillExtensionCategoryHeader', 1>
+    ): ReturnType<Toolbox['fillExtensionCategoryHeader']> {
         return ScratchBlocksToolbox.fillExtensionCategoryHeader(categoryInfo, extensionInfo);
     }
 
@@ -863,7 +1163,7 @@ class Runtime extends EventEmitter {
      * @param {boolean} [replace] - true to drop the old primitives first and refresh the header
      * @private
      */
-    _refreshExtensionPrimitives (extensionInfo, replace = false) {
+    _refreshExtensionPrimitives (extensionInfo: Extension, replace = false) {
         const categoryInfo = this._blockInfo.find(info => info.id === extensionInfo.id);
         if (categoryInfo) {
             if (replace) {
@@ -878,9 +1178,9 @@ class Runtime extends EventEmitter {
         }
     }
 
-    _purgeExtensionPrimitives (extensionId) {
+    _purgeExtensionPrimitives (extensionId: string) {
         const opcodePrefix = `${extensionId}_`;
-        const deleteByPrefix = obj => {
+        const deleteByPrefix = (obj: Dict<unknown>) => {
             for (const key of Object.keys(obj)) {
                 if (key.startsWith(opcodePrefix)) {
                     delete obj[key];
@@ -895,12 +1195,12 @@ class Runtime extends EventEmitter {
         }
     }
 
-    stopThreadsUsingOpcodes (test) {
+    stopThreadsUsingOpcodes (test: (opcode: string) => boolean) {
         for (const thread of this.threads) {
             if (thread.isKilled || !thread.blockContainer) continue;
             const blocks = thread.blockContainer;
-            const visited = new Set();
-            const pending = [thread.topBlock];
+            const visited = new Set<string>();
+            const pending: (string | null | undefined)[] = [thread.topBlock];
             let uses = false;
             while (pending.length) {
                 const id = pending.pop();
@@ -915,7 +1215,7 @@ class Runtime extends EventEmitter {
                 if (block.next) pending.push(block.next);
                 for (const name in block.inputs) pending.push(block.inputs[name].block);
                 if (block.opcode === 'procedures_call' && block.mutation) {
-                    pending.push(blocks.getProcedureDefinition(block.mutation.proccode));
+                    pending.push(blocks.getProcedureDefinition(String(block.mutation.proccode)));
                 }
             }
             if (uses) this._stopThread(thread);
@@ -927,7 +1227,7 @@ class Runtime extends EventEmitter {
      * @param {string} extensionId - the extension ID
      * @private
      */
-    _unregisterExtensionPrimitives (extensionId) {
+    _unregisterExtensionPrimitives (extensionId: string) {
         // Remove category from block info
         const index = this._blockInfo.findIndex(info => info.id === extensionId);
         if (index !== -1) {
@@ -945,10 +1245,10 @@ class Runtime extends EventEmitter {
      * @param {Array<string>} extensionIds - desired extension order
      * @private
      */
-    _setExtensionOrder (extensionIds) {
+    _setExtensionOrder (extensionIds: string[]) {
         const idSet = new Set(extensionIds);
-        const removed = new Map();
-        const nextBlockInfo = [];
+        const removed = new Map<string, Category>();
+        const nextBlockInfo: Category[] = [];
         for (const info of this._blockInfo) {
             if (info && idSet.has(info.id)) {
                 removed.set(info.id, info);
@@ -959,7 +1259,7 @@ class Runtime extends EventEmitter {
 
         for (const id of extensionIds) {
             if (removed.has(id)) {
-                nextBlockInfo.push(removed.get(id));
+                nextBlockInfo.push(required(removed.get(id)));
             }
         }
 
@@ -974,7 +1274,10 @@ class Runtime extends EventEmitter {
      * @param {ExtensionMetadata} extensionInfo - the extension metadata to read
      * @private
      */
-    _fillExtensionCategory (categoryInfo, extensionInfo) {
+    _fillExtensionCategory (
+        categoryInfo: InputOf<'fillExtensionCategory', 1>,
+        extensionInfo: InputOf<'fillExtensionCategory', 2>
+    ): asserts categoryInfo is Category {
         return ScratchBlocksToolbox.fillExtensionCategory(this, categoryInfo, extensionInfo);
     }
 
@@ -985,7 +1288,7 @@ class Runtime extends EventEmitter {
      * @returns {object} - an array of 2 element arrays or the original input function
      * @private
      */
-    _convertMenuItems (menuItems) {
+    _convertMenuItems (menuItems: InputOf<'convertMenuItems', 1>): ReturnType<Toolbox['convertMenuItems']> {
         return ScratchBlocksToolbox.convertMenuItems(this, menuItems);
     }
 
@@ -999,11 +1302,20 @@ class Runtime extends EventEmitter {
      * @returns {object} - a JSON-esque object ready for scratch-blocks' consumption
      * @private
      */
-    _buildMenuForScratchBlocks (menuName, menuInfo, categoryInfo) {
+    _buildMenuForScratchBlocks (
+        menuName: InputOf<'buildMenuForScratchBlocks', 1>,
+        menuInfo: InputOf<'buildMenuForScratchBlocks', 2>,
+        categoryInfo: InputOf<'buildMenuForScratchBlocks', 3>
+    ): ReturnType<Toolbox['buildMenuForScratchBlocks']> {
         return ScratchBlocksToolbox.buildMenuForScratchBlocks(this, menuName, menuInfo, categoryInfo);
     }
 
-    _buildCustomFieldInfo (fieldName, fieldInfo, extensionId, categoryInfo) {
+    _buildCustomFieldInfo (
+        fieldName: InputOf<'buildCustomFieldInfo', 1>,
+        fieldInfo: InputOf<'buildCustomFieldInfo', 2>,
+        extensionId: InputOf<'buildCustomFieldInfo', 3>,
+        categoryInfo: InputOf<'buildCustomFieldInfo', 4>
+    ): ReturnType<Toolbox['buildCustomFieldInfo']> {
         return ScratchBlocksToolbox.buildCustomFieldInfo(this, fieldName, fieldInfo, extensionId, categoryInfo);
     }
 
@@ -1016,7 +1328,12 @@ class Runtime extends EventEmitter {
      * @param {object} categoryInfo - The category the field belongs to (Used to set its colors)
      * @returns {object} - Object to be inserted into scratch-blocks
      */
-    _buildCustomFieldTypeForScratchBlocks (fieldName, output, outputShape, categoryInfo) {
+    _buildCustomFieldTypeForScratchBlocks (
+        fieldName: InputOf<'buildCustomFieldTypeForScratchBlocks', 0>,
+        output: InputOf<'buildCustomFieldTypeForScratchBlocks', 1>,
+        outputShape: InputOf<'buildCustomFieldTypeForScratchBlocks', 2>,
+        categoryInfo: InputOf<'buildCustomFieldTypeForScratchBlocks', 3>
+    ): ReturnType<Toolbox['buildCustomFieldTypeForScratchBlocks']> {
         return ScratchBlocksToolbox.buildCustomFieldTypeForScratchBlocks(fieldName, output, outputShape, categoryInfo);
     }
 
@@ -1027,7 +1344,10 @@ class Runtime extends EventEmitter {
      * @returns {ConvertedBlockInfo} - the converted & original block information
      * @private
      */
-    _convertForScratchBlocks (blockInfo, categoryInfo) {
+    _convertForScratchBlocks (
+        blockInfo: InputOf<'convertForScratchBlocks', 1>,
+        categoryInfo: InputOf<'convertForScratchBlocks', 2>
+    ): ReturnType<Toolbox['convertForScratchBlocks']> {
         return ScratchBlocksToolbox.convertForScratchBlocks(this, blockInfo, categoryInfo);
     }
 
@@ -1038,7 +1358,10 @@ class Runtime extends EventEmitter {
      * @returns {ConvertedBlockInfo} - the converted & original block information
      * @private
      */
-    _convertBlockForScratchBlocks (blockInfo, categoryInfo) {
+    _convertBlockForScratchBlocks (
+        blockInfo: InputOf<'convertBlockForScratchBlocks', 1>,
+        categoryInfo: InputOf<'convertBlockForScratchBlocks', 2>
+    ): ReturnType<Toolbox['convertBlockForScratchBlocks']> {
         return ScratchBlocksToolbox.convertBlockForScratchBlocks(this, blockInfo, categoryInfo);
     }
 
@@ -1049,7 +1372,9 @@ class Runtime extends EventEmitter {
      * @returns {ConvertedBlockInfo} - the converted & original block information
      * @private
      */
-    _convertSeparatorForScratchBlocks (blockInfo) {
+    _convertSeparatorForScratchBlocks (
+        blockInfo: InputOf<'convertSeparatorForScratchBlocks', 0>
+    ): ReturnType<Toolbox['convertSeparatorForScratchBlocks']> {
         return ScratchBlocksToolbox.convertSeparatorForScratchBlocks(blockInfo);
     }
 
@@ -1059,7 +1384,9 @@ class Runtime extends EventEmitter {
      * @returns {ConvertedBlockInfo} - the converted & original block information
      * @private
      */
-    _convertLabelForScratchBlocks (blockInfo) {
+    _convertLabelForScratchBlocks (
+        blockInfo: InputOf<'convertLabelForScratchBlocks', 0>
+    ): ReturnType<Toolbox['convertLabelForScratchBlocks']> {
         return ScratchBlocksToolbox.convertLabelForScratchBlocks(blockInfo);
     }
     
@@ -1071,15 +1398,20 @@ class Runtime extends EventEmitter {
      * @returns {ConvertedBlockInfo} - the converted & original button information
      * @private
      */
-    _convertButtonForScratchBlocks (buttonInfo, categoryInfo) {
+    _convertButtonForScratchBlocks (
+        buttonInfo: InputOf<'convertButtonForScratchBlocks', 1>,
+        categoryInfo: InputOf<'convertButtonForScratchBlocks', 2>
+    ): ReturnType<Toolbox['convertButtonForScratchBlocks']> {
         return ScratchBlocksToolbox.convertButtonForScratchBlocks(this, buttonInfo, categoryInfo);
     }
 
-    _convertXmlForScratchBlocks (xmlInfo) {
+    _convertXmlForScratchBlocks (
+        xmlInfo: InputOf<'convertXmlForScratchBlocks', 0>
+    ): ReturnType<Toolbox['convertXmlForScratchBlocks']> {
         return ScratchBlocksToolbox.convertXmlForScratchBlocks(xmlInfo);
     }
 
-    handleExtensionButtonPress (buttonData) {
+    handleExtensionButtonPress (buttonData: string) {
         const callback = this.extensionButtons.get(buttonData);
         if (callback) callback();
     }
@@ -1090,7 +1422,9 @@ class Runtime extends EventEmitter {
      * @return {object} JSON blob for a scratch-blocks image field.
      * @private
      */
-    _constructInlineImageJson (argInfo) {
+    _constructInlineImageJson (
+        argInfo: InputOf<'constructInlineImageJson', 0>
+    ): ReturnType<Toolbox['constructInlineImageJson']> {
         return ScratchBlocksToolbox.constructInlineImageJson(argInfo);
     }
 
@@ -1103,7 +1437,11 @@ class Runtime extends EventEmitter {
      * @return {string} scratch-blocks placeholder for the argument: '%1'.
      * @private
      */
-    _convertPlaceholders (context, match, placeholder) {
+    _convertPlaceholders (
+        context: InputOf<'convertPlaceholders', 1>,
+        match: InputOf<'convertPlaceholders', 2>,
+        placeholder: InputOf<'convertPlaceholders', 3>
+    ): ReturnType<Toolbox['convertPlaceholders']> {
         return ScratchBlocksToolbox.convertPlaceholders(this, context, match, placeholder);
     }
 
@@ -1113,11 +1451,11 @@ class Runtime extends EventEmitter {
      * @property {string} id - the category / extension ID
      * @property {string} xml - the XML text for this category, starting with `<category>` and ending with `</category>`
      */
-    getBlocksXML (target) {
+    getBlocksXML (target?: Target | null) {
         return ScratchBlocksToolbox.getBlocksXML(this._blockInfo, target);
     }
 
-    getBlocksJSON () {
+    getBlocksJSON (): ReturnType<Toolbox['getBlocksJSON']> {
         return ScratchBlocksToolbox.getBlocksJSON(this._blockInfo);
     }
 
@@ -1158,7 +1496,7 @@ class Runtime extends EventEmitter {
      * @param {string} type Either BLE or BT
      * @returns {ScratchLinkSocket} The scratch link socket.
      */
-    getScratchLinkSocket (type) {
+    getScratchLinkSocket (type: string) {
         const factory = this._linkSocketFactory || this._defaultScratchLinkSocketFactory;
         return factory(type);
     }
@@ -1168,7 +1506,7 @@ class Runtime extends EventEmitter {
      * either BT or BLE.
      * @param {Function} factory The new factory for creating ScratchLink sockets.
      */
-    configureScratchLinkSocketFactory (factory) {
+    configureScratchLinkSocketFactory (factory: SocketFactory) {
         this._linkSocketFactory = factory;
     }
 
@@ -1177,8 +1515,8 @@ class Runtime extends EventEmitter {
      * @param {string} type Either BLE or BT
      * @returns {ScratchLinkSocket} The new scratch link socket (a WebSocket object)
      */
-    _defaultScratchLinkSocketFactory (type) {
-        const Scratch = self.Scratch;
+    _defaultScratchLinkSocketFactory (type: string) {
+        const Scratch: {ScratchLinkSafariSocket?: typeof ScratchLinkWebSocket & {isSafariHelperCompatible (): boolean}; vm?: unknown} | undefined = self.Scratch;
         const ScratchLinkSafariSocket = Scratch && Scratch.ScratchLinkSafariSocket;
         // detect this every time in case the user turns on the extension after loading the page
         const useSafariSocket = ScratchLinkSafariSocket && ScratchLinkSafariSocket.isSafariHelperCompatible();
@@ -1191,7 +1529,7 @@ class Runtime extends EventEmitter {
      * @param {string} extensionId - the id of the extension.
      * @param {object} extension - the extension to register.
      */
-    registerPeripheralExtension (extensionId, extension) {
+    registerPeripheralExtension (extensionId: string, extension: Peripheral) {
         this.peripheralExtensions[extensionId] = extension;
     }
 
@@ -1199,7 +1537,7 @@ class Runtime extends EventEmitter {
      * Tell the specified extension to scan for a peripheral.
      * @param {string} extensionId - the id of the extension.
      */
-    scanForPeripheral (extensionId) {
+    scanForPeripheral (extensionId: string) {
         if (this.peripheralExtensions[extensionId]) {
             this.peripheralExtensions[extensionId].scan();
         }
@@ -1210,7 +1548,7 @@ class Runtime extends EventEmitter {
      * @param {string} extensionId - the id of the extension.
      * @param {number} peripheralId - the id of the peripheral.
      */
-    connectPeripheral (extensionId, peripheralId) {
+    connectPeripheral (extensionId: string, peripheralId: string | number) {
         if (this.peripheralExtensions[extensionId]) {
             this.peripheralExtensions[extensionId].connect(peripheralId);
         }
@@ -1220,7 +1558,7 @@ class Runtime extends EventEmitter {
      * Disconnect from the extension's connected peripheral.
      * @param {string} extensionId - the id of the extension.
      */
-    disconnectPeripheral (extensionId) {
+    disconnectPeripheral (extensionId: string) {
         if (this.peripheralExtensions[extensionId]) {
             this.peripheralExtensions[extensionId].disconnect();
         }
@@ -1231,7 +1569,7 @@ class Runtime extends EventEmitter {
      * @param {string} extensionId - the id of the extension.
      * @return {boolean} - whether the extension has a connected peripheral.
      */
-    getPeripheralIsConnected (extensionId) {
+    getPeripheralIsConnected (extensionId: string) {
         let isConnected = false;
         if (this.peripheralExtensions[extensionId]) {
             isConnected = this.peripheralExtensions[extensionId].isConnected();
@@ -1243,7 +1581,7 @@ class Runtime extends EventEmitter {
      * Emit an event to indicate that the microphone is being used to stream audio.
      * @param {boolean} listening - true if the microphone is currently listening.
      */
-    emitMicListening (listening) {
+    emitMicListening (listening: boolean) {
         this.emit(Runtime.MIC_LISTENING, listening);
     }
 
@@ -1252,22 +1590,22 @@ class Runtime extends EventEmitter {
      * @param {!string} opcode The opcode to look up.
      * @return {Function} The function which implements the opcode.
      */
-    emit (type, ...values) {
+    emit (type: string, ...values: unknown[]) {
         listSearch.listsMayHaveChanged();
         return super.emit(type, ...values);
     }
 
-    getOpcodeFunction (opcode) {
-        let found;
+    getOpcodeFunction (opcode: string) {
+        let found: ReturnType<execute.Runtime['getOpcodeFunction']>;
         if (Object.prototype.hasOwnProperty.call(this._primitives, opcode)) found = this._primitives[opcode];
         return found;
     }
 
-    getHatInfo (opcode) {
+    getHatInfo (opcode: string) {
         return Object.prototype.hasOwnProperty.call(this._hats, opcode) ? this._hats[opcode] : null;
     }
 
-    getFlowInfo (opcode) {
+    getFlowInfo (opcode: string) {
         return Object.prototype.hasOwnProperty.call(this._flowing, opcode) ? this._flowing[opcode] : null;
     }
 
@@ -1276,7 +1614,7 @@ class Runtime extends EventEmitter {
      * @param {!string} opcode The opcode to look up.
      * @return {boolean} True if the op is known to be a hat.
      */
-    getIsHat (opcode) {
+    getIsHat (opcode: string) {
         return Object.prototype.hasOwnProperty.call(this._hats, opcode);
     }
 
@@ -1285,7 +1623,7 @@ class Runtime extends EventEmitter {
      * @param {!string} opcode The opcode to look up.
      * @return {boolean} True if the op is known to be a edge-activated hat.
      */
-    getIsEdgeActivatedHat (opcode) {
+    getIsEdgeActivatedHat (opcode: string) {
         return Object.prototype.hasOwnProperty.call(this._hats, opcode) &&
             this._hats[opcode].edgeActivated;
     }
@@ -1295,7 +1633,7 @@ class Runtime extends EventEmitter {
      * Attach the audio engine
      * @param {!AudioEngine} audioEngine The audio engine to attach
      */
-    attachAudioEngine (audioEngine) {
+    attachAudioEngine (audioEngine: AudioEngine) {
         this.audioEngine = audioEngine;
     }
 
@@ -1303,7 +1641,7 @@ class Runtime extends EventEmitter {
      * Attach the renderer
      * @param {!RenderWebGL} renderer The renderer to attach
      */
-    attachRenderer (renderer) {
+    attachRenderer (renderer: Renderer) {
         this.renderer = renderer;
         this.renderer.setLayerGroupOrdering(StageLayering.LAYER_GROUPS);
         this.renderer.offscreenTouching = !this.runtimeOptions.fencing;
@@ -1315,7 +1653,7 @@ class Runtime extends EventEmitter {
      * bitmaps to scratch 3 bitmaps. (Scratch 3 bitmaps are all bitmap resolution 2)
      * @param {!function} bitmapAdapter The adapter to attach
      */
-    attachV2BitmapAdapter (bitmapAdapter) {
+    attachV2BitmapAdapter (bitmapAdapter: BitmapAdapter) {
         this.v2BitmapAdapter = bitmapAdapter;
     }
 
@@ -1323,7 +1661,7 @@ class Runtime extends EventEmitter {
      * Attach the storage module
      * @param {!ScratchStorage} storage The storage module to attach
      */
-    attachStorage (storage) {
+    attachStorage (storage: Storage) {
         this.storage = storage;
 
         if (this.isPackaged) {
@@ -1364,7 +1702,7 @@ class Runtime extends EventEmitter {
      * @param {?boolean} opts.updateMonitor true if the script should update a monitor value
      * @return {!Thread} The newly created thread.
      */
-    _pushThread (id, target, opts) {
+    _pushThread (id: string, target: Target, opts?: ThreadOptions) {
         const stackClick = Boolean(opts && opts.stackClick);
         const updateMonitor = Boolean(opts && opts.updateMonitor);
         const thread = new Thread(id, true);
@@ -1399,7 +1737,7 @@ class Runtime extends EventEmitter {
      * Stop a thread: stop running it immediately, and remove it from the thread list later.
      * @param {!Thread} thread Thread object to remove from actives
      */
-    _stopThread (thread) {
+    _stopThread (thread: Thread) {
         // Mark the thread for later removal
         thread.isKilled = true;
         this._threadsKilled = true;
@@ -1414,14 +1752,14 @@ class Runtime extends EventEmitter {
      * @param {!Thread} thread Thread object to restart.
      * @return {Thread} The restarted thread.
      */
-    _restartThread (thread) {
+    _restartThread (thread: Thread) {
         const newThread = new Thread(thread.topBlock, true);
         newThread.target = thread.target;
         newThread.stackClick = thread.stackClick;
         newThread.updateMonitor = thread.updateMonitor;
         newThread.blockContainer = thread.blockContainer;
         if (!newThread.stackClick && !newThread.updateMonitor) {
-            const state = thread.scriptState || Thread.scriptStateFor(thread.target, thread.topBlock);
+            const state = thread.scriptState || Thread.scriptStateFor(required(thread.target), thread.topBlock);
             state.thread = newThread;
             newThread.scriptState = state;
             this._threadMapStale = true;
@@ -1447,7 +1785,7 @@ class Runtime extends EventEmitter {
         return newThread;
     }
 
-    emitCompileError (target, error) {
+    emitCompileError (target: Target, error: unknown) {
         this.emit(Runtime.COMPILE_ERROR, target, error);
     }
 
@@ -1456,7 +1794,7 @@ class Runtime extends EventEmitter {
      * @param {?Thread} thread Thread object to check.
      * @return {boolean} True if the thread is active/running.
      */
-    isActiveThread (thread) {
+    isActiveThread (thread: Thread) {
         return (
             (
                 thread.stack.length > 0 &&
@@ -1469,7 +1807,7 @@ class Runtime extends EventEmitter {
      * @param {?Thread} thread Thread object to check.
      * @return {boolean} True if the thread is waiting
      */
-    isWaitingThread (thread) {
+    isWaitingThread (thread: Thread) {
         return (
             thread.status === Thread.STATUS_PROMISE_WAIT ||
             thread.status === Thread.STATUS_YIELD_TICK ||
@@ -1485,7 +1823,7 @@ class Runtime extends EventEmitter {
      * @param {?boolean} opts.stackClick true if the user activated the stack by clicking, false if not. This
      *     determines whether we show a visual report when turning on the script.
      */
-    toggleScript (topBlockId, opts) {
+    toggleScript (topBlockId: string, opts?: ThreadOptions) {
         opts = Object.assign({
             target: this._editingTarget,
             stackClick: false
@@ -1498,10 +1836,10 @@ class Runtime extends EventEmitter {
                 this.threads[i].topBlock === topBlockId &&
                 this.threads[i].status !== Thread.STATUS_DONE
             ) {
-                const blockContainer = opts.target.blocks;
+                const blockContainer = required(opts.target).blocks;
                 const opcode = blockContainer.getOpcode(blockContainer.getBlock(topBlockId));
 
-                if (this.getIsEdgeActivatedHat(opcode) && this.threads[i].stackClick !== opts.stackClick) {
+                if (this.getIsEdgeActivatedHat(String(opcode)) && this.threads[i].stackClick !== opts.stackClick) {
                     // Allow edge activated hat thread stack click to coexist with
                     // edge activated hat thread that runs every frame
                     continue;
@@ -1511,7 +1849,7 @@ class Runtime extends EventEmitter {
             }
         }
         // Otherwise add it.
-        this._pushThread(topBlockId, opts.target, opts);
+        this._pushThread(topBlockId, required(opts.target), opts);
     }
 
     /**
@@ -1519,7 +1857,7 @@ class Runtime extends EventEmitter {
      * @param {!string} topBlockId ID of block that starts the script.
      * @param {?Target} optTarget target Target to run script on. If not supplied, uses editing target.
      */
-    addMonitorScript (topBlockId, optTarget) {
+    addMonitorScript (topBlockId: string, optTarget?: Target | null) {
         if (!optTarget) optTarget = this._editingTarget;
         // Don't re-add the script if it's already running.
         const existingThread = this._monitorThreads.get(topBlockId);
@@ -1527,7 +1865,7 @@ class Runtime extends EventEmitter {
             return;
         }
         // Otherwise add it.
-        this._monitorThreads.set(topBlockId, this._pushThread(topBlockId, optTarget, {updateMonitor: true}));
+        this._monitorThreads.set(topBlockId, this._pushThread(topBlockId, required(optTarget), {updateMonitor: true}));
     }
 
     /**
@@ -1538,7 +1876,7 @@ class Runtime extends EventEmitter {
      * @param {!Function} f Function to call for each script.
      * @param {Target=} optTarget Optionally, a target to restrict to.
      */
-    allScriptsDo (f, optTarget) {
+    allScriptsDo (f: (id: string, target: Target) => void, optTarget?: Target | null) {
         let targets = this.executableTargets;
         if (optTarget) {
             targets = [optTarget];
@@ -1553,7 +1891,7 @@ class Runtime extends EventEmitter {
         }
     }
 
-    allScriptsByOpcodeDo (opcode, f, optTarget) {
+    allScriptsByOpcodeDo (opcode: string, f: (script: Script, target: Target) => void, optTarget?: Target | null) {
         let targets = this.executableTargets;
         if (optTarget) {
             targets = [optTarget];
@@ -1574,24 +1912,23 @@ class Runtime extends EventEmitter {
      * @param {Target=} optTarget Optionally, a target to restrict to.
      * @return {Array.<Thread>} List of threads started by this function.
      */
-    startHats (requestedHatOpcode,
-        optMatchFields, optTarget) {
+    startHats (requestedHatOpcode: string, optMatchFields?: Dict<string> | null, optTarget?: Target | null) {
         if (!Object.prototype.hasOwnProperty.call(this._hats, requestedHatOpcode)) {
             // No known hat with this opcode.
             return;
         }
         const instance = this;
-        const newThreads = [];
+        const newThreads: Thread[] = [];
         // Look up metadata for the relevant hat.
-        const hatMeta = instance.getHatInfo(requestedHatOpcode);
+        const hatMeta = required(instance.getHatInfo(requestedHatOpcode));
         if (this._paused && !hatMeta.edgeActivated && requestedHatOpcode !== 'event_whenbroadcastreceived' &&
             requestedHatOpcode !== 'control_start_as_clone') {
             return newThreads;
         }
 
-        let fieldName = null;
-        let fieldValue = null;
-        let moreFields = null;
+        let fieldName: string | null = null;
+        let fieldValue: string | null = null;
+        let moreFields: Dict<string> | null = null;
         if (optMatchFields) {
             for (const field in optMatchFields) {
                 if (!Object.prototype.hasOwnProperty.call(optMatchFields, field)) continue;
@@ -1611,9 +1948,10 @@ class Runtime extends EventEmitter {
         const targets = this.executableTargets;
         for (let t = optTarget ? 0 : targets.length - 1; t >= 0; t--) {
             const target = optTarget || targets[t];
-            let scripts = BlocksRuntimeCache.getScripts(target.blocks, requestedHatOpcode);
+            const all = BlocksRuntimeCache.getScripts(target.blocks, requestedHatOpcode);
+            let scripts: readonly Script[] = all;
             if (fieldName !== null && scripts.length > BlocksRuntimeCache.MIN_SCRIPTS_TO_INDEX) {
-                scripts = BlocksRuntimeCache.getScriptsWithField(scripts, fieldName, fieldValue);
+                scripts = BlocksRuntimeCache.getScriptsWithField(all, fieldName, fieldValue);
             }
             const states = target.scriptStates;
             for (let j = 0; j < scripts.length; j++) {
@@ -1631,7 +1969,7 @@ class Runtime extends EventEmitter {
                 }
                 const topBlockId = script.blockId;
 
-                let listedHatThread = null;
+                let listedHatThread: Thread | null = null;
                 if (states !== null) {
                     const state = states.get(topBlockId);
                     if (typeof state !== 'undefined') {
@@ -1672,7 +2010,8 @@ class Runtime extends EventEmitter {
                         // that we leave the compiler's state intact at the end.
                         compilerExecute.saveGlobalState();
                         try {
-                            compilerExecute(thread);
+                            if (!executable(thread)) throw new TypeError('Missing compiled hat');
+                        compilerExecute(thread);
                         } finally {
                             compilerExecute.restoreGlobalState();
                         }
@@ -1748,7 +2087,7 @@ class Runtime extends EventEmitter {
      * into the correct execution order after calling this function.
      * @param {Target} target target to add
      */
-    addTarget (target) {
+    addTarget (target: Target) {
         this.targets.push(target);
         if (target.isOriginal) this.nameFlowStale = true;
         this.executableTargets.push(target);
@@ -1776,7 +2115,7 @@ class Runtime extends EventEmitter {
      * @param {number} delta number of positions to move target by
      * @returns {number} new position in execution order
      */
-    moveExecutable (executableTarget, delta) {
+    moveExecutable (executableTarget: Target, delta: number) {
         return this.repositionExecutable(executableTarget, this.executableTargets.indexOf(executableTarget), delta);
     }
 
@@ -1787,7 +2126,7 @@ class Runtime extends EventEmitter {
      * @param {number} delta number of positions to move target by
      * @returns {number} new position in execution order
      */
-    repositionExecutable (executableTarget, oldIndex, delta) {
+    repositionExecutable (executableTarget: Target, oldIndex: number, delta: number) {
         const executableTargets = this.executableTargets;
         const lengthAfterRemoval = executableTargets.length - 1;
         let newIndex = oldIndex + delta;
@@ -1824,7 +2163,7 @@ class Runtime extends EventEmitter {
      * @param {number} newIndex position in execution order to place the target
      * @returns {number} new position in the execution order
      */
-    setExecutablePosition (executableTarget, newIndex) {
+    setExecutablePosition (executableTarget: Target, newIndex: number) {
         const oldIndex = this.executableTargets.indexOf(executableTarget);
         return this.repositionExecutable(executableTarget, oldIndex, newIndex - oldIndex);
     }
@@ -1833,7 +2172,7 @@ class Runtime extends EventEmitter {
      * Remove a target from the execution set.
      * @param {Target} executableTarget target to remove
      */
-    removeExecutable (executableTarget) {
+    removeExecutable (executableTarget: Target) {
         const oldIndex = this.executableTargets.indexOf(executableTarget);
         if (oldIndex > -1) {
             ArrayUtil.removeAt(this.executableTargets, oldIndex);
@@ -1844,7 +2183,7 @@ class Runtime extends EventEmitter {
      * Dispose of a target.
      * @param {!Target} disposingTarget Target to dispose of.
      */
-    disposeTarget (disposingTarget) {
+    disposeTarget (disposingTarget: Target) {
         const index = this.targets.indexOf(disposingTarget);
         if (index === -1) {
             return;
@@ -1874,7 +2213,7 @@ class Runtime extends EventEmitter {
      * @param {!Target} target Target to stop threads for.
      * @param {Thread=} optThreadException Optional thread to skip.
      */
-    stopForTarget (target, optThreadException) {
+    stopForTarget (target: Target, optThreadException?: Thread) {
         // Emit stop event to allow blocks to clean up any state.
         this.emit(Runtime.STOP_FOR_TARGET, target, optThreadException);
 
@@ -1927,7 +2266,7 @@ class Runtime extends EventEmitter {
         this._loggedScriptErrors.clear();
 
         // Dispose all clones.
-        const newTargets = [];
+        const newTargets: Target[] = [];
         for (let i = 0; i < this.targets.length; i++) {
             this.targets[i].onStopAll();
             if (Object.prototype.hasOwnProperty.call(this.targets[i], 'isOriginal') &&
@@ -1958,14 +2297,14 @@ class Runtime extends EventEmitter {
         return this._paused;
     }
 
-    setPaused (paused) {
+    setPaused (paused: boolean) {
         paused = !!paused;
         if (paused === this._paused) return;
         this._paused = paused;
         const clock = this.ioDevices.clock;
         if (paused) {
             if (!clock._paused) clock.pause();
-            this._pausedThreads = new Map();
+            this._pausedThreads = new Map<Thread, {status: number; time: number}>();
             for (let i = 0; i < this.threads.length; i++) {
                 this.pauseThread(this.threads[i]);
             }
@@ -1974,16 +2313,16 @@ class Runtime extends EventEmitter {
             if (clock._paused) clock.resume();
             const pausedThreads = this._pausedThreads;
             this._pausedThreads = null;
-            ThreadPause.releaseThreads(pausedThreads, this.threads, this.currentMSecs);
+            ThreadPause.releaseThreads(required(pausedThreads), this.threads, this.currentMSecs);
             this.emit(Runtime.RUNTIME_UNPAUSED);
         }
     }
 
-    pauseThread (thread) {
+    pauseThread (thread: Thread) {
         if (this._pausedThreads !== null) ThreadPause.holdThread(this._pausedThreads, thread, this.currentMSecs);
     }
 
-    getPausedThreadState (thread) {
+    getPausedThreadState (thread: Thread) {
         return this._pausedThreads === null ? null : this._pausedThreads.get(thread) || null;
     }
 
@@ -1997,7 +2336,7 @@ class Runtime extends EventEmitter {
 
         if (this.renderer) {
             this._drawFrame();
-            if (this.sampler.enableBasic) this.sampler.pc[0] = Sampler.IDLE;
+            if (this.sampler.enableBasic) required(this.sampler.pc)[0] = Sampler.IDLE;
         }
     }
 
@@ -2014,8 +2353,8 @@ class Runtime extends EventEmitter {
             }
             this.profiler.start(rendererDrawProfilerId);
         }
-        if (this.sampler.enableBasic) this.sampler.pc[0] = Sampler.RENDERER;
-        this.renderer.draw();
+        if (this.sampler.enableBasic) required(this.sampler.pc)[0] = Sampler.RENDERER;
+        required(this.renderer).draw();
         if (this.profiler !== null) {
             this.profiler.stop();
         }
@@ -2026,7 +2365,7 @@ class Runtime extends EventEmitter {
         return this._threadMap;
     }
 
-    set threadMap (threadMap) {
+    set threadMap (threadMap: Map<string, Thread>) {
         this._threadMap = threadMap;
         this._threadMapStale = false;
     }
@@ -2045,7 +2384,7 @@ class Runtime extends EventEmitter {
         this._rebuildThreadMap();
         for (const thread of this.threads) {
             if (!thread.stackClick && !thread.updateMonitor) {
-                const state = Thread.scriptStateFor(thread.target, thread.topBlock);
+                const state = Thread.scriptStateFor(required(thread.target), thread.topBlock);
                 state.thread = thread;
                 thread.scriptState = state;
                 thread.inThreadList = true;
@@ -2058,7 +2397,7 @@ class Runtime extends EventEmitter {
      * inactive threads after each iteration.
      */
     _step () {
-        if (this.sampler.enableBasic) this.sampler.pc[0] = Sampler.RUNTIME;
+        if (this.sampler.enableBasic) required(this.sampler.pc)[0] = Sampler.RUNTIME;
         if (this._beforeStepListeners !== null) callListeners(this._beforeStepListeners);
 
         if (this.interpolationEnabled) {
@@ -2132,7 +2471,7 @@ class Runtime extends EventEmitter {
 
         if (this.renderer && !this.frameLoop._interpolationAnimation && !this.frameLoop.deferDraw) {
             this._drawFrame();
-            if (this.sampler.enableBasic) this.sampler.pc[0] = Sampler.RUNTIME;
+            if (this.sampler.enableBasic) required(this.sampler.pc)[0] = Sampler.RUNTIME;
         }
 
         if (this._refreshTargets) {
@@ -2151,10 +2490,10 @@ class Runtime extends EventEmitter {
         }
 
         if (this._afterStepListeners !== null) callListeners(this._afterStepListeners);
-        if (this.sampler.enableBasic) this.sampler.pc[0] = Sampler.IDLE;
+        if (this.sampler.enableBasic) required(this.sampler.pc)[0] = Sampler.IDLE;
     }
 
-    addStepListener ({before, after}) {
+    addStepListener ({before, after}: {before?: Listener; after?: Listener}) {
         if (typeof before !== 'function' && typeof after !== 'function') {
             throw new TypeError('A step listener needs a before or after function');
         }
@@ -2175,7 +2514,7 @@ class Runtime extends EventEmitter {
      * @param {!Array.<Thread>} threads The set of threads to look through.
      * @return {number} The number of monitor threads in threads.
      */
-    _getMonitorThreadCount (threads) {
+    _getMonitorThreadCount (threads: Thread[]) {
         let count = 0;
         for (let i = 0; i < threads.length; i++) {
             if (threads[i].updateMonitor) count++;
@@ -2199,7 +2538,7 @@ class Runtime extends EventEmitter {
      * Set the current editing target known by the runtime.
      * @param {!Target} editingTarget New editing target.
      */
-    setEditingTarget (editingTarget) {
+    setEditingTarget (editingTarget: Target | null) {
         const oldEditingTarget = this._editingTarget;
         this._editingTarget = editingTarget;
         // Script glows must be cleared.
@@ -2211,11 +2550,11 @@ class Runtime extends EventEmitter {
         }
     }
 
-    setProjectName (name) {
+    setProjectName (name: string) {
         this.projectName = typeof name === 'string' ? name : '';
     }
 
-    setTurboMode (turboModeOn) {
+    setTurboMode (turboModeOn: boolean) {
         this.turboMode = !!turboModeOn;
         this.emit(this.turboMode ? Runtime.TURBO_MODE_ON : Runtime.TURBO_MODE_OFF);
     }
@@ -2224,7 +2563,7 @@ class Runtime extends EventEmitter {
      * Set whether we are in 30 TPS compatibility mode.
      * @param {boolean} compatibilityModeOn True iff in compatibility mode.
      */
-    setCompatibilityMode (compatibilityModeOn) {
+    setCompatibilityMode (compatibilityModeOn: boolean) {
         // tw: "compatibility mode" is replaced with a generic framerate setter,
         // but this method is kept for compatibility
         if (compatibilityModeOn) {
@@ -2238,7 +2577,7 @@ class Runtime extends EventEmitter {
      * tw: Change runtime target frames per second
      * @param {number} framerate Target frames per second
      */
-    setFramerate (framerate) {
+    setFramerate (framerate: number) {
         // Convert negative framerates to 1FPS
         // Note that 0 is a special value which means "matching device screen refresh rate"
         if (framerate < 0) framerate = 1;
@@ -2250,13 +2589,13 @@ class Runtime extends EventEmitter {
      * tw: Enable or disable interpolation.
      * @param {boolean} interpolationEnabled True if interpolation should be enabled.
      */
-    setInterpolation (interpolationEnabled) {
+    setInterpolation (interpolationEnabled: boolean) {
         this.interpolationEnabled = interpolationEnabled;
         this.frameLoop.setInterpolation(this.interpolationEnabled);
         this.emit(Runtime.INTERPOLATION_CHANGED, interpolationEnabled);
     }
 
-    setExtendableOperators (extendableOperators) {
+    setExtendableOperators (extendableOperators: boolean) {
         this.extendableOperators = !!extendableOperators;
     }
 
@@ -2264,7 +2603,7 @@ class Runtime extends EventEmitter {
      * tw: Update runtime options
      * @param {*} runtimeOptions New options
      */
-    setRuntimeOptions (runtimeOptions) {
+    setRuntimeOptions (runtimeOptions: Partial<RuntimeOptions>) {
         this.runtimeOptions = Object.assign({}, this.runtimeOptions, runtimeOptions);
         this.emit(Runtime.RUNTIME_OPTIONS_CHANGED, this.runtimeOptions);
         if (this.renderer) {
@@ -2276,7 +2615,7 @@ class Runtime extends EventEmitter {
      * tw: Update compiler options
      * @param {*} compilerOptions New options
      */
-    setCompilerOptions (compilerOptions) {
+    setCompilerOptions (compilerOptions: Partial<CompilerOptions>) {
         this.compilerOptions = Object.assign({}, this.compilerOptions, compilerOptions);
         this.resetAllCaches();
         this.emit(Runtime.COMPILER_OPTIONS_CHANGED, this.compilerOptions);
@@ -2287,7 +2626,7 @@ class Runtime extends EventEmitter {
      * @param {number} width New stage width
      * @param {number} height New stage height
      */
-    setStageSize (width, height) {
+    setStageSize (width: number, height: number) {
         width = Math.round(Math.max(1, width));
         height = Math.round(Math.max(1, height));
         if (this.stageWidth !== width || this.stageHeight !== height) {
@@ -2326,7 +2665,7 @@ class Runtime extends EventEmitter {
     }
 
     // eslint-disable-next-line no-unused-vars
-    setInEditor (inEditor) {
+    setInEditor (inEditor: boolean) {
         // no-op
     }
 
@@ -2348,7 +2687,7 @@ class Runtime extends EventEmitter {
      * Replace the set of breakpointed block ids.
      * @param {?Iterable<string>} blockIds Block ids, or null to clear.
      */
-    setBreakpoints (blockIds) {
+    setBreakpoints (blockIds: Iterable<string, unknown, unknown> | null) {
         const next = new Set(blockIds || []);
         this.breakpoints = next.size ? next : null;
         this.breakpointsRevision++;
@@ -2361,9 +2700,9 @@ class Runtime extends EventEmitter {
      * @param {function(string, object): boolean} matches Test called with each block id and block.
      * @return {boolean} True if a block matched.
      */
-    _someScriptBlock (blocks, topBlockId, matches) {
-        const seen = new Set();
-        const pending = [topBlockId];
+    _someScriptBlock (blocks: Blocks, topBlockId: string, matches: (id: string, block: Blocks.Data) => boolean) {
+        const seen = new Set<string>();
+        const pending: (string | null | undefined)[] = [topBlockId];
         while (pending.length) {
             const id = pending.pop();
             if (!id || seen.has(id)) continue;
@@ -2374,7 +2713,7 @@ class Runtime extends EventEmitter {
             pending.push(block.next);
             for (const name in block.inputs) pending.push(block.inputs[name].block);
             if (block.opcode === 'procedures_call' && block.mutation) {
-                pending.push(blocks.getProcedureDefinition(block.mutation.proccode));
+                pending.push(blocks.getProcedureDefinition(String(block.mutation.proccode)));
             }
         }
         return false;
@@ -2386,7 +2725,7 @@ class Runtime extends EventEmitter {
      * @param {string} topBlockId Top block of the script.
      * @return {boolean} True if a breakpoint can stop the script.
      */
-    scriptHasBreakpoint (blocks, topBlockId) {
+    scriptHasBreakpoint (blocks: Blocks, topBlockId: string) {
         const breakpoints = this.breakpoints;
         if (breakpoints === null) return false;
         return this._someScriptBlock(blocks, topBlockId, id => breakpoints.has(id));
@@ -2398,7 +2737,7 @@ class Runtime extends EventEmitter {
      * @param {string} topBlockId Top block of the script.
      * @return {boolean} True if the interpreter has no implementation for one of its blocks.
      */
-    scriptNeedsCompiler (blocks, topBlockId) {
+    scriptNeedsCompiler (blocks: Blocks, topBlockId: string) {
         return this._someScriptBlock(blocks, topBlockId, (id, block) => !block.shadow &&
             !Object.prototype.hasOwnProperty.call(this._primitives, block.opcode) &&
             !Object.prototype.hasOwnProperty.call(this._hats, block.opcode));
@@ -2409,10 +2748,10 @@ class Runtime extends EventEmitter {
      * @param {!Thread} thread Compiled thread.
      * @return {boolean} True if the thread should stop at its next yield point.
      */
-    compiledThreadHasBreakpoint (thread) {
+    compiledThreadHasBreakpoint (thread: Thread) {
         if (thread.breakpointsRevision !== this.breakpointsRevision) {
             thread.breakpointsRevision = this.breakpointsRevision;
-            thread.hasBreakpoint = this.scriptHasBreakpoint(thread.blockContainer, thread.topBlock);
+            thread.hasBreakpoint = this.scriptHasBreakpoint(required(thread.blockContainer), thread.topBlock);
         }
         return thread.hasBreakpoint;
     }
@@ -2438,7 +2777,7 @@ class Runtime extends EventEmitter {
      * @param {boolean} [options.yields] False if the callback never yields, waits or returns a promise. The compiler
      * then calls it directly, so a custom block that uses it does not have to be able to pause.
      */
-    addAddonBlock (options) {
+    addAddonBlock (options: Addon) {
         const procedureCode = options.procedureCode;
 
         const argumentNames = options.arguments || [];
@@ -2472,6 +2811,7 @@ class Runtime extends EventEmitter {
                     menuIconURI: `data:image/svg+xml;,${encodeURIComponent(ICON)}`,
                     blocks: [],
                     customFieldTypes: {},
+                    menuInfo: {},
                     menus: []
                 };
                 this._blockInfo.unshift(blockInfo);
@@ -2504,9 +2844,9 @@ class Runtime extends EventEmitter {
         this.resetAllCaches();
     }
 
-    getAddonBlock (procedureCode) {
-        if (Object.prototype.hasOwnProperty.call(this.addonBlocks, procedureCode)) {
-            return this.addonBlocks[procedureCode];
+    getAddonBlock (procedureCode: string | null | undefined) {
+        if (Object.prototype.hasOwnProperty.call(this.addonBlocks, String(procedureCode))) {
+            return this.addonBlocks[String(procedureCode)];
         }
         return null;
     }
@@ -2538,19 +2878,20 @@ class Runtime extends EventEmitter {
         }
 
         const parsed = result.options;
+        if (!isRecord(parsed)) return;
         this._storedProjectOptions = parsed;
 
-        if (Array.isArray(parsed.products)) {
+        if (isProducts(parsed.products)) {
             this._products = parsed.products;
         } else {
             this._products = [];
         }
-        if (Array.isArray(parsed.items)) {
+        if (isProducts(parsed.items)) {
             this._items = parsed.items;
         } else {
             this._items = [];
         }
-        if (parsed.testEntitlements && typeof parsed.testEntitlements === 'object') {
+        if (isEntitlements(parsed.testEntitlements)) {
             this._testEntitlements = parsed.testEntitlements;
         } else {
             this._testEntitlements = {};
@@ -2565,21 +2906,21 @@ class Runtime extends EventEmitter {
         if (parsed.interpolation) {
             this.setInterpolation(true);
         }
-        if (parsed.runtimeOptions) {
+        if (isRuntimeOptions(parsed.runtimeOptions)) {
             this.setRuntimeOptions(parsed.runtimeOptions);
         }
         if (parsed.hq && this.renderer) {
             this.renderer.setUseHighQualityRender(true);
         }
-        const storedWidth = +parsed.width || this.stageWidth;
-        const storedHeight = +parsed.height || this.stageHeight;
+        const storedWidth = Number(parsed.width) || this.stageWidth;
+        const storedHeight = Number(parsed.height) || this.stageHeight;
         if (storedWidth !== this.stageWidth || storedHeight !== this.stageHeight) {
             this.setStageSize(storedWidth, storedHeight);
         }
     }
 
     clampMonitorsToStage () {
-        const isNum = n => typeof n === 'number' && !isNaN(n);
+        const isNum = (n: unknown): n is number => typeof n === 'number' && !isNaN(n);
         for (const monitor of this._monitorState.values()) {
             if (!isNum(monitor.x) || !isNum(monitor.y)) continue;
             const x = MathUtil.clamp(monitor.x, 0, this.stageWidth);
@@ -2606,15 +2947,15 @@ class Runtime extends EventEmitter {
         };
     }
 
-    generateDifferingProjectOptions () {
+    generateDifferingProjectOptions (): ReturnType<typeof ProjectOptionsComment.differingProjectOptions> {
         return ProjectOptionsComment.differingProjectOptions(
             this._defaultStoredSettings,
             this._generateAllProjectOptions()
         );
     }
 
-    storeProjectOptions (extraOptions = null) {
-        const options = this.generateDifferingProjectOptions();
+    storeProjectOptions (extraOptions: ProjectSettings | null = null) {
+        const options: Dict<unknown> = this.generateDifferingProjectOptions();
 
         if (this._storedProjectOptions && this._storedProjectOptions.mistwarpTheme) {
             options.mistwarpTheme = this._storedProjectOptions.mistwarpTheme;
@@ -2672,7 +3013,7 @@ class Runtime extends EventEmitter {
         const text = ProjectOptionsComment.serializeProjectOptionsText(options);
         const existingComment = this.findProjectOptionsComment();
         if (existingComment) {
-            this.getTargetForStage().updateComment(existingComment.id, {text});
+            required(this.getTargetForStage()).updateComment(existingComment.id, {text});
         } else {
             const target = this.getTargetForStage();
             if (target) {
@@ -2685,23 +3026,24 @@ class Runtime extends EventEmitter {
 
     getCategoryOrder () {
         const stored = this._storedProjectOptions;
-        if (!stored || !Array.isArray(stored.categoryOrder)) return [];
-        return stored.categoryOrder.filter(id => typeof id === 'string');
+        if (!stored || !isArray(stored.categoryOrder)) return [];
+        const order: unknown[] = stored.categoryOrder;
+        return order.filter(id => typeof id === 'string');
     }
 
-    setCategoryOrder (categoryOrder) {
+    setCategoryOrder (categoryOrder: string[]) {
         this.storeProjectOptions({categoryOrder: Array.isArray(categoryOrder) ? categoryOrder : []});
     }
 
     getProducts () {
         if (Array.isArray(this._products)) return this._products;
-        if (this._storedProjectOptions && Array.isArray(this._storedProjectOptions.products)) {
+        if (this._storedProjectOptions && isProducts(this._storedProjectOptions.products)) {
             return this._storedProjectOptions.products;
         }
         return [];
     }
 
-    setProducts (products) {
+    setProducts (products: Products) {
         this._products = Array.isArray(products) ? products : [];
         this.storeProjectOptions({products: this._products});
         this.emit(RuntimeEvents.PRODUCTS_CHANGED, this._products);
@@ -2709,13 +3051,13 @@ class Runtime extends EventEmitter {
 
     getItems () {
         if (Array.isArray(this._items)) return this._items;
-        if (this._storedProjectOptions && Array.isArray(this._storedProjectOptions.items)) {
+        if (this._storedProjectOptions && isProducts(this._storedProjectOptions.items)) {
             return this._storedProjectOptions.items;
         }
         return [];
     }
 
-    setItems (items) {
+    setItems (items: Products) {
         this._items = Array.isArray(items) ? items : [];
         this.storeProjectOptions({items: this._items});
         this.emit(RuntimeEvents.ITEMS_CHANGED, this._items);
@@ -2725,19 +3067,19 @@ class Runtime extends EventEmitter {
         if (this._testEntitlements && typeof this._testEntitlements === 'object') {
             return this._testEntitlements;
         }
-        if (this._storedProjectOptions && typeof this._storedProjectOptions.testEntitlements === 'object') {
+        if (this._storedProjectOptions && isEntitlements(this._storedProjectOptions.testEntitlements)) {
             return this._storedProjectOptions.testEntitlements;
         }
         return {};
     }
 
-    setTestEntitlements (entitlements) {
+    setTestEntitlements (entitlements: Dict<string[]>) {
         this._testEntitlements = (entitlements && typeof entitlements === 'object') ? entitlements : {};
         this.storeProjectOptions({testEntitlements: this._testEntitlements});
         this.emit(RuntimeEvents.ENTITLEMENTS_CHANGED, this._testEntitlements);
     }
 
-    grantProduct (productId, username) {
+    grantProduct (productId: string, username: string) {
         const pid = String(productId || '').trim();
         const user = String(username || '').trim()
             .toLowerCase();
@@ -2752,7 +3094,7 @@ class Runtime extends EventEmitter {
         return true;
     }
 
-    revokeProduct (productId, username) {
+    revokeProduct (productId: string, username: string) {
         const pid = String(productId || '').trim();
         const user = String(username || '').trim()
             .toLowerCase();
@@ -2765,7 +3107,7 @@ class Runtime extends EventEmitter {
         return true;
     }
 
-    ownsProduct (productId, username) {
+    ownsProduct (productId: string, username: string) {
         const pid = String(productId || '').trim();
         const user = String(username || '').trim()
             .toLowerCase();
@@ -2781,7 +3123,7 @@ class Runtime extends EventEmitter {
     precompile () {
         this.allScriptsDo((topBlockId, target) => {
             const topBlock = target.blocks.getBlock(topBlockId);
-            if (this.getIsHat(topBlock.opcode)) {
+            if (this.getIsHat(required(topBlock).opcode)) {
                 const thread = new Thread(topBlockId);
                 thread.target = target;
                 thread.blockContainer = target.blocks;
@@ -2805,14 +3147,14 @@ class Runtime extends EventEmitter {
      * Looks at `this.threads` and notices which have turned on/off new glows.
      * @param {Array.<Thread>=} optExtraThreads Optional list of inactive threads.
      */
-    _collectRequestedGlows (threads, requestedGlowsThisFrame) {
+    _collectRequestedGlows (threads: Thread[], requestedGlowsThisFrame: string[]) {
         for (let i = 0; i < threads.length; i++) {
             const thread = threads[i];
             const target = thread.target;
             if (target === this._editingTarget) {
                 const blockForThread = thread.blockGlowInFrame;
                 if (thread.requestScriptGlowInFrame || thread.stackClick) {
-                    let script = target.blocks.getTopLevelScript(blockForThread);
+                    let script = required(target).blocks.getTopLevelScript(blockForThread);
                     if (!script) {
                         // Attempt to find in flyout blocks.
                         script = this.flyoutBlocks.getTopLevelScript(
@@ -2832,16 +3174,16 @@ class Runtime extends EventEmitter {
      * Looks at `this.threads` and notices which have turned on/off new glows.
      * @param {Array.<Thread>=} optExtraThreads Optional list of inactive threads.
      */
-    _updateGlows (optExtraThreads) {
+    _updateGlows (optExtraThreads?: Thread[] | null) {
         // Without an editing target no thread can request a glow, so there is only
         // work to do if glows from a previous frame still need clearing.
         if (!this._editingTarget && this._scriptGlowsPreviousFrame.length === 0) {
             return;
         }
         // Set of scripts that request a glow this frame.
-        const requestedGlowsThisFrame = [];
+        const requestedGlowsThisFrame: string[] = [];
         // Final set of scripts glowing during this frame.
-        const finalScriptGlows = [];
+        const finalScriptGlows: string[] = [];
         // Find all scripts that should be glowing.
         this._collectRequestedGlows(this.threads, requestedGlowsThisFrame);
         if (optExtraThreads) {
@@ -2875,7 +3217,7 @@ class Runtime extends EventEmitter {
      *
      * @param {number} nonMonitorThreadCount The new nonMonitorThreadCount
      */
-    _emitProjectRunStatus (nonMonitorThreadCount) {
+    _emitProjectRunStatus (nonMonitorThreadCount: number) {
         if (this._nonMonitorThreadCount === 0 && nonMonitorThreadCount > 0) {
             this.emit(Runtime.PROJECT_RUN_START);
         }
@@ -2891,7 +3233,7 @@ class Runtime extends EventEmitter {
      * still be tracking glow data about it.
      * @param {!string} scriptBlockId Id of top-level block in script to quiet.
      */
-    quietGlow (scriptBlockId) {
+    quietGlow (scriptBlockId: string) {
         const index = this._scriptGlowsPreviousFrame.indexOf(scriptBlockId);
         if (index > -1) {
             this._scriptGlowsPreviousFrame.splice(index, 1);
@@ -2903,7 +3245,7 @@ class Runtime extends EventEmitter {
      * @param {?string} blockId ID for the block to update glow
      * @param {boolean} isGlowing True to turn on glow; false to turn off.
      */
-    glowBlock (blockId, isGlowing) {
+    glowBlock (blockId: string, isGlowing: boolean) {
         if (isGlowing) {
             this.emit(Runtime.BLOCK_GLOW_ON, {id: blockId});
         } else {
@@ -2916,7 +3258,7 @@ class Runtime extends EventEmitter {
      * @param {?string} topBlockId ID for the top block to update glow
      * @param {boolean} isGlowing True to turn on glow; false to turn off.
      */
-    glowScript (topBlockId, isGlowing) {
+    glowScript (topBlockId: string, isGlowing: boolean) {
         if (isGlowing) {
             this.emit(Runtime.SCRIPT_GLOW_ON, {id: topBlockId});
         } else {
@@ -2928,7 +3270,7 @@ class Runtime extends EventEmitter {
      * Emit whether blocks are being dragged over gui
      * @param {boolean} areBlocksOverGui True if blocks are dragged out of blocks workspace, false otherwise
      */
-    emitBlockDragUpdate (areBlocksOverGui) {
+    emitBlockDragUpdate (areBlocksOverGui: boolean) {
         this.emit(Runtime.BLOCK_DRAG_UPDATE, areBlocksOverGui);
     }
 
@@ -2937,7 +3279,7 @@ class Runtime extends EventEmitter {
      * @param {Array.<object>} blocks The set of blocks dragged to the GUI
      * @param {string} topBlockId The original id of the top block being dragged
      */
-    emitBlockEndDrag (blocks, topBlockId) {
+    emitBlockEndDrag (blocks: Blocks.Data[] | {blocks: Blocks.Data[]; frames: object[]}, topBlockId?: string) {
         this.emit(Runtime.BLOCK_DRAG_END, blocks, topBlockId);
     }
 
@@ -2947,7 +3289,7 @@ class Runtime extends EventEmitter {
      * @param {string} blockId ID for the block.
      * @param {string} value Value to show associated with the block.
      */
-    visualReport (target, blockId, value) {
+    visualReport (target: Target | string | null, blockId: unknown, value?: unknown) {
         // Extensions using the legacy compiler API generated two-argument calls.
         if (arguments.length === 2) {
             value = blockId;
@@ -2967,10 +3309,10 @@ class Runtime extends EventEmitter {
      * updates those properties that are defined in the given monitor record.
      * @param {import('./monitor-record.js')} monitor Monitor to add.
      */
-    requestAddMonitor (monitor) {
+    requestAddMonitor (monitor: MonitorRecord) {
         if (!this.requestUpdateMonitor(monitor)) { // update monitor if it exists in the state
             // if the monitor did not exist in the state, add it
-            this._monitorState.set(monitor.id, monitor);
+            this._monitorState.set(required(monitor.id), monitor);
         }
     }
 
@@ -2981,9 +3323,9 @@ class Runtime extends EventEmitter {
      *     the old monitor will keep its old value.
      * @return {boolean} true if monitor exists in the state and was updated, false if it did not exist.
      */
-    requestUpdateMonitor (delta) {
+    requestUpdateMonitor (delta: Parameters<typeof MonitorRecord.externalDeltaToJS>[0]) {
         delta = MonitorRecord.externalDeltaToJS(delta);
-        const id = delta.id;
+        const id = required(delta.id);
         if (this._monitorState.has(id)) {
             this._monitorState.set(id, delta);
             return true;
@@ -2996,7 +3338,7 @@ class Runtime extends EventEmitter {
      * not exist in the state.
      * @param {!string} monitorId ID of the monitor to remove.
      */
-    requestRemoveMonitor (monitorId) {
+    requestRemoveMonitor (monitorId: string) {
         this._monitorState.delete(monitorId);
     }
 
@@ -3005,7 +3347,7 @@ class Runtime extends EventEmitter {
      * @param {!string} monitorId ID of the monitor to hide.
      * @return {boolean} true if monitor exists and was updated, false otherwise
      */
-    requestHideMonitor (monitorId) {
+    requestHideMonitor (monitorId: string) {
         return this.requestUpdateMonitor({
             id: monitorId,
             visible: false
@@ -3018,7 +3360,7 @@ class Runtime extends EventEmitter {
      * @param {!string} monitorId ID of the monitor to show.
      * @return {boolean} true if monitor exists and was updated, false otherwise
      */
-    requestShowMonitor (monitorId) {
+    requestShowMonitor (monitorId: string) {
         return this.requestUpdateMonitor({
             id: monitorId,
             visible: true
@@ -3030,7 +3372,7 @@ class Runtime extends EventEmitter {
      * the monitor already does not exist in the state.
      * @param {!string} targetId Remove all monitors with given target ID.
      */
-    requestRemoveMonitorByTargetId (targetId) {
+    requestRemoveMonitorByTargetId (targetId: string) {
         this._monitorState.filter(value => value.targetId !== targetId);
     }
 
@@ -3047,7 +3389,7 @@ class Runtime extends EventEmitter {
      * through addTarget and disposeTarget keep them up to date incrementally.
      * @param {Array.<!Target>} targets New target list.
      */
-    set targets (targets) {
+    set targets (targets: Target[]) {
         this._targets = targets;
         this.invalidateTargetCaches();
     }
@@ -3084,7 +3426,7 @@ class Runtime extends EventEmitter {
      * @param {string} targetId Id of target to find.
      * @return {?Target} The target, if found.
      */
-    getTargetById (targetId) {
+    getTargetById (targetId: string) {
         if (this._targetCachesDirty) this._rebuildTargetCaches();
         return this._targetsById.get(targetId);
     }
@@ -3094,7 +3436,7 @@ class Runtime extends EventEmitter {
      * @param {string} spriteName Name of sprite to look for.
      * @return {?Target} Target representing a sprite of the given name.
      */
-    getSpriteTargetByName (spriteName) {
+    getSpriteTargetByName (spriteName: string) {
         if (this._targetCachesDirty) this._rebuildTargetCaches();
         return this._spriteTargetsByName.get(spriteName);
     }
@@ -3104,7 +3446,7 @@ class Runtime extends EventEmitter {
      * @param {number} drawableID drawable id of target to find
      * @return {?Target} The target, if found
      */
-    getTargetByDrawableId (drawableID) {
+    getTargetByDrawableId (drawableID: number) {
         for (let i = 0; i < this.targets.length; i++) {
             const target = this.targets[i];
             if (target.drawableID === drawableID) return target;
@@ -3115,7 +3457,7 @@ class Runtime extends EventEmitter {
      * Update the clone counter to track how many clones are created.
      * @param {number} changeAmount How many clones have been created/destroyed.
      */
-    changeCloneCounter (changeAmount) {
+    changeCloneCounter (changeAmount: number) {
         this._cloneCounter += changeAmount;
     }
 
@@ -3148,7 +3490,7 @@ class Runtime extends EventEmitter {
      * @param {Target} [sourceTarget] - the target used as a source for the new clone, if any.
      * @fires Runtime#targetWasCreated
      */
-    fireTargetWasCreated (newTarget, sourceTarget) {
+    fireTargetWasCreated (newTarget: Target, sourceTarget?: Target) {
         this.emit(RuntimeEvents.TARGET_WAS_CREATED, newTarget, sourceTarget);
     }
 
@@ -3157,7 +3499,7 @@ class Runtime extends EventEmitter {
      * @param {Target} target - the target being removed
      * @fires Runtime#targetWasRemoved
      */
-    fireTargetWasRemoved (target) {
+    fireTargetWasRemoved (target: Target) {
         this.emit(RuntimeEvents.TARGET_WAS_REMOVED, target);
     }
 
@@ -3186,8 +3528,8 @@ class Runtime extends EventEmitter {
         return this._editingTarget;
     }
 
-    getAllVarNamesOfType (varType) {
-        let varNames = [];
+    getAllVarNamesOfType (varType: Variable['type']) {
+        let varNames: string[] = [];
         for (const target of this.targets) {
             const targetVarNames = target.getAllVariableNamesInScopeByType(varType, true);
             varNames = varNames.concat(targetVarNames);
@@ -3203,7 +3545,7 @@ class Runtime extends EventEmitter {
      * @property {Function} [labelFn] - function to generate the label for this opcode
      * @property {string} [label] - the label for this opcode if `labelFn` is absent
      */
-    getLabelForOpcode (extendedOpcode) {
+    getLabelForOpcode (extendedOpcode: string) {
         if (typeof extendedOpcode !== 'string') return;
         const [category, opcode] = StringUtil.splitFirst(extendedOpcode, '_');
         if (!(category && opcode)) return;
@@ -3211,8 +3553,8 @@ class Runtime extends EventEmitter {
         const categoryInfo = this._blockInfo.find(ci => ci.id === category);
         if (!categoryInfo) return;
 
-        const block = categoryInfo.blocks.find(b => b.info.opcode === opcode);
-        if (!block) return;
+        const block = categoryInfo.blocks.find(b => typeof b.info === 'object' && 'opcode' in b.info && b.info.opcode === opcode);
+        if (!block || typeof block.info !== 'object' || !('opcode' in block.info)) return;
 
         // TODO: we may want to format the label in a locale-specific way.
         return {
@@ -3230,13 +3572,13 @@ class Runtime extends EventEmitter {
      * @param {string} optVarType The type of the variable to create. Defaults to Variable.SCALAR_TYPE.
      * @return {Variable} The new variable that was created.
      */
-    createNewGlobalVariable (variableName, optVarId, optVarType) {
+    createNewGlobalVariable (variableName: string, optVarId?: string | null, optVarType?: Variable['type']) {
         const varType = (typeof optVarType === 'string') ? optVarType : Variable.SCALAR_TYPE;
         const allVariableNames = this.getAllVarNamesOfType(varType);
         const newName = StringUtil.unusedName(variableName, allVariableNames);
         const variable = Variable.create(optVarId || uid(), newName, varType);
         const stage = this.getTargetForStage();
-        stage.installVariable(variable);
+        required(stage).installVariable(variable);
         return variable;
     }
 
@@ -3253,7 +3595,7 @@ class Runtime extends EventEmitter {
      * the original sprite
      * @param {!Target} target Target requesting the targets update
      */
-    requestTargetsUpdate (target) {
+    requestTargetsUpdate (target: Target) {
         if (!target.isOriginal) return;
         this._refreshTargets = true;
     }
@@ -3306,7 +3648,7 @@ class Runtime extends EventEmitter {
      * @param {Profiler/FrameCallback} onFrame A callback handle passed a
      * profiling frame when the profiler reports its collected data.
      */
-    enableProfiling (onFrame) {
+    enableProfiling (onFrame: ConstructorParameters<typeof Profiler>[0]) {
         if (Profiler.available()) {
             this.profiler = new Profiler(onFrame);
         }
@@ -3341,7 +3683,7 @@ class Runtime extends EventEmitter {
     /**
      * @param {boolean} enabled True if restrictions should be enforced to protect user privacy.
      */
-    setEnforcePrivacy (enabled) {
+    setEnforcePrivacy (enabled: boolean) {
         this.enforcePrivacy = enabled;
         this.updatePrivacy();
     }
@@ -3350,7 +3692,7 @@ class Runtime extends EventEmitter {
      * @param {string} method Name of the method in Runtime.externalCommunicationMethods
      * @param {boolean} enabled True if the feature is enabled.
      */
-    setExternalCommunicationMethod (method, enabled) {
+    setExternalCommunicationMethod (method: keyof Runtime['externalCommunicationMethods'], enabled: boolean) {
         if (!Object.prototype.hasOwnProperty.call(this.externalCommunicationMethods, method)) {
             throw new Error(`Unknown method: ${method}`);
         }
@@ -3358,7 +3700,7 @@ class Runtime extends EventEmitter {
         this.updatePrivacy();
     }
 
-    emitAssetProgress (detail) {
+    emitAssetProgress (detail?: AssetProgress) {
         this.emit(Runtime.ASSET_PROGRESS, this.finishedAssetRequests, this.totalAssetRequests, detail);
     }
 
@@ -3374,17 +3716,17 @@ class Runtime extends EventEmitter {
      * @param {() => Promise<T>} callback
      * @returns {Promise<T>}
      */
-    wrapAssetRequest (callback) {
+    wrapAssetRequest<T> (callback: () => Promise<T>) {
         this.totalAssetRequests++;
         this.emitAssetProgress();
 
-        const onSuccess = result => {
+        const onSuccess = (result: T) => {
             this.finishedAssetRequests++;
             this.emitAssetProgress();
             return result;
         };
 
-        const onError = error => {
+        const onError = (error: unknown) => {
             this.finishedAssetRequests++;
             this.emitAssetProgress();
             throw error;
@@ -3402,12 +3744,11 @@ class Runtime extends EventEmitter {
  * @param {Target} [sourceTarget] - the target used as a source for the new clone, if any.
  */
 
-for (const eventName of Object.keys(RuntimeEvents)) {
-    const value = RuntimeEvents[eventName];
+for (const [eventName, value] of Object.entries(RuntimeEvents)) {
     Object.defineProperty(Runtime, eventName, {
         get: () => value,
         configurable: true
     });
 }
 
-module.exports = Runtime;
+export = Runtime;

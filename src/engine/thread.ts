@@ -91,7 +91,7 @@ const isScriptInstanceCurrent = (target: Target, instance: Instance) => {
     return true;
 };
 
-const pruneScriptStates = (target: Target, states: Map<string, ScriptState>) => {
+const pruneScriptStates = (target: import('../sprites/rendered-target'), states: Map<string, ScriptState>) => {
     const blocks = target.blocks;
     for (const [topBlock, state] of states) {
         state.result = null;
@@ -102,7 +102,7 @@ const pruneScriptStates = (target: Target, states: Map<string, ScriptState>) => 
     }
 };
 
-const scriptStateFor = (target: Target, topBlock: string) => {
+const scriptStateFor = (target: import('../sprites/rendered-target'), topBlock: string) => {
     let states = target.scriptStates;
     const compiledScripts = target.blocks._cache.compiledScripts;
     if (target.scriptStatesFor !== compiledScripts) {
@@ -280,8 +280,8 @@ class Thread {
     isKilled: boolean;
     inThreadList: boolean;
     scriptState: ScriptState | null;
-    target: Target | null;
-    blockContainer: Blocks | null;
+    target: import('../sprites/rendered-target') | null;
+    blockContainer: import('./blocks') | null;
     requestScriptGlowInFrame: boolean;
     blockGlowInFrame: string | null;
     warpTimer: Timer | null;

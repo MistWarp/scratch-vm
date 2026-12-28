@@ -1,9 +1,10 @@
+import type VMRuntime = require('../engine/runtime');
 type Input = string | number | boolean;
 type Call = {mutation: {proccode: string; return?: boolean | string}} & Record<string, unknown>;
 interface Runtime {
     getAddonBlock (code: string): {
         callback (params: Record<string, unknown> | null, util: Util): unknown;
-    } | undefined;
+    } | null;
 }
 interface Util {
     runtime: Runtime;
@@ -24,9 +25,9 @@ interface Util {
 }
 
 class Scratch3ProcedureBlocks {
-    runtime: Runtime;
+    runtime: VMRuntime;
 
-    constructor (runtime: Runtime) {
+    constructor (runtime: VMRuntime) {
         /**
          * The runtime instantiating this block package.
          * @type {Runtime}

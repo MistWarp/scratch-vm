@@ -30,6 +30,8 @@ interface Renderer extends NonNullable<CostumeRuntime['renderer']> {
 }
 declare namespace RenderedTarget {
     interface Runtime extends Target.Runtime, CostumeRuntime {
+        sequencer: import('../engine/sequencer');
+        flyoutBlocks: import('../engine/blocks');
         renderer?: Renderer | null;
         audioEngine?: Sprite.AudioEngine | null;
         isPackaged?: boolean;

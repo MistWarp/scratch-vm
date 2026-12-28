@@ -15,7 +15,7 @@ declare namespace execute {
     type Blocks = Container & {forceNoGlow?: boolean};
     interface Runtime {
         getIsHat (opcode: string): boolean;
-        getIsEdgeActivatedHat (opcode: string): boolean;
+        getIsEdgeActivatedHat (opcode: string): boolean | undefined;
         getOpcodeFunction (opcode: string): Primitive | undefined;
         getFlowInfo (opcode: string): {conditional?: boolean; loop?: boolean} | null;
         getTargetById (id: string): Target | undefined;
