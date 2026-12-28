@@ -1,10 +1,19 @@
-const ArgumentType = require('../../extension-support/argument-type');
-const BlockType = require('../../extension-support/block-type');
-const log = require('../../util/log');
-const cast = require('../../util/cast');
+import type BlockUtility = require('../../engine/block-utility');
+type Input = BlockUtility.Input;
+declare function require (name: 'format-message'): (descriptor: {
+    id: string; default: string; description?: string
+}) => string;
+type Runtime = ConstructorParameters<typeof BLE>[0] & {
+    registerPeripheralExtension (id: string, peripheral: MicroBit): void;
+};
+type Gesture = {active: boolean; timeout: boolean};
+import ArgumentType = require('../../extension-support/argument-type');
+import BlockType = require('../../extension-support/block-type');
+import log = require('../../util/log');
+import cast = require('../../util/cast');
 const formatMessage = require('format-message');
-const BLE = require('../../io/ble');
-const Base64Util = require('../../util/base64-util');
+import BLE = require('../../io/ble');
+import Base64Util = require('../../util/base64-util');
 
 /**
  * Icon png to be displayed at the left edge of each extension block, encoded as a data URI.
@@ -60,13 +69,25 @@ const BLEUUID = {
  * Manage communication with a MicroBit peripheral over a Scrath Link client socket.
  */
 class MicroBit {
+    _runtime: Runtime;
+    _extensionId: string;
+    _ble: BLE | null;
+    _timeoutID: number | null;
+    _busy: boolean;
+    _busyTimeoutID: number | null;
+    _sensors: {
+        tiltX: number; tiltY: number; buttonA: number; buttonB: number;
+        touchPins: [number, number, number]; gestureState: number; ledMatrixState: Uint8Array;
+    };
+    _gestures: {moving: boolean; move: Gesture; shake: Gesture; jump: Gesture};
+
 
     /**
      * Construct a MicroBit communication object.
      * @param {Runtime} runtime - the Scratch 3.0 runtime
      * @param {string} extensionId - the id of the extension
      */
-    constructor (runtime, extensionId) {
+    constructor (runtime: Runtime, extensionId: string) {
 
         /**
          * The Scratch 3.0 runtime used to trigger the green flag button.
@@ -153,7 +174,7 @@ class MicroBit {
      * @param {string} text - the text to display.
      * @return {Promise} - a Promise that resolves when writing to peripheral.
      */
-    displayText (text) {
+    displayText (text: string) {
         const output = new Uint8Array(text.length);
         for (let i = 0; i < text.length; i++) {
             output[i] = text.charCodeAt(i);
@@ -165,7 +186,7 @@ class MicroBit {
      * @param {Uint8Array} matrix - the matrix to display.
      * @return {Promise} - a Promise that resolves when writing to peripheral.
      */
-    displayMatrix (matrix) {
+    displayMatrix (matrix: Uint8Array) {
         return this.send(BLECommand.CMD_DISPLAY_LED, matrix);
     }
 
@@ -229,7 +250,7 @@ class MicroBit {
      * Called by the runtime when user wants to connect to a certain peripheral.
      * @param {number} id - the id of the peripheral to connect to.
      */
-    connect (id) {
+    connect (id: string | number) {
         if (this._ble) {
             this._ble.connectPeripheral(id);
         }
@@ -251,7 +272,7 @@ class MicroBit {
      */
     reset () {
         if (this._timeoutID) {
-            window.clearTimeout(this._timeoutID);
+            window.clearTimeout(this._timeoutID ?? undefined);
             this._timeoutID = null;
         }
     }
@@ -273,7 +294,7 @@ class MicroBit {
      * @param {number} command - the BLE command hex.
      * @param {Uint8Array} message - the message to write
      */
-    send (command, message) {
+    send (command: number, message: ArrayLike<number>) {
         if (!this.isConnected()) return;
         if (this._busy) return;
 
@@ -296,10 +317,11 @@ class MicroBit {
         }
         const data = Base64Util.uint8ArrayToBase64(output);
 
+        if (!this._ble) throw new TypeError('Missing micro:bit connection');
         this._ble.write(BLEUUID.service, BLEUUID.txChar, data, 'base64', true).then(
             () => {
                 this._busy = false;
-                window.clearTimeout(this._busyTimeoutID);
+                window.clearTimeout(this._busyTimeoutID ?? undefined);
             }
         );
     }
@@ -309,9 +331,10 @@ class MicroBit {
      * @private
      */
     _onConnect () {
+        if (!this._ble) throw new TypeError('Missing micro:bit connection');
         this._ble.read(BLEUUID.service, BLEUUID.rxChar, true, this._onMessage);
         this._timeoutID = window.setTimeout(
-            () => this._ble.handleDisconnectError(BLEDataStoppedError),
+            () => this._ble?.handleDisconnectError(BLEDataStoppedError),
             BLETimeout
         );
     }
@@ -321,7 +344,7 @@ class MicroBit {
      * @param {object} base64 - the incoming BLE data.
      * @private
      */
-    _onMessage (base64) {
+    _onMessage (base64: string) {
         // parse data
         const data = Base64Util.base64ToUint8Array(base64);
 
@@ -340,9 +363,9 @@ class MicroBit {
         this._sensors.gestureState = data[9];
 
         // cancel disconnect timeout and start a new one
-        window.clearTimeout(this._timeoutID);
+        window.clearTimeout(this._timeoutID ?? undefined);
         this._timeoutID = window.setTimeout(
-            () => this._ble.handleDisconnectError(BLEDataStoppedError),
+            () => this._ble?.handleDisconnectError(BLEDataStoppedError),
             BLETimeout
         );
     }
@@ -352,7 +375,7 @@ class MicroBit {
      * @return {number} - the latest value received for the touch pin states.
      * @private
      */
-    _checkPinState (pin) {
+    _checkPinState (pin: number) {
         return this._sensors.touchPins[pin];
     }
 }
@@ -406,6 +429,9 @@ const MicroBitPinState = {
  * Scratch 3.0 blocks to interact with a MicroBit peripheral.
  */
 class Scratch3MicroBitBlocks {
+    runtime: Runtime;
+    _peripheral: MicroBit;
+
 
     /**
      * @return {string} - the name of this extension.
@@ -569,7 +595,7 @@ class Scratch3MicroBitBlocks {
      * Construct a set of MicroBit blocks.
      * @param {Runtime} runtime - the Scratch 3.0 runtime.
      */
-    constructor (runtime) {
+    constructor (runtime: Runtime) {
         /**
          * The Scratch 3.0 runtime.
          * @type {Runtime}
@@ -790,7 +816,7 @@ class Scratch3MicroBitBlocks {
      * @param {object} args - the block's arguments.
      * @return {boolean} - true if the button is pressed.
      */
-    whenButtonPressed (args) {
+    whenButtonPressed (args: {BTN: Input}) {
         if (args.BTN === 'any') {
             return this._peripheral.buttonA | this._peripheral.buttonB;
         } else if (args.BTN === 'A') {
@@ -806,7 +832,7 @@ class Scratch3MicroBitBlocks {
      * @param {object} args - the block's arguments.
      * @return {boolean} - true if the button is pressed.
      */
-    isButtonPressed (args) {
+    isButtonPressed (args: {BTN: Input}) {
         if (args.BTN === 'any') {
             return (this._peripheral.buttonA | this._peripheral.buttonB) !== 0;
         } else if (args.BTN === 'A') {
@@ -822,7 +848,7 @@ class Scratch3MicroBitBlocks {
      * @param {object} args - the block's arguments.
      * @return {boolean} - true if the micro:bit is moving.
      */
-    whenGesture (args) {
+    whenGesture (args: {GESTURE: Input}) {
         const gesture = cast.toString(args.GESTURE);
         if (gesture === 'moved') {
             return (this._peripheral.gestureState >> 2) & 1;
@@ -839,9 +865,9 @@ class Scratch3MicroBitBlocks {
      * @param {object} args - the block's arguments.
      * @return {Promise} - a Promise that resolves after a tick.
      */
-    displaySymbol (args) {
+    displaySymbol (args: {MATRIX: Input}) {
         const symbol = cast.toString(args.MATRIX).replace(/\s/g, '');
-        const reducer = (accumulator, c, index) => {
+        const reducer = (accumulator: number, c: string, index: number) => {
             const value = (c === '0') ? accumulator : accumulator + Math.pow(2, index);
             return value;
         };
@@ -855,7 +881,7 @@ class Scratch3MicroBitBlocks {
             this._peripheral.displayMatrix(this._peripheral.ledMatrixState);
         }
 
-        return new Promise(resolve => {
+        return new Promise<void>(resolve => {
             setTimeout(() => {
                 resolve();
             }, BLESendInterval);
@@ -872,12 +898,12 @@ class Scratch3MicroBitBlocks {
      * The number of horizontal pixels = 6px for each character in the string,
      * 1px before the string, and 5px after the string.
      */
-    displayText (args) {
+    displayText (args: {TEXT: Input}) {
         const text = String(args.TEXT).substring(0, 19);
         if (text.length > 0) this._peripheral.displayText(text);
         const yieldDelay = 120 * ((6 * text.length) + 6);
 
-        return new Promise(resolve => {
+        return new Promise<void>(resolve => {
             setTimeout(() => {
                 resolve();
             }, yieldDelay);
@@ -894,7 +920,7 @@ class Scratch3MicroBitBlocks {
         }
         this._peripheral.displayMatrix(this._peripheral.ledMatrixState);
 
-        return new Promise(resolve => {
+        return new Promise<void>(resolve => {
             setTimeout(() => {
                 resolve();
             }, BLESendInterval);
@@ -907,7 +933,7 @@ class Scratch3MicroBitBlocks {
      * @property {TiltDirection} DIRECTION - the tilt direction to test (front, back, left, right, or any).
      * @return {boolean} - true if the tilt sensor is tilted past a threshold in the specified direction.
      */
-    whenTilted (args) {
+    whenTilted (args: {DIRECTION: Input}) {
         return this._isTilted(args.DIRECTION);
     }
 
@@ -917,7 +943,7 @@ class Scratch3MicroBitBlocks {
      * @property {TiltDirection} DIRECTION - the tilt direction to test (front, back, left, right, or any).
      * @return {boolean} - true if the tilt sensor is tilted past a threshold in the specified direction.
      */
-    isTilted (args) {
+    isTilted (args: {DIRECTION: Input}) {
         return this._isTilted(args.DIRECTION);
     }
 
@@ -927,7 +953,7 @@ class Scratch3MicroBitBlocks {
      * @return {number} - the tilt sensor's angle in the specified direction.
      * Note that getTiltAngle(front) = -getTiltAngle(back) and getTiltAngle(left) = -getTiltAngle(right).
      */
-    getTiltAngle (args) {
+    getTiltAngle (args: {DIRECTION: Input}) {
         return this._getTiltAngle(args.DIRECTION);
     }
 
@@ -937,13 +963,13 @@ class Scratch3MicroBitBlocks {
      * @return {boolean} - true if the tilt sensor is tilted past a threshold in the specified direction.
      * @private
      */
-    _isTilted (direction) {
+    _isTilted (direction: Input) {
         switch (direction) {
         case MicroBitTiltDirection.ANY:
             return (Math.abs(this._peripheral.tiltX / 10) >= Scratch3MicroBitBlocks.TILT_THRESHOLD) ||
                 (Math.abs(this._peripheral.tiltY / 10) >= Scratch3MicroBitBlocks.TILT_THRESHOLD);
         default:
-            return this._getTiltAngle(direction) >= Scratch3MicroBitBlocks.TILT_THRESHOLD;
+            return (this._getTiltAngle(direction) ?? NaN) >= Scratch3MicroBitBlocks.TILT_THRESHOLD;
         }
     }
 
@@ -953,7 +979,7 @@ class Scratch3MicroBitBlocks {
      * Note that getTiltAngle(front) = -getTiltAngle(back) and getTiltAngle(left) = -getTiltAngle(right).
      * @private
      */
-    _getTiltAngle (direction) {
+    _getTiltAngle (direction: Input) {
         switch (direction) {
         case MicroBitTiltDirection.FRONT:
             return Math.round(this._peripheral.tiltY / -10);
@@ -973,12 +999,12 @@ class Scratch3MicroBitBlocks {
      * @return {boolean} - the touch pin state.
      * @private
      */
-    whenPinConnected (args) {
-        const pin = parseInt(args.PIN, 10);
+    whenPinConnected (args: {PIN: Input}) {
+        const pin = parseInt(String(args.PIN), 10);
         if (isNaN(pin)) return;
         if (pin < 0 || pin > 2) return false;
         return this._peripheral._checkPinState(pin);
     }
 }
 
-module.exports = Scratch3MicroBitBlocks;
+export = Scratch3MicroBitBlocks;
