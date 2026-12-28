@@ -7,19 +7,30 @@ type Command = typeof enums.StackOpcode[keyof typeof enums.StackOpcode];
 type Scalar = string | number | boolean;
 type Constant = Scalar | number[];
 import type ExtensionCompiler = require('./extension-compiler');
-interface Descriptor {
+type Helpers = ReturnType<typeof ExtensionCompiler.buildCompFuncHelpers>;
+interface CompilerContext {
+    input: Parameters<typeof ExtensionCompiler.buildCompFuncHelpers>[2];
+    field (name: string): string;
+    rethrowRetire (error: string): string;
+    mutation: {itemcount?: number | string};
+    runtime: string;
+    target: string;
+    stage: string;
+    branch? (index: number, options?: {isLoop?: boolean}): string;
+    yieldLoop? (): string;
+    blockType?: string;
+    branchCount?: number;
+}
+type Descriptor = {
     type: typeof enums.COMPILER_TYPES[keyof typeof enums.COMPILER_TYPES];
     pure?: boolean;
-    compile (context: {
-        input: Parameters<typeof ExtensionCompiler.buildCompFuncHelpers>[2];
-        field (name: string): string;
-        rethrowRetire (error: string): string;
-        mutation: {itemcount?: number | string};
-        runtime: string;
-        target: string;
-        stage: string;
-    }): string;
-}
+} & ({
+    compile (context: CompilerContext): string;
+    compFunc?: never;
+} | {
+    compFunc (args: Helpers['args'], context: CompilerContext & {cast: Helpers['cast']}): string;
+    compile?: never;
+});
 type LegacyNode = Record<string, unknown>;
 type InputValue = Constant | IntermediateInput | IntermediateStack | null | undefined |
     InputValue[] | Descriptor | LegacyNode;

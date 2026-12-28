@@ -748,3 +748,19 @@ test('a variable renamed without the editor is analysed again', async () => {
     assert.strictEqual(valueOf(vm, 'Owner', 'remote'), '2');
     assert.strictEqual(targetNamed(vm, 'Reader').currentCostume, 0, 'costume picked by name, not by index');
 });
+
+test('a call and definition without a procedure code still match in both modes', async () => {
+    for (const enabled of [false, true]) {
+        const blocks = stack({
+            hat: block('event_whenflagclicked'),
+            invoke: call('missing', undefined),
+            write: setTo('result', text('ran'))
+        }, 'hat', 'invoke');
+        procedure(blocks, 'missing', undefined);
+        stack(blocks, 'missingDefinition', 'write');
+        const vm = await load(makeProject({variables: ['result'], blocks}));
+        vm.setCompilerOptions({enabled});
+        run(vm);
+        assert.strictEqual(valueOf(vm, 'Stage', 'result'), 'ran');
+    }
+});

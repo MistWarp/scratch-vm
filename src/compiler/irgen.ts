@@ -73,9 +73,9 @@ type Runtime = {
     compilerOptions: {warpTimer: boolean};
     compilerExtensions: Map<string, Descriptor>;
     _blockInfo: Category[];
-    getHatInfo (opcode: string): {edgeActivated?: boolean} | undefined;
+    getHatInfo (opcode: string): {edgeActivated?: boolean} | null;
     getOpcodeFunction (opcode: string): unknown;
-    getAddonBlock (code: string | null | undefined): {yields?: boolean} | undefined;
+    getAddonBlock (code: string | null | undefined): {yields?: boolean} | null;
 } & Target['runtime'] & FlowRuntime;
 interface Thread {
     target: Target & {runtime: Runtime};
@@ -1289,8 +1289,7 @@ class ScriptTreeGenerator {
      */
     getProcedureInfo (block: Block): Procedure {
         if (!block.mutation) throw new TypeError('Missing procedure mutation');
-        const procedureCode = block.mutation.proccode;
-        if (procedureCode === undefined) return {opcode: StackOpcode.NOP, yields: false};
+        const procedureCode = String(block.mutation.proccode);
         const paramNamesIdsAndDefaults = this.blocks.getProcedureParamNamesIdsAndDefaults(procedureCode);
 
         if (paramNamesIdsAndDefaults === null) {
