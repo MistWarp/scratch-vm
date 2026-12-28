@@ -11,6 +11,8 @@ type Cached = {success: true; value: Result} | {success: false};
 type Blocks = CompilerThread['blockContainer'] & {
     forceNoGlow?: boolean;
     _cache: {compiledScripts: Record<string, object>};
+    getBranch (id: string | null, branch: number): string | null;
+    getProcedureWarp (definition: string): boolean;
     getNextBlock (id: string | null): string | null;
     getCachedCompileResult (id: string): Cached | null;
     cacheCompileResult (id: string, result: Result): void;

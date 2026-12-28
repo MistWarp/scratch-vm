@@ -3,15 +3,13 @@ interface Timer {
 }
 interface PausableThread {
     status: number;
-    updateMonitor: boolean;
+    updateMonitor?: boolean;
     timer?: Timer | null;
     compatibilityStackFrame?: {timer?: Timer | null} | null;
     peekStackFrame (): {executionContext?: {timer?: Timer | null} | null} | null | undefined;
 }
 type Paused = Map<PausableThread, {status: number; time: number}>;
-declare function require (name: './thread'): {STATUS_PROMISE_WAIT: number; STATUS_DONE: number};
-
-const Thread = require('./thread');
+import Thread = require('./thread');
 
 const shiftTimer = (timer: Timer | null | undefined, elapsed: number) => {
     if (timer) timer.startTime += elapsed;

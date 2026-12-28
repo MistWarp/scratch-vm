@@ -1,10 +1,12 @@
-const Timer = require('../util/timer');
-const Thread = require('./thread');
+import Timer = require('../util/timer');
+import Thread = require('./thread');
+import type Profiler = require('./profiler');
+declare function require (name: './execute.js'): (sequencer: Sequencer, thread: Thread) => void;
 const execute = require('./execute.js');
-const compilerExecute = require('../compiler/jsexecute');
-const listSearch = require('../compiler/list-search');
-const Sampler = require('./tw-sampler');
-const RuntimeEvents = require('./runtime-events');
+import compilerExecute = require('../compiler/jsexecute');
+import listSearch = require('../compiler/list-search');
+import Sampler = require('./tw-sampler');
+import RuntimeEvents = require('./runtime-events');
 
 /**
  * Profiler frame name for stepping a single thread.
@@ -44,8 +46,35 @@ let executeProfilerId = -1;
 
 const MAX_DONE_THREADS_KEPT = 128;
 
+interface Runtime {
+    currentStepTime: number;
+    threads: Thread[];
+    _pausedThreads: ReadonlyMap<Thread, {status: number; time: number}> | null;
+    _threadMapStale: boolean;
+    turboMode: boolean;
+    redrawRequested: boolean;
+    profiler: Profiler | null;
+    sampler: Sampler;
+    breakpoints: ReadonlySet<string> | null;
+    compiledThreadHasBreakpoint (thread: Thread): boolean;
+    updateCurrentMSecs (): void;
+    reportScriptError (thread: Thread, error: unknown): void;
+    emit (event: typeof RuntimeEvents.BREAKPOINT_HIT, thread: Thread, id: string): void;
+}
+const active = <T>(value: T | null): T => {
+    if (value === null) throw new TypeError('Missing active thread state');
+    return value;
+};
+const executable = (thread: Thread): thread is Thread & Parameters<typeof compilerExecute>[0] =>
+    thread.target !== null && (thread.compiledFunction !== null || thread.generator !== null);
+
 class Sequencer {
-    constructor (runtime) {
+    timer: Timer;
+    runtime: Runtime;
+    activeThread: Thread | null;
+    doneThreadsNotKept: number;
+
+    constructor (runtime: Runtime) {
         /**
          * A utility timer for timing thread sequencing.
          * @type {!Timer}
@@ -93,7 +122,7 @@ class Sequencer {
         let numActiveThreads = Infinity;
         // Whether `stepThreads` has run through a full single tick.
         let ranFirstTick = false;
-        const doneThreads = [];
+        const doneThreads: Thread[] = [];
         const pausedThreads = this.runtime._pausedThreads;
         this.doneThreadsNotKept = 0;
         let iterationsUntilTimeCheck = 1;
@@ -230,14 +259,15 @@ class Sequencer {
      * Step the requested thread for as long as necessary.
      * @param {!Thread} thread Thread object to step.
      */
-    stepThread (thread) {
+    stepThread (thread: Thread) {
         if (thread.isCompiled) {
             if (this.runtime.breakpoints !== null && this.runtime.compiledThreadHasBreakpoint(thread) &&
                 this.hitBreakpoint(thread, thread.topBlock)) {
                 return;
             }
+            if (!executable(thread)) throw new TypeError('Missing compiled script');
             compilerExecute(thread);
-            if (this.runtime.sampler.enableBasic) this.runtime.sampler.pc[0] = Sampler.RUNTIME;
+            if (this.runtime.sampler.enableBasic) active(this.runtime.sampler.pc)[0] = Sampler.RUNTIME;
             return;
         }
         listSearch.listsMayHaveChanged();
@@ -256,7 +286,7 @@ class Sequencer {
         // Save the current block ID to notice if we did control flow.
         while ((currentBlockId = thread.peekStack())) {
             const initialStackSize = thread.stack.length;
-            let isWarpMode = thread.peekStackFrame().warpMode;
+            let isWarpMode = active(thread.peekStackFrame()).warpMode;
             if (isWarpMode && !thread.warpTimer) {
                 // Initialize warp-mode timer if it hasn't been already.
                 // This will start counting the thread toward `Sequencer.WARP_TIME`.
@@ -288,7 +318,7 @@ class Sequencer {
                 thread.status = Thread.STATUS_RUNNING;
                 // In warp mode, yielded blocks are re-executed immediately.
                 if (isWarpMode &&
-                    thread.warpTimer.timeElapsed() <= Sequencer.WARP_TIME) {
+                    active(thread.warpTimer).timeElapsed() <= Sequencer.WARP_TIME) {
                     continue;
                 }
                 return;
@@ -308,7 +338,7 @@ class Sequencer {
             if (
                 thread.stack.length === initialStackSize &&
                 thread.peekStack() === currentBlockId &&
-                !thread.peekStackFrame().waitingReporter
+                !active(thread.peekStackFrame()).waitingReporter
             ) {
                 thread.goToNextBlock();
             }
@@ -322,7 +352,7 @@ class Sequencer {
                     return;
                 }
 
-                const stackFrame = thread.peekStackFrame();
+                const stackFrame = active(thread.peekStackFrame());
                 isWarpMode = stackFrame.warpMode;
 
                 if (stackFrame.isLoop) {
@@ -331,7 +361,7 @@ class Sequencer {
                     // Unless we're in warp mode - then only return if the
                     // warp timer is up.
                     if (!isWarpMode ||
-                        thread.warpTimer.timeElapsed() > Sequencer.WARP_TIME) {
+                        active(thread.warpTimer).timeElapsed() > Sequencer.WARP_TIME) {
                         // Don't do anything to the stack, since loops need
                         // to be re-executed.
                         return;
@@ -359,7 +389,7 @@ class Sequencer {
      * @param {string} blockId Breakpointed block, or the top block for compiled threads.
      * @return {boolean} True if a listener paused the thread.
      */
-    hitBreakpoint (thread, blockId) {
+    hitBreakpoint (thread: Thread, blockId: string) {
         if (thread.breakpointBlock === blockId) {
             thread.breakpointBlock = null;
             return false;
@@ -378,16 +408,16 @@ class Sequencer {
      * @param {number} branchNum Which branch to step to (i.e., 1, 2).
      * @param {boolean} isLoop Whether this block is a loop.
      */
-    stepToBranch (thread, branchNum, isLoop) {
+    stepToBranch (thread: Thread, branchNum: number, isLoop: boolean) {
         if (!branchNum) {
             branchNum = 1;
         }
         const currentBlockId = thread.peekStack();
-        const branchId = thread.target.blocks.getBranch(
+        const branchId = active(thread.target).blocks.getBranch(
             currentBlockId,
             branchNum
         );
-        thread.peekStackFrame().isLoop = isLoop;
+        active(thread.peekStackFrame()).isLoop = isLoop;
         if (branchId) {
             // Push branch ID to the thread's stack.
             thread.pushStack(branchId);
@@ -401,8 +431,8 @@ class Sequencer {
      * @param {!Thread} thread Thread object to step to procedure.
      * @param {!string} procedureCode Procedure code of procedure to step to.
      */
-    stepToProcedure (thread, procedureCode) {
-        const definition = thread.target.blocks.getProcedureDefinition(procedureCode);
+    stepToProcedure (thread: Thread, procedureCode: string) {
+        const definition = active(thread.target).blocks.getProcedureDefinition(procedureCode);
         if (!definition) {
             return;
         }
@@ -416,15 +446,15 @@ class Sequencer {
         // from the stack by the sequencer, returning control to the caller.
         thread.pushStack(definition);
         // In known warp-mode threads, only yield when time is up.
-        if (thread.peekStackFrame().warpMode &&
-            thread.warpTimer.timeElapsed() > Sequencer.WARP_TIME) {
+        if (active(thread.peekStackFrame()).warpMode &&
+            active(thread.warpTimer).timeElapsed() > Sequencer.WARP_TIME) {
             thread.status = Thread.STATUS_YIELD;
         } else {
             // Look for warp-mode flag on definition, and set the thread
             // to warp-mode if needed.
-            const doWarp = thread.target.blocks.getProcedureWarp(definition);
+            const doWarp = active(thread.target).blocks.getProcedureWarp(definition);
             if (doWarp) {
-                thread.peekStackFrame().warpMode = true;
+                active(thread.peekStackFrame()).warpMode = true;
             } else if (isRecursive) {
                 // In normal-mode threads, yield any time we have a recursive call.
                 thread.status = Thread.STATUS_YIELD;
@@ -440,7 +470,7 @@ class Sequencer {
      * @param {!Thread} thread The thread that threw.
      * @param {*} error The thrown value.
      */
-    handleThreadError (thread, error) {
+    handleThreadError (thread: Thread, error: unknown) {
         this.runtime.reportScriptError(thread, error);
         if (thread.isCompiled) {
             this.retireThread(thread);
@@ -453,7 +483,7 @@ class Sequencer {
      * Retire a thread in the middle, without considering further blocks.
      * @param {!Thread} thread Thread object to retire.
      */
-    retireThread (thread) {
+    retireThread (thread: Thread) {
         thread.stack = [];
         thread.requestScriptGlowInFrame = false;
         thread.status = Thread.STATUS_DONE;
@@ -465,4 +495,4 @@ class Sequencer {
     }
 }
 
-module.exports = Sequencer;
+export = Sequencer;
