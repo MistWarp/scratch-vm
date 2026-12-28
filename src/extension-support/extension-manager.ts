@@ -1,14 +1,166 @@
-const dispatch = require('../dispatch/central-dispatch');
-const log = require('../util/log');
-const maybeFormatMessage = require('../util/maybe-format-message');
-const RuntimeEvents = require('../engine/runtime-events');
+import type {ExtensionMetadata, ExtensionBlockMetadata, ExtensionMenuItems} from './extension-metadata';
+import type Thread = require('../engine/thread');
+import type Target = require('../sprites/rendered-target');
+import type Utility = require('../engine/block-utility');
+import type IR = require('../compiler/intermediate');
+type Mode = Awaited<ReturnType<SecurityManager['getSandboxMode']>>;
+type Port = Parameters<typeof dispatch.addWorker>[0];
+type Guard = NonNullable<Parameters<typeof dispatch.addWorker>[1]>;
+type Runner = typeof import('./tw-unsandboxed-extension-runner');
+type Script = Awaited<ReturnType<Runner['load']>>['script'] | null;
+type Compilers = Map<string, NonNullable<InstanceType<typeof IR.IntermediateInput>['inputs']['compiler']>>;
+type MenuSource = ExtensionMenuItems | string | (() => unknown[]);
+type Menu = {items: MenuSource; acceptReporters?: boolean};
+type Menus = Record<string, Menu | MenuSource>;
+type Args = Record<string, unknown> & {mutation?: {blockInfo?: Block}};
+type Func = (args: Args, util: Utility) => unknown;
+type Block = Omit<Partial<ExtensionBlockMetadata>, 'func' | 'text'> & {
+    text?: string | string[] | object;
+    func?: string | Func;
+    xml?: string | null;
+    callFunc?: () => void;
+    isDynamic?: boolean;
+    compFunc?: unknown;
+};
+type Info = Omit<ExtensionMetadata, 'menus' | 'blocks' | 'name'> & {
+    name?: string | object;
+    blocks?: (Block | string)[];
+    menus?: Menus;
+    targetTypes?: string[];
+    customFieldTypes?: Record<string, object>;
+};
+type Category = {id: string; name?: string | object};
+type Instance = {getInfo (): unknown; dispose? (): void};
+type Holder = {serviceName?: string | null; instance?: object | null};
+type Entry = {instance: Instance | null; serviceName: string; info: Info};
+type Waiting = {resolve (): void; reject (reason: unknown): void};
+type WorkerInfo = {extensionURL: string; savedURL?: string; worker: Port; workerId?: number; mode: Mode;
+    staged?: Entry[] | null; getInfoError?: unknown};
+type Pending = WorkerInfo & Waiting;
+type Stage = {workerId: number; mode: Mode; worker: Port | null; workerInfo?: WorkerInfo; entries: Entry[]; script: Script};
+type LocationInfo = {line?: number | null; column?: number | null};
+type Failure = LocationInfo & {message: string};
+type Unloaded = {denied: boolean; error: Failure | null};
+type ReportError = LocationInfo & {extensionId: string | null; kind: string; opcode?: string | null;
+    blockId?: string | null; targetId?: string | null; error: unknown};
+type Payload = Omit<ReportError, 'error'> & {message: string; stack: string | null};
+type Rate = {time: number; count: number; pending: Payload | null; timer: number | null};
+type Changes = {removed: string[]; added: string[]; changed: string[]};
+type Result = Changes & {ids: string[]};
+type Details = Record<string, {before: unknown; after: unknown}>;
+type Diff = Result & {mode: Mode; details: Details};
+type ReloadOptions = {keepURL?: boolean; url?: string | null; mode?: Mode | null;
+    confirm?: ((diff: Diff) => boolean | Promise<boolean>) | null};
+type ExtensionEntry = {id: string; url: string | null; kind: 'builtin' | 'embedded' | 'url';
+    status: 'loaded' | 'denied' | 'failed'; mode: Mode | null; name: string | object; error: Failure | null};
+type Runtime = ConstructorParameters<typeof import('../extensions/rotur').RoturAccount>[0] &
+    ConstructorParameters<typeof import('../extensions/mistwarp_games').MistWarpPlayers>[0] & {
+    [id: `ext_${string}`]: object | undefined;
+    _userSuppliedExtensionIds: Set<string>;
+    compilerExtensions: Compilers;
+    _seededCompilers: Compilers;
+    _extensionCompilerOpcodes: Map<string, Set<string>>;
+    _blockInfo: Category[];
+    extensionButtons: Map<string, () => void>;
+    _primitives: Record<string, Func>;
+    _hats: Record<string, object>;
+    _flowing: Record<string, object>;
+    _fillExtensionCategoryHeader (category: Category, info: Info): void;
+    _fillExtensionCategory (category: Category, info: Info): void;
+    _purgeExtensionPrimitives (id: string): void;
+    _refreshExtensionPrimitives (info: Info, reload: boolean): void;
+    _convertMenuItems (items: unknown): unknown;
+    getEditingTarget (): Target | null;
+    getTargetForStage (): Target | undefined;
+    makeMessageContextForTarget (target?: Target): Record<string, unknown>;
+    compilerRegisterExtension (id: string, instance: Instance, info: Info): void;
+    compilerUnregisterExtension (id: string): void;
+    suppressSeededCompilers (id: string): void;
+    setExternalCommunicationMethod (method: string, enabled: boolean): void;
+    stopThreadsUsingOpcodes (predicate: (opcode: string) => boolean): void;
+    resetAllCaches (): void;
+    emitProjectChanged (): void;
+    emit (event: string, ...args: unknown[]): void;
+};
+const inheritsRuntime = (value: unknown, runtime: Runtime): value is Runtime =>
+    isRecord(value) && Reflect.getPrototypeOf(value) === runtime;
+type VM = Parameters<Runner['load']>[1] & {runtime: Runtime; _projectLoadGeneration: number;
+    editingCommands?: {handler: unknown}};
+type Builtin = new (runtime: Runtime) => Instance;
+type Callable = (...args: unknown[]) => unknown;
+const callable = (value: unknown): value is Callable => typeof value === 'function';
+const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object';
+const array = (value: unknown): value is unknown[] => Array.isArray(value);
+const member = (value: unknown, key: string): unknown => {
+    if (isRecord(value)) return value[key];
+    if (!callable(value)) return;
+    const field: unknown = Reflect.get(value, key);
+    return field;
+};
+const method = (value: unknown, key: string) => {
+    const fn = member(value, key);
+    return callable(fn) ? fn : undefined;
+};
+const required = <T>(value: T | null | undefined): T => {
+    if (value == null) throw new TypeError('Missing extension state');
+    return value;
+};
+const parse = (text: string): unknown => {
+    const value: unknown = JSON.parse(text);
+    return value;
+};
+const isMetadata = (value: unknown): value is Info =>
+    isRecord(value) && typeof value.id === 'string' &&
+    (value.blocks === undefined || array(value.blocks)) &&
+    (value.menus === undefined || isRecord(value.menus)) &&
+    (value.customFieldTypes === undefined || isRecord(value.customFieldTypes));
+const metadata = (value: unknown): Info => {
+    if (!isMetadata(value)) throw new Error('Invalid extension metadata');
+    return value;
+};
+const diagnosticLocation = (value: unknown): LocationInfo => {
+    const line = member(value, 'line');
+    const column = member(value, 'column');
+    return {line: typeof line === 'number' ? line : null, column: typeof column === 'number' ? column : null};
+};
+const stringField = (value: unknown, key: string) => {
+    const text = member(value, key);
+    return typeof text === 'string' ? text : undefined;
+};
+const isPromise = (value: unknown): value is Promise<unknown> => value instanceof Promise;
+declare function require (name: './tw-unsandboxed-extension-runner'): Runner;
+declare function require (name: 'worker-loader?name=js/extension-worker/extension-worker.[hash].js!./extension-worker'): new () => Port;
+declare function require (name: '../blocks/scratch3_core_example'): Builtin;
+declare function require (name: '../extensions/scratch3_pen'): Builtin;
+declare function require (name: '../extensions/scratch3_wedo2'): Builtin;
+declare function require (name: '../extensions/scratch3_music'): Builtin;
+declare function require (name: '../extensions/scratch3_microbit'): Builtin;
+declare function require (name: '../extensions/scratch3_text2speech'): Builtin;
+declare function require (name: '../extensions/scratch3_translate'): Builtin;
+declare function require (name: '../extensions/scratch3_video_sensing'): Builtin;
+declare function require (name: '../extensions/scratch3_ev3'): Builtin;
+declare function require (name: '../extensions/scratch3_makeymakey'): Builtin;
+declare function require (name: '../extensions/scratch3_boost'): Builtin;
+declare function require (name: '../extensions/scratch3_gdx_for'): Builtin;
+declare function require (name: '../extensions/mistwarp_patching'): Builtin;
+declare function require (name: '../extensions/rotur'): typeof import('../extensions/rotur');
+declare function require (name: '../extensions/mistwarp_games'): typeof import('../extensions/mistwarp_games');
+declare function require (name: '../extensions/tw'): Builtin;
+import dispatch = require('../dispatch/central-dispatch');
+import log = require('../util/log');
+import maybeFormatMessage = require('../util/maybe-format-message');
+import RuntimeEvents = require('../engine/runtime-events');
 
-const BlockType = require('./block-type');
-const {CORE_EXTENSION_IDS: coreExtensions} = require('./core-extensions');
-const SecurityManager = require('./tw-security-manager');
-const {keepOwnBlocks} = require('./sandboxed-block-xml');
-const {isRawSourceOpcode} = require('../compiler/raw-source-opcodes');
-const {CONSOLE_LEVELS, MAX_CONSOLE_TEXT, formatConsoleArgs, locateInStack} = require('./tw-console-capture');
+import BlockType = require('./block-type');
+import core = require('./core-extensions');
+const {CORE_EXTENSION_IDS: coreExtensions} = core;
+import SecurityManager = require('./tw-security-manager');
+import xml = require('./sandboxed-block-xml');
+const {keepOwnBlocks} = xml;
+import raw = require('../compiler/raw-source-opcodes');
+const {isRawSourceOpcode} = raw;
+import capture = require('./tw-console-capture');
+const {CONSOLE_LEVELS, MAX_CONSOLE_TEXT, formatConsoleArgs, locateInStack} = capture;
 
 // These extensions are currently built into the VM repository but should not be loaded at startup.
 // TODO: move these out into a separate repository?
@@ -84,28 +236,29 @@ const ERROR_THROTTLE_MS = 250;
 
 const NEVER_REGISTERED = /did not finish registering/;
 
-const toDataURL = source => `data:application/javascript,${encodeURIComponent(source)}`;
+const toDataURL = (source: string) => `data:application/javascript,${encodeURIComponent(source)}`;
 
-const workerIdOf = serviceName => +serviceName.split('.')[1];
+const workerIdOf = (serviceName: string) => +serviceName.split('.')[1];
 
-const errorMessage = error => (error && typeof error.message === 'string' ? error.message : String(error));
+const errorMessage = (error: unknown) => stringField(error, 'message') ?? String(error);
 
-const withoutFunctions = (key, value) => (typeof value === 'function' ? null : value);
+const withoutFunctions = (key: string, value: unknown) => (typeof value === 'function' ? null : value);
 
-const snapshotInfo = info => {
+const snapshotInfo = (info: Info) => {
     try {
-        return JSON.parse(JSON.stringify(info, withoutFunctions));
+        return parse(JSON.stringify(info, withoutFunctions));
     } catch (e) {
         return null;
     }
 };
 
-const opcodeMetadata = snapshot => {
-    const result = new Map();
-    const blocks = snapshot && Array.isArray(snapshot.blocks) ? snapshot.blocks : [];
+const opcodeMetadata = (snapshot: unknown) => {
+    const result = new Map<string, string>();
+    const items = member(snapshot, 'blocks');
+    const blocks = array(items) ? items : [];
     for (const block of blocks) {
         if (
-            block && typeof block === 'object' && block.opcode &&
+            isRecord(block) && typeof block.opcode === 'string' && block.opcode &&
             block.blockType !== BlockType.BUTTON &&
             block.blockType !== BlockType.LABEL &&
             block.blockType !== BlockType.XML
@@ -116,9 +269,9 @@ const opcodeMetadata = snapshot => {
     return result;
 };
 
-const diagnosticError = (kind, error, location = {}) => {
+const diagnosticError = (kind: string, error: unknown, location: LocationInfo = {}) => {
     const message = errorMessage(error);
-    const result = new Error(message);
+    const result: Error & {diagnostics?: (Failure & {severity: string; kind: string})[]} = new Error(message);
     result.diagnostics = [{
         severity: 'error',
         kind,
@@ -131,17 +284,17 @@ const diagnosticError = (kind, error, location = {}) => {
 
 const UNKNOWN_LOAD_ERROR = Object.freeze({message: 'The extension failed to load.', line: null, column: null});
 
-const runnerErrorKind = error => {
-    if (error && error.type === 'syntax-error') return 'syntax';
-    if (error && error.type === 'registration-timeout') return 'register';
+const runnerErrorKind = (error: unknown) => {
+    if (member(error, 'type') === 'syntax-error') return 'syntax';
+    if (member(error, 'type') === 'registration-timeout') return 'register';
     return 'load';
 };
 
-const consoleManagers = new Set();
+const consoleManagers = new Set<ExtensionManager>();
 let consoleCaptureInstalled = false;
 let consoleCaptureBusy = false;
 
-const captureConsoleLevel = (level, original) => function (...args) {
+const captureConsoleLevel = (level: string, original: (...args: unknown[]) => void) => function (...args: unknown[]) {
     original.apply(console, args);
     if (consoleCaptureBusy) return;
     consoleCaptureBusy = true;
@@ -153,7 +306,7 @@ const captureConsoleLevel = (level, original) => function (...args) {
     }
 };
 
-const installConsoleCapture = manager => {
+const installConsoleCapture = (manager: ExtensionManager) => {
     consoleManagers.add(manager);
     if (consoleCaptureInstalled || typeof console === 'undefined') return;
     consoleCaptureInstalled = true;
@@ -162,8 +315,9 @@ const installConsoleCapture = manager => {
     }
 };
 
-const createExtensionService = extensionManager => {
-    const service = {};
+const createExtensionService = (extensionManager: ExtensionManager) => {
+    const service: Partial<Pick<ExtensionManager, 'registerExtensionServiceSync' | 'allocateWorker' |
+        'onWorkerInit' | 'registerExtensionService'>> = {};
     service.registerExtensionServiceSync = extensionManager.registerExtensionServiceSync.bind(extensionManager);
     service.allocateWorker = extensionManager.allocateWorker.bind(extensionManager);
     service.onWorkerInit = extensionManager.onWorkerInit.bind(extensionManager);
@@ -172,7 +326,36 @@ const createExtensionService = extensionManager => {
 };
 
 class ExtensionManager {
-    constructor (vm) {
+    nextExtensionWorker: number;
+    pendingExtensions: Pending[];
+    pendingWorkers: Pending[];
+    workerURLs: string[];
+    _loadedExtensions: Map<string, string>;
+    _unloadedExtensionURLs: Map<string, string>;
+    _unloadedExtensionDetails: Map<string, Unloaded>;
+    _holders: Map<string, Holder>;
+    _workers: Port[];
+    _workerModes: Mode[];
+    _workerScripts: Script[];
+    _runningSources: string[];
+    _workerLoadedURLs: (string | null)[];
+    _urlModes: Map<string, Mode>;
+    _belongingExtensions: Set<string>;
+    _extensionMetadata: Map<string, unknown>;
+    _errorThrottle: Map<string, Rate>;
+    _reloadSequence: Map<string, number>;
+    _reloadCounter: number;
+    _unsandboxedAllowances: Map<string, string>;
+    projectCodeAllowed: boolean;
+    securityManager: SecurityManager;
+    vm: VM;
+    runtime: Runtime;
+    loadingAsyncExtensions: number;
+    asyncExtensionsLoadedCallbacks: Waiting[];
+    builtinExtensions: Record<string, () => Builtin>;
+    coreExtensions: string[];
+
+    constructor (vm: VM) {
         /**
          * The ID number to provide to the next extension worker.
          * @type {int}
@@ -204,13 +387,13 @@ class ExtensionManager {
          * @type {Map.<string,string>}
          * @private
          */
-        this._loadedExtensions = new Map();
+        this._loadedExtensions = new Map<string, string>();
 
-        this._unloadedExtensionURLs = new Map();
+        this._unloadedExtensionURLs = new Map<string, string>();
 
-        this._unloadedExtensionDetails = new Map();
+        this._unloadedExtensionDetails = new Map<string, Unloaded>();
 
-        this._holders = new Map();
+        this._holders = new Map<string, Holder>();
 
         this._workers = [];
 
@@ -222,19 +405,19 @@ class ExtensionManager {
 
         this._workerLoadedURLs = [];
 
-        this._urlModes = new Map();
+        this._urlModes = new Map<string, Mode>();
 
-        this._belongingExtensions = new Set();
+        this._belongingExtensions = new Set<string>();
 
-        this._extensionMetadata = new Map();
+        this._extensionMetadata = new Map<string, unknown>();
 
-        this._errorThrottle = new Map();
+        this._errorThrottle = new Map<string, Rate>();
 
-        this._reloadSequence = new Map();
+        this._reloadSequence = new Map<string, number>();
 
         this._reloadCounter = 0;
 
-        this._unsandboxedAllowances = new Map();
+        this._unsandboxedAllowances = new Map<string, string>();
 
         this.projectCodeAllowed = true;
 
@@ -261,7 +444,7 @@ class ExtensionManager {
         this.builtinExtensions = Object.assign({}, defaultBuiltinExtensions);
         this.coreExtensions = coreExtensions;
 
-        dispatch.setService('extensions', createExtensionService(this)).catch(e => {
+        dispatch.setService('extensions', createExtensionService(this)).catch((e: unknown) => {
             log.error(`ExtensionManager was unable to register extension service: ${JSON.stringify(e)}`);
         });
     }
@@ -273,7 +456,7 @@ class ExtensionManager {
      * @param {string} extensionID - the ID of the extension.
      * @returns {boolean} - true if loaded, false otherwise.
      */
-    isExtensionLoaded (extensionID) {
+    isExtensionLoaded (extensionID: string) {
         return this._loadedExtensions.has(extensionID);
     }
 
@@ -283,7 +466,7 @@ class ExtensionManager {
      * @param {string} extensionId
      * @returns {boolean}
      */
-    isBuiltinExtension (extensionId) {
+    isBuiltinExtension (extensionId: string) {
         return Object.prototype.hasOwnProperty.call(this.builtinExtensions, extensionId);
     }
 
@@ -293,7 +476,7 @@ class ExtensionManager {
      * @param {string} extensionId
      * @returns {boolean}
      */
-    isCoreExtension (extensionId) {
+    isCoreExtension (extensionId: string) {
         return this.coreExtensions.includes(extensionId);
     }
 
@@ -302,7 +485,7 @@ class ExtensionManager {
      * fail if the provided id is not does not match an internal extension.
      * @param {string} extensionId - the ID of an internal extension
      */
-    loadExtensionIdSync (extensionId) {
+    loadExtensionIdSync (extensionId: string) {
         if (!this.isBuiltinExtension(extensionId)) {
             log.warn(`Could not find extension ${extensionId} in the built in extensions.`);
             return;
@@ -321,11 +504,11 @@ class ExtensionManager {
         this._loadedExtensions.set(extensionId, serviceName);
     }
 
-    addBuiltinExtension (extensionId, extensionClass) {
+    addBuiltinExtension (extensionId: string, extensionClass: Builtin) {
         this.builtinExtensions[extensionId] = () => extensionClass;
     }
 
-    _resolveExtensionURL (extensionURL) {
+    _resolveExtensionURL (extensionURL: string) {
         try {
             new URL(extensionURL); // eslint-disable-line no-new
             return extensionURL;
@@ -338,7 +521,7 @@ class ExtensionManager {
         }
     }
 
-    _isValidExtensionURL (extensionURL) {
+    _isValidExtensionURL (extensionURL: string) {
         try {
             const parsedURL = new URL(extensionURL);
             return (
@@ -358,26 +541,28 @@ class ExtensionManager {
      * @param {string} [extensionId] - the ID the project expects this URL to register, for error reports
      * @returns {Promise} resolved once the extension is loaded and initialized or rejected on failure
      */
-    async loadExtensionURL (extensionURL, extensionId) {
+    async loadExtensionURL (extensionURL: string, extensionId?: string) {
         try {
             return await this._loadExtensionURL(extensionURL);
         } catch (error) {
             this.reportExtensionError({
-                extensionId: (error && error.extensionId) || extensionId || extensionURL,
-                kind: error && error.kind === 'getInfo' ? 'getInfo' : 'load',
+                extensionId: (stringField(error, 'extensionId')) || extensionId || extensionURL,
+                kind: member(error, 'kind') === 'getInfo' ? 'getInfo' : 'load',
                 error,
-                line: error && error.line,
-                column: error && error.column
+                line: diagnosticLocation(error).line,
+                column: diagnosticLocation(error).column
             });
             throw error;
         }
     }
 
-    async _loadWithoutSandbox (extensionURL, pinnedURL) {
+    async _loadWithoutSandbox (extensionURL: string, pinnedURL: string): Promise<{
+        sandboxMode: Mode; loadedURL: string; extensionObjects: Awaited<ReturnType<Runner['load']>> | null;
+    }> {
         const {load} = require('./tw-unsandboxed-extension-runner');
         try {
             const extensionObjects = await load(pinnedURL, this.vm);
-            return {sandboxMode: 'unsandboxed', loadedURL: pinnedURL, extensionObjects};
+            return {sandboxMode: 'unsandboxed' as const, loadedURL: pinnedURL, extensionObjects};
         } catch (error) {
             if (pinnedURL === extensionURL) this._failedLoadingExtensionScript(error);
             log.warn(`Falling back to original extension URL after rewrite failed: ${extensionURL}`, error);
@@ -392,7 +577,7 @@ class ExtensionManager {
         }
     }
 
-    async _loadExtensionURL (extensionURL) {
+    async _loadExtensionURL (extensionURL: string) {
         if (this.isBuiltinExtension(extensionURL)) {
             this.loadExtensionIdSync(extensionURL);
             return;
@@ -433,11 +618,11 @@ class ExtensionManager {
             let registeredAny = false;
             try {
                 for (const extensionObject of extensionObjects) {
-                    let extensionInfo;
+                    let extensionInfo: Info;
                     try {
                         extensionInfo = extensionObject.getInfo();
                     } catch (error) {
-                        const location = this._locateInScript(extensionObjects.script, error && error.stack);
+                        const location = this._locateInScript(extensionObjects.script, stringField(error, 'stack'));
                         throw Object.assign(diagnosticError('getInfo', error, location), {
                             kind: 'getInfo',
                             line: location.line,
@@ -462,14 +647,14 @@ class ExtensionManager {
             return;
         }
 
-        let ExtensionWorker;
+        let ExtensionWorker: new () => Port;
         try {
             ExtensionWorker = await this._getWorkerClass(sandboxMode);
         } catch (error) {
             return this._failedLoadingExtensionScript(error);
         }
 
-        const loadSandboxedOnce = extensionUrlToLoad => new Promise((resolve, reject) => {
+        const loadSandboxedOnce = (extensionUrlToLoad: string) => new Promise<void>((resolve, reject) => {
             this._addExtensionWorker({
                 extensionURL: extensionUrlToLoad,
                 savedURL: extensionURL,
@@ -484,14 +669,14 @@ class ExtensionManager {
             await loadSandboxedOnce(loadedURL);
             this._finishedLoadingExtensionScript();
         } catch (rewrittenError) {
-            if (loadedURL === extensionURL || NEVER_REGISTERED.test(String(rewrittenError && rewrittenError.message))) {
+            if (loadedURL === extensionURL || NEVER_REGISTERED.test(String(member(rewrittenError, 'message')))) {
                 return this._failedLoadingExtensionScript(rewrittenError);
             }
             log.warn(`Falling back to original extension URL after rewrite failed: ${extensionURL}`,
                 rewrittenError);
             return loadSandboxedOnce(extensionURL)
                 .then(() => this._finishedLoadingExtensionScript())
-                .catch(error => this._failedLoadingExtensionScript(error));
+                .catch((error: unknown) => this._failedLoadingExtensionScript(error));
         }
         return;
     }
@@ -502,7 +687,7 @@ class ExtensionManager {
      * @param {string} reorderIndex - the index to reorder the extension to
      * @returns {Promise} resolved once the extension is loaded and initialized or rejected on failure
      */
-    reorderExtension (extensionIndex, reorderIndex) {
+    reorderExtension (extensionIndex: number, reorderIndex: number) {
         const extensionIds = Array.from(this._loadedExtensions.keys());
         if (extensionIndex < 0 || extensionIndex >= extensionIds.length) return Promise.resolve();
         if (reorderIndex < 0 || reorderIndex >= extensionIds.length) return Promise.resolve();
@@ -518,11 +703,11 @@ class ExtensionManager {
      * @param {Iterable<string>} orderedExtensionIds ordered extension IDs
      * @returns {Promise} resolved after the runtime category order is updated
      */
-    setExtensionOrder (orderedExtensionIds) {
+    setExtensionOrder (orderedExtensionIds: Iterable<string, unknown, unknown>) {
         const currentIds = Array.from(this._loadedExtensions.keys());
         const loadedIds = new Set(currentIds);
-        const seen = new Set();
-        const extensionIds = [];
+        const seen = new Set<string>();
+        const extensionIds: string[] = [];
 
         for (const id of orderedExtensionIds) {
             if (loadedIds.has(id) && !seen.has(id)) {
@@ -534,9 +719,9 @@ class ExtensionManager {
             if (!seen.has(id)) extensionIds.push(id);
         }
 
-        const nextLoadedExtensions = new Map();
+        const nextLoadedExtensions = new Map<string, string>();
         for (const id of extensionIds) {
-            nextLoadedExtensions.set(id, this._loadedExtensions.get(id));
+            nextLoadedExtensions.set(id, required(this._loadedExtensions.get(id)));
         }
         this._loadedExtensions = nextLoadedExtensions;
 
@@ -549,13 +734,13 @@ class ExtensionManager {
      * @param {string} extensionURL - the URL for the extension to load OR the ID of an internal extension
      * @returns {boolean} true if the extension was loaded and has been removed
      */
-    removeExtension (extensionURL) {
+    removeExtension (extensionURL: string) {
         if (!this.isExtensionLoaded(extensionURL)) {
             const message = `Rejecting attempt to remove an unloaded extension with ID ${extensionURL}`;
             log.warn(message);
             return false;
         }
-        const serviceName = this._loadedExtensions.get(extensionURL);
+        const serviceName = required(this._loadedExtensions.get(extensionURL));
         delete dispatch.services[serviceName];
         delete this.runtime[`ext_${extensionURL}`];
         this._loadedExtensions.delete(extensionURL);
@@ -588,7 +773,7 @@ class ExtensionManager {
         if (this.loadingAsyncExtensions === 0) {
             return;
         }
-        return new Promise((resolve, reject) => {
+        return new Promise<void>((resolve, reject) => {
             this.asyncExtensionsLoadedCallbacks.push({
                 resolve,
                 reject
@@ -601,8 +786,8 @@ class ExtensionManager {
      * @param {string} [optExtensionId] Optional extension ID for refreshing
      * @returns {Promise} resolved once all the extensions have been reinitialized
      */
-    refreshBlocks (optExtensionId) {
-        const refresh = ([extensionId, serviceName]) => dispatch.call(serviceName, 'getInfo')
+    refreshBlocks (optExtensionId?: string) {
+        const refresh = ([extensionId, serviceName]: [string, string]) => dispatch.call(serviceName, 'getInfo').then(metadata)
             .then(info => {
                 if (!info || info.id !== extensionId) {
                     throw new Error(`${extensionId} may not change its id to ${info && info.id}.`);
@@ -610,14 +795,14 @@ class ExtensionManager {
                 info = this._prepareExtensionInfo(serviceName, info);
                 dispatch.call('runtime', '_refreshExtensionPrimitives', info);
             })
-            .catch(e => {
+            .catch((e: unknown) => {
                 log.error('Failed to refresh built-in extension primitives', e);
             });
         if (optExtensionId) {
             if (!this._loadedExtensions.has(optExtensionId)) {
                 return Promise.reject(new Error(`Unknown extension: ${optExtensionId}`));
             }
-            return refresh([optExtensionId, this._loadedExtensions.get(optExtensionId)]);
+            return refresh([optExtensionId, required(this._loadedExtensions.get(optExtensionId))]);
         }
         const allPromises = Array.from(this._loadedExtensions.entries()).map(refresh);
         return Promise.all(allPromises);
@@ -627,7 +812,7 @@ class ExtensionManager {
         return this._allocateWorkerInfo(this.pendingExtensions[0]);
     }
 
-    _allocateWorkerInfo (workerInfo) {
+    _allocateWorkerInfo (workerInfo: Pending): [number, string] {
         const index = this.pendingExtensions.indexOf(workerInfo);
         if (!workerInfo || index === -1) throw new Error('No extension is waiting for this worker.');
         this.pendingExtensions.splice(index, 1);
@@ -645,8 +830,8 @@ class ExtensionManager {
      * Synchronously collect extension metadata from the specified service and begin the extension registration process.
      * @param {string} serviceName - the name of the service hosting the extension.
      */
-    registerExtensionServiceSync (serviceName) {
-        const info = dispatch.callSync(serviceName, 'getInfo');
+    registerExtensionServiceSync (serviceName: string) {
+        const info = metadata(dispatch.callSync(serviceName, 'getInfo'));
         this._registerExtensionInfo(serviceName, info);
     }
 
@@ -654,17 +839,17 @@ class ExtensionManager {
      * Collect extension metadata from the specified service and begin the extension registration process.
      * @param {string} serviceName - the name of the service hosting the extension.
      */
-    registerExtensionService (serviceName) {
+    registerExtensionService (serviceName: string) {
         const workerInfo = this.pendingWorkers[workerIdOf(serviceName)];
         if (workerInfo && workerInfo.staged) {
-            return dispatch.call(serviceName, 'getInfo').then(info => {
-                workerInfo.staged.push({serviceName, info, instance: null});
-            }, error => {
+            return dispatch.call(serviceName, 'getInfo').then(metadata).then(info => {
+                required(workerInfo.staged).push({serviceName, info, instance: null});
+            }, (error: unknown) => {
                 workerInfo.getInfoError = error;
                 throw error;
             });
         }
-        return dispatch.call(serviceName, 'getInfo').then(info => {
+        return dispatch.call(serviceName, 'getInfo').then(metadata).then(info => {
             const holder = info && this._loadedExtensions.get(info.id);
             if ((holder && holder !== serviceName) || (info && this.isBuiltinExtension(info.id))) {
                 throw new Error(`Another extension already uses the id ${info.id}.`);
@@ -682,7 +867,7 @@ class ExtensionManager {
         }
     }
 
-    _failedLoadingExtensionScript (error) {
+    _failedLoadingExtensionScript (error: unknown): never {
         this._finishedLoadingExtensionScript();
         throw error;
     }
@@ -693,7 +878,7 @@ class ExtensionManager {
      * @param {*?} e - the error encountered during initialization, if any.
      * @param {?{line: number, column: number}} location - where in the script the error happened, if known.
      */
-    onWorkerInit (id, e, location) {
+    onWorkerInit (id: number, e: unknown, location: unknown) {
         const workerInfo = this.pendingWorkers[id];
         if (!workerInfo) return;
         delete this.pendingWorkers[id];
@@ -703,8 +888,7 @@ class ExtensionManager {
             if (!workerStillUsed) this._forgetWorker(id);
             const error = e instanceof Error ? e : new Error(String(e).replace(/^Error: /, ''));
             if (location) {
-                error.line = location.line;
-                error.column = location.column;
+                Object.assign(error, diagnosticLocation(location));
             }
             workerInfo.reject(error);
         } else {
@@ -717,8 +901,8 @@ class ExtensionManager {
      * @param {object} extensionObject - the extension object to register
      * @returns {string} The name of the registered extension service
      */
-    _registerInternalExtension (extensionObject) {
-        const extensionInfo = extensionObject.getInfo();
+    _registerInternalExtension (extensionObject: Instance) {
+        const extensionInfo = metadata(extensionObject.getInfo());
         const fakeWorkerId = this.nextExtensionWorker++;
         const serviceName = `extension_${fakeWorkerId}_${extensionInfo.id}`;
         dispatch.setServiceSync(serviceName, extensionObject);
@@ -733,12 +917,12 @@ class ExtensionManager {
      * @param {ExtensionInfo} extensionInfo - the extension's metadata
      * @private
      */
-    _registerExtensionInfo (serviceName, extensionInfo) {
+    _registerExtensionInfo (serviceName: string, extensionInfo: Info) {
         if (extensionInfo && typeof extensionInfo.id === 'string') {
             this._extensionMetadata.set(extensionInfo.id, snapshotInfo(extensionInfo));
         }
         extensionInfo = this._prepareExtensionInfo(serviceName, extensionInfo);
-        dispatch.call('runtime', '_registerExtensionPrimitives', extensionInfo).catch(e => {
+        dispatch.call('runtime', '_registerExtensionPrimitives', extensionInfo).catch((e: unknown) => {
             log.error(`Failed to register primitives for extension on service ${serviceName}:`, e);
         });
         if (this._unloadedExtensionURLs.has(extensionInfo.id)) {
@@ -758,7 +942,7 @@ class ExtensionManager {
      * @returns {ExtensionInfo} - a new extension info object with cleaned-up values
      * @private
      */
-    _prepareExtensionInfo (serviceName, extensionInfo, stagingHolder) {
+    _prepareExtensionInfo (serviceName: string, extensionInfo: Info, stagingHolder?: Holder) {
         extensionInfo = Object.assign({}, extensionInfo);
         if (!/^[a-z0-9]+$/i.test(extensionInfo.id)) {
             throw new Error('Invalid extension id');
@@ -769,21 +953,21 @@ class ExtensionManager {
         extensionInfo.name = extensionInfo.name || extensionInfo.id;
         extensionInfo.blocks = extensionInfo.blocks || [];
         extensionInfo.targetTypes = extensionInfo.targetTypes || [];
-        extensionInfo.blocks = extensionInfo.blocks.reduce((results, blockInfo) => {
+        extensionInfo.blocks = extensionInfo.blocks.reduce<(Block | string)[]>((results, blockInfo) => {
             try {
-                let result;
+                let result: Block | string;
                 switch (blockInfo) {
                 case '---': // separator
                     result = '---';
                     break;
                 default: // an ExtensionBlockMetadata object
-                    result = this._prepareBlockInfo(serviceName, blockInfo, holder, extensionInfo.id);
+                    result = this._prepareBlockInfo(serviceName, typeof blockInfo === 'string' ? {} : blockInfo, holder, extensionInfo.id);
                     break;
                 }
                 results.push(result);
             } catch (e) {
                 // TODO: more meaningful error reporting
-                log.error(`Error processing block: ${e.message}, Block:\n${JSON.stringify(blockInfo)}`);
+                log.error(`Error processing block: ${errorMessage(e)}, Block:\n${JSON.stringify(blockInfo)}`);
             }
             return results;
         }, []);
@@ -801,7 +985,7 @@ class ExtensionManager {
      * @returns {Array.<MenuInfo>} - a menuInfo object with all preprocessing done.
      * @private
      */
-    _prepareMenuInfo (serviceName, menus, holder, extensionId) {
+    _prepareMenuInfo (serviceName: string, menus: Menus, holder: Holder, extensionId: string) {
         const menuNames = Object.getOwnPropertyNames(menus);
         for (let i = 0; i < menuNames.length; i++) {
             const menuName = menuNames[i];
@@ -809,7 +993,7 @@ class ExtensionManager {
 
             // If the menu description is in short form (items only) then normalize it to general form: an object with
             // its items listed in an `items` property.
-            if (!menuInfo.items) {
+            if (typeof menuInfo !== 'object' || Array.isArray(menuInfo)) {
                 menuInfo = {
                     items: menuInfo
                 };
@@ -821,7 +1005,7 @@ class ExtensionManager {
                 const menuItemFunctionName = menuInfo.items;
                 // Bind the function here so we can pass a simple item generation function to Scratch Blocks later.
                 menuInfo.items = () => this._getExtensionMenuItems(
-                    dispatch.services[holder.serviceName],
+                    dispatch.services[String(holder.serviceName)],
                     menuItemFunctionName,
                     extensionId
                 );
@@ -838,7 +1022,7 @@ class ExtensionManager {
      * @returns {Array} menu items ready for scratch-blocks.
      * @private
      */
-    _getExtensionMenuItems (extensionObject, menuItemFunctionName, extensionId) {
+    _getExtensionMenuItems (extensionObject: object, menuItemFunctionName: string, extensionId: string) {
         // Fetch the items appropriate for the target currently being edited. This assumes that menus only
         // collect items when opened by the user while editing a particular target.
         const editingTarget = this.runtime.getEditingTarget() || this.runtime.getTargetForStage();
@@ -846,23 +1030,24 @@ class ExtensionManager {
         const extensionMessageContext = this.runtime.makeMessageContextForTarget(editingTarget);
 
         // TODO: Fix this to use dispatch.call when extensions are running in workers.
-        const menuFunc = extensionObject ? extensionObject[menuItemFunctionName] : null;
+        const menuFunc = extensionObject ? method(extensionObject, menuItemFunctionName) : null;
         if (typeof menuFunc !== 'function') {
             log.warn(`Could not find extension menu function called ${menuItemFunctionName}`);
             return [['', '']];
         }
-        let menuItems;
+        let menuItems: unknown[];
         try {
             const items = menuFunc.call(extensionObject, editingTargetID);
-            if (!Array.isArray(items) || items.length === 0) return [['', '']];
+            if (!array(items) || items.length === 0) return [['', '']];
             menuItems = items.map(
                 item => {
                     item = maybeFormatMessage(item, extensionMessageContext);
                     switch (typeof item) {
                     case 'object':
+                        if (item === null) throw new TypeError('Invalid menu item');
                         return [
-                            maybeFormatMessage(item.text, extensionMessageContext),
-                            item.value
+                            maybeFormatMessage(member(item, 'text'), extensionMessageContext),
+                            member(item, 'value')
                         ];
                     case 'string':
                         return [item, item];
@@ -896,7 +1081,7 @@ class ExtensionManager {
      * @returns {ExtensionBlockMetadata} - a new block info object which has values for all relevant optional fields.
      * @private
      */
-    _prepareBlockInfo (serviceName, blockInfo, holder, extensionId) {
+    _prepareBlockInfo (serviceName: string, blockInfo: Block, holder: Holder, extensionId: string) {
         const sandboxed = dispatch._isRemoteService(serviceName);
         if (blockInfo.blockType === BlockType.XML) {
             blockInfo = Object.assign({}, blockInfo);
@@ -931,9 +1116,9 @@ class ExtensionManager {
             }
             if (blockInfo.func) {
                 blockInfo.callFunc = () => {
-                    dispatch.call(holder.serviceName, blockInfo.func).catch(error => {
+                    dispatch.call(String(holder.serviceName), String(blockInfo.func)).catch((error: unknown) => {
                         log.error(`Button "${blockInfo.text}" failed:`, error);
-                        this.reportExtensionError({extensionId, kind: 'button', opcode: blockInfo.func, error});
+                        this.reportExtensionError({extensionId, kind: 'button', opcode: String(blockInfo.func), error});
                     });
                 };
             } else {
@@ -951,15 +1136,15 @@ class ExtensionManager {
                 throw new Error('Missing opcode for block');
             }
 
-            const funcName = blockInfo.func || blockInfo.opcode;
+            const funcName = String(blockInfo.func || blockInfo.opcode);
 
             const getBlockInfo = blockInfo.isDynamic ?
-                args => args && args.mutation && args.mutation.blockInfo :
+                (args: Args) => args && args.mutation && args.mutation.blockInfo :
                 () => blockInfo;
             const callBlockFunc = (() => {
                 if (dispatch._isRemoteService(serviceName)) {
-                    return (args, util, realBlockInfo) =>
-                        dispatch.call(holder.serviceName, funcName, args, util, realBlockInfo)
+                    return (args: Args, util: Utility, realBlockInfo?: Block) =>
+                        dispatch.call(String(holder.serviceName), funcName, args, util, realBlockInfo)
                             .then(result => {
                                 // Scratch is only designed to handle these types.
                                 // If any other value comes in such as undefined, null, an object, etc.
@@ -977,15 +1162,16 @@ class ExtensionManager {
 
                 // avoid promise latency if we can call direct
                 const serviceObject = dispatch.services[serviceName];
-                if (typeof serviceObject[funcName] !== 'function') {
+                if (!method(serviceObject, funcName)) {
                     // The function might show up later as a dynamic property of the service object
                     log.warn(`Could not find extension block function called ${funcName}`);
                 }
-                return (args, util, realBlockInfo) => {
+                return (args: Args, util: Utility, realBlockInfo?: Block) => {
                     const instance = holder.instance;
                     // Dynamic extension methods can disappear when an extension is refreshed.
-                    if (!instance || typeof instance[funcName] !== 'function') return '';
-                    return instance[funcName](args, util, realBlockInfo);
+                    const fn = method(instance, funcName);
+                    if (!fn) return '';
+                    return fn.call(instance, args, util, realBlockInfo);
                 };
             })();
 
@@ -993,7 +1179,7 @@ class ExtensionManager {
             const opcode = `${extensionId}_${blockInfo.opcode}`;
             blockInfo.func = (args, util) => {
                 const thread = util ? util.thread : null;
-                let entry = null;
+                let entry: Thread['stackFrames'][number] | string | null | undefined = null;
                 if (thread) {
                     entry = thread.isCompiled ? thread.stack[0] : thread.stackFrames[thread.stackFrames.length - 1];
                 }
@@ -1001,8 +1187,8 @@ class ExtensionManager {
                 // TODO: filter args using the keys of realBlockInfo.arguments? maybe only if sandboxed?
                 try {
                     const result = callBlockFunc(args, util, realBlockInfo);
-                    if (result instanceof Promise) {
-                        result.then(null, error => {
+                    if (isPromise(result)) {
+                        result.then(null, (error: unknown) => {
                             this._reportBlockError(extensionId, kind, opcode, thread, entry, error);
                         });
                     }
@@ -1020,7 +1206,7 @@ class ExtensionManager {
     }
 
     getExtensionURLs () {
-        const extensionURLs = {};
+        const extensionURLs: Record<string, string> = {};
         for (const [extensionId, serviceName] of this._loadedExtensions.entries()) {
             if (Object.prototype.hasOwnProperty.call(this.builtinExtensions, extensionId)) {
                 continue;
@@ -1049,16 +1235,17 @@ class ExtensionManager {
      * @param {string} extensionURL The URL stored in the project.
      * @param {{denied: boolean, error: *}} [details] Whether it was denied, or the error it failed with.
      */
-    recordUnloadedExtension (extensionId, extensionURL, details = {}) {
+    recordUnloadedExtension (extensionId: string, extensionURL: string, details: {denied?: boolean; error?: unknown} = {}) {
         this._unloadedExtensionURLs.set(extensionId, extensionURL);
         const error = details.error;
-        let described = null;
+        let described: Failure | null = null;
         if (error) {
-            const diagnostic = error.diagnostics && error.diagnostics[0];
+            const diagnostics = member(error, 'diagnostics');
+            const diagnostic = array(diagnostics) ? diagnosticLocation(diagnostics[0]) : null;
             described = {
                 message: errorMessage(error),
-                line: (diagnostic && diagnostic.line) || error.line || null,
-                column: (diagnostic && diagnostic.column) || error.column || null
+                line: (diagnostic && diagnostic.line) || diagnosticLocation(error).line || null,
+                column: (diagnostic && diagnostic.column) || diagnosticLocation(error).column || null
             };
         }
         this._unloadedExtensionDetails.set(extensionId, {
@@ -1071,7 +1258,7 @@ class ExtensionManager {
      * @param {string} extensionId The extension ID.
      * @returns {boolean} true if the current project uses this extension but it was denied or failed to load.
      */
-    isExtensionUnloaded (extensionId) {
+    isExtensionUnloaded (extensionId: string) {
         return !this._loadedExtensions.has(extensionId) && this._unloadedExtensionURLs.has(extensionId);
     }
 
@@ -1083,23 +1270,23 @@ class ExtensionManager {
         this._unloadedExtensionDetails.clear();
     }
 
-    resetProjectExtensions (extensionIDs = []) {
+    resetProjectExtensions (extensionIDs: string[] = []) {
         this.clearUnloadedExtensions();
         this._urlModes.clear();
         this.runtime._userSuppliedExtensionIds.clear();
         this._belongingExtensions = new Set(extensionIDs);
     }
 
-    setProjectCodeAllowed (allowed) {
+    setProjectCodeAllowed (allowed: boolean) {
         if (this.projectCodeAllowed === allowed) return;
         this.projectCodeAllowed = allowed;
         this.runtime.resetAllCaches();
         this.runtime.emit(RuntimeEvents.PROJECT_CODE_ALLOWED, allowed);
     }
 
-    async unloadUnwelcomeExtensions (extensionIDs, options, ensureActive = () => {}) {
+    async unloadUnwelcomeExtensions (extensionIDs: string[], options: Parameters<SecurityManager['canKeepExtension']>[1], ensureActive = () => {}) {
         const loadedURLs = this.getExtensionURLs();
-        const unwelcomeURLs = new Set();
+        const unwelcomeURLs = new Set<string>();
         for (const id of extensionIDs) {
             const url = loadedURLs[id];
             if (!url || !this._loadedExtensions.has(id) || this.getExtensionMode(id) !== 'unsandboxed') continue;
@@ -1107,7 +1294,7 @@ class ExtensionManager {
             if (!await this.securityManager.canKeepExtension(url, options)) unwelcomeURLs.add(url);
             ensureActive();
         }
-        const unloaded = new Map();
+        const unloaded = new Map<string, string>();
         for (const [id, url] of Object.entries(loadedURLs)) {
             if (!unwelcomeURLs.has(url) || !this._loadedExtensions.has(id)) continue;
             this.removeExtension(id);
@@ -1120,28 +1307,28 @@ class ExtensionManager {
         return Array.from(this._belongingExtensions);
     }
 
-    _dropUnusedURLMode (url) {
+    _dropUnusedURLMode (url: string | undefined) {
         if (typeof url !== 'string' || !url.startsWith('data:')) return;
         if (Object.values(this.workerURLs).includes(url)) return;
         if (Array.from(this._unloadedExtensionURLs.values()).includes(url)) return;
         this._urlModes.delete(url);
     }
 
-    _markUserSupplied (ids) {
+    _markUserSupplied (ids: string[]) {
         for (const id of ids) this.runtime.suppressSeededCompilers(id);
     }
 
-    _forgetUnloaded (extensionId) {
+    _forgetUnloaded (extensionId: string) {
         this._unloadedExtensionURLs.delete(extensionId);
         this._unloadedExtensionDetails.delete(extensionId);
     }
 
-    forgetProjectExtension (extensionId) {
+    forgetProjectExtension (extensionId: string) {
         this._belongingExtensions.delete(extensionId);
         this._forgetUnloaded(extensionId);
     }
 
-    _getHolder (extensionId) {
+    _getHolder (extensionId: string) {
         let holder = this._holders.get(extensionId);
         if (!holder) {
             holder = {serviceName: null, instance: null};
@@ -1150,28 +1337,28 @@ class ExtensionManager {
         return holder;
     }
 
-    _addExtensionWorker (workerInfo) {
-        const ownsService = service => (
+    _addExtensionWorker (workerInfo: Pending) {
+        const ownsService = (service: unknown): service is string => (
             typeof service === 'string' &&
             typeof workerInfo.workerId === 'number' &&
             service.startsWith(`extension.${workerInfo.workerId}.`)
         );
-        const guard = {
+        const guard: Guard = {
             call: (service, method, args) => {
                 if (service === 'extensions' && method === 'allocateWorker') {
                     return this._allocateWorkerInfo(workerInfo);
                 }
                 if (service === 'extensions' && method === 'onWorkerInit' && args[0] === workerInfo.workerId) {
-                    return this.onWorkerInit(workerInfo.workerId, args[1], args[2]);
+                    return this.onWorkerInit(required(workerInfo.workerId), args[1], args[2]);
                 }
                 if (service === 'extensions' && method === 'reportConsole') {
-                    return this.reportConsole(workerInfo.workerId, args[0], args[1], args[2], args[3]);
+                    return this.reportConsole(required(workerInfo.workerId), args[0], args[1], args[2], args[3]);
                 }
                 if (
                     service === 'extensions' && method === 'registerExtensionService' &&
                     ownsService(args[0]) && dispatch.services[args[0]] === workerInfo.worker && (
-                        this.pendingWorkers[workerInfo.workerId] === workerInfo ||
-                        (!workerInfo.staged && this._workers[workerInfo.workerId] === workerInfo.worker)
+                        this.pendingWorkers[required(workerInfo.workerId)] === workerInfo ||
+                        (!workerInfo.staged && this._workers[required(workerInfo.workerId)] === workerInfo.worker)
                     )
                 ) {
                     return this.registerExtensionService(args[0]);
@@ -1184,7 +1371,7 @@ class ExtensionManager {
         dispatch.addWorker(workerInfo.worker, guard);
     }
 
-    _forgetWorker (workerId) {
+    _forgetWorker (workerId: number) {
         delete this.workerURLs[workerId];
         delete this._workerLoadedURLs[workerId];
         delete this._workerModes[workerId];
@@ -1200,20 +1387,20 @@ class ExtensionManager {
         if (worker) dispatch.removeWorker(worker);
     }
 
-    _siblingIds (workerId) {
-        const ids = [];
+    _siblingIds (workerId: number) {
+        const ids: string[] = [];
         for (const [id, serviceName] of this._loadedExtensions.entries()) {
             if (workerIdOf(serviceName) === workerId) ids.push(id);
         }
         return ids;
     }
 
-    _workerIdFor (extensionId) {
+    _workerIdFor (extensionId: string) {
         const serviceName = this._loadedExtensions.get(extensionId);
         return serviceName ? workerIdOf(serviceName) : null;
     }
 
-    _locateInScript (script, stack) {
+    _locateInScript (script: Script, stack: unknown) {
         const location = script ? locateInStack(stack, script.names, script.lineOffset) : null;
         return location || {line: null, column: null};
     }
@@ -1226,19 +1413,19 @@ class ExtensionManager {
      * @param {?number} line Line in the extension source, if known.
      * @param {?number} column Column in the extension source, if known.
      */
-    reportConsole (workerId, level, text, line, column) {
+    reportConsole (workerId: number, level: unknown, text: unknown, line: unknown, column: unknown) {
         const ids = this._siblingIds(workerId);
         if (!ids.length) return;
         this.runtime.emit(RuntimeEvents.EXTENSION_CONSOLE, {
             extensionId: ids[0],
-            level: CONSOLE_LEVELS.includes(level) ? level : 'log',
+            level: CONSOLE_LEVELS.some(name => name === level) ? level : 'log',
             message: String(text).slice(0, MAX_CONSOLE_TEXT),
             line: Number(line) || null,
             column: Number(column) || null
         });
     }
 
-    _captureConsole (level, args, stack) {
+    _captureConsole (level: unknown, args: unknown[], stack: unknown) {
         for (let workerId = 0; workerId < this._workerScripts.length; workerId++) {
             const script = this._workerScripts[workerId];
             if (!script || this._workerModes[workerId] !== 'unsandboxed') continue;
@@ -1249,14 +1436,14 @@ class ExtensionManager {
         }
     }
 
-    _reportBlockError (extensionId, kind, opcode, thread, entry, error) {
-        let blockId = null;
+    _reportBlockError (extensionId: string, kind: string, opcode: string, thread: Thread | null, entry: Thread['stackFrames'][number] | string | null | undefined, error: unknown) {
+        let blockId: string | null = null;
         if (typeof entry === 'string') {
             blockId = entry;
         } else if (entry && entry.op) {
             blockId = entry.op.id;
         }
-        let targetId = null;
+        let targetId: string | null = null;
         if (thread && thread.target) {
             const original = thread.target.sprite && thread.target.sprite.clones[0];
             targetId = (original || thread.target).id;
@@ -1264,12 +1451,12 @@ class ExtensionManager {
         this.reportExtensionError({extensionId, kind, opcode, blockId, targetId, error});
     }
 
-    reportExtensionError ({extensionId, kind, opcode = null, blockId = null, targetId = null, error, line, column}) {
+    reportExtensionError ({extensionId, kind, opcode = null, blockId = null, targetId = null, error, line, column}: ReportError) {
         if (error === dispatch.WORKER_REMOVED_ERROR) return;
-        const stack = error && typeof error.stack === 'string' ? error.stack : null;
+        const stack = stringField(error, 'stack') || null;
         let location = {line: line || null, column: column || null};
-        if (!location.line && this._loadedExtensions.has(extensionId)) {
-            location = this._locateInScript(this._workerScripts[this._workerIdFor(extensionId)], stack);
+        if (!location.line && extensionId && this._loadedExtensions.has(extensionId)) {
+            location = this._locateInScript(this._workerScripts[required(this._workerIdFor(extensionId))], stack);
         }
         const payload = {
             extensionId,
@@ -1301,12 +1488,12 @@ class ExtensionManager {
                 entry.count = 0;
                 entry.pending = null;
                 entry.timer = null;
-                this.runtime.emit(RuntimeEvents.EXTENSION_ERROR, Object.assign(pending, {count}));
+                this.runtime.emit(RuntimeEvents.EXTENSION_ERROR, Object.assign(required(pending), {count}));
             }, Math.max(0, ERROR_THROTTLE_MS - (now - entry.time)));
         }
     }
 
-    _dropThrottledErrors (ids) {
+    _dropThrottledErrors (ids: string[]) {
         for (const [key, entry] of this._errorThrottle.entries()) {
             if (!ids.some(id => key.startsWith(`${id}:`))) continue;
             if (entry.timer) clearTimeout(entry.timer);
@@ -1314,36 +1501,36 @@ class ExtensionManager {
         }
     }
 
-    async _getWorkerClass (mode) {
+    async _getWorkerClass (mode: Mode) {
         /* eslint-disable max-len */
         if (mode === 'worker') {
             return require('worker-loader?name=js/extension-worker/extension-worker.[hash].js!./extension-worker');
         }
         if (mode === 'iframe') {
-            return (await import(/* webpackChunkName: "iframe-extension-worker" */ './tw-iframe-extension-worker')).default;
+            return (await import(/* webpackChunkName: "iframe-extension-worker" */ './tw-iframe-extension-worker.js')).default;
         }
         /* eslint-enable max-len */
         throw diagnosticError('load', new Error(`Invalid sandbox mode: ${mode}`));
     }
 
-    async _stageExtensionScript (source, mode) {
+    async _stageExtensionScript (source: string, mode: Mode): Promise<Stage> {
         const url = toDataURL(source);
         if (mode === 'unsandboxed') {
             const {load} = require('./tw-unsandboxed-extension-runner');
-            let objects;
+            let objects: Awaited<ReturnType<Runner['load']>>;
             try {
                 objects = await load(url, this.vm, source);
             } catch (error) {
-                throw diagnosticError(runnerErrorKind(error), error, error);
+                throw diagnosticError(runnerErrorKind(error), error, diagnosticLocation(error));
             }
             const workerId = this.nextExtensionWorker++;
-            const entries = [];
+            const entries: Entry[] = [];
             for (const instance of objects) {
-                let info;
+                let info: Info;
                 try {
                     info = instance.getInfo();
                 } catch (error) {
-                    throw diagnosticError('getInfo', error, this._locateInScript(objects.script, error && error.stack));
+                    throw diagnosticError('getInfo', error, this._locateInScript(objects.script, stringField(error, 'stack')));
                 }
                 entries.push({info, instance, serviceName: `unsandboxed.${workerId}.${info && info.id}`});
             }
@@ -1351,21 +1538,19 @@ class ExtensionManager {
         }
         const ExtensionWorker = await this._getWorkerClass(mode);
         const worker = new ExtensionWorker();
-        const workerInfo = {extensionURL: url, mode, worker, staged: []};
+        const workerInfo: WorkerInfo = {extensionURL: url, mode, worker, staged: []};
         try {
-            await new Promise((resolve, reject) => {
-                workerInfo.resolve = resolve;
-                workerInfo.reject = reject;
-                this._addExtensionWorker(workerInfo);
+            await new Promise<void>((resolve, reject) => {
+                this._addExtensionWorker(Object.assign(workerInfo, {resolve, reject}));
             });
         } catch (error) {
             if (workerInfo.getInfoError) throw diagnosticError('getInfo', workerInfo.getInfoError);
-            throw diagnosticError(/SyntaxError/.test(errorMessage(error)) ? 'syntax' : 'load', error, error);
+            throw diagnosticError(/SyntaxError/.test(errorMessage(error)) ? 'syntax' : 'load', error, diagnosticLocation(error));
         }
-        return {workerId: workerInfo.workerId, mode, worker, workerInfo, entries: workerInfo.staged, script: null};
+        return {workerId: required(workerInfo.workerId), mode, worker, workerInfo, entries: required(workerInfo.staged), script: null};
     }
 
-    _discardStage (stage) {
+    _discardStage (stage: Stage | null) {
         if (!stage) return;
         for (const {instance, serviceName} of stage.entries) {
             if (instance && dispatch.services[serviceName] === instance) delete dispatch.services[serviceName];
@@ -1380,27 +1565,28 @@ class ExtensionManager {
         if (stage.worker) this._forgetWorker(stage.workerId);
     }
 
-    _dryBuild (entry) {
+    _dryBuild (entry: Entry) {
         const {info, instance, serviceName} = entry;
         if (instance && dispatch.services[serviceName] !== instance) dispatch.setServiceSync(serviceName, instance);
-        const menus = {};
+        const menus: Menus = {};
         for (const menuName of Object.keys(info.menus || {})) {
-            const menu = info.menus[menuName];
+            const menu = required(info.menus)[menuName];
             menus[menuName] = menu && typeof menu === 'object' && !Array.isArray(menu) ? Object.assign({}, menu) : menu;
         }
         const prepared = this._prepareExtensionInfo(serviceName, Object.assign({}, info, {menus}), {});
-        const scratchRuntime = Object.create(this.runtime);
+        const scratchRuntime: unknown = Object.create(this.runtime);
+        if (!inheritsRuntime(scratchRuntime, this.runtime)) throw new TypeError('Invalid runtime prototype');
         scratchRuntime._primitives = {};
         scratchRuntime._hats = {};
         scratchRuntime._flowing = {};
-        scratchRuntime.extensionButtons = new Map();
+        scratchRuntime.extensionButtons = new Map<string, () => void>();
         const category = {id: info.id};
         scratchRuntime._fillExtensionCategoryHeader(category, prepared);
         scratchRuntime._fillExtensionCategory(category, prepared);
     }
 
-    _validateStage (stage) {
-        const ids = [];
+    _validateStage (stage: Stage) {
+        const ids: string[] = [];
         for (const {info} of stage.entries) {
             if (!info || typeof info !== 'object' || typeof info.id !== 'string' || !/^[a-z0-9]+$/i.test(info.id)) {
                 throw diagnosticError('contract', new Error(
@@ -1416,7 +1602,7 @@ class ExtensionManager {
             if (typeof info.menus !== 'undefined' && (info.menus === null || typeof info.menus !== 'object')) {
                 throw diagnosticError('contract', new Error('getInfo().menus must be an object.'));
             }
-            const fields = info.customFieldTypes;
+            const fields = info.customFieldTypes === undefined ? {} : info.customFieldTypes;
             if (typeof fields !== 'undefined' && (fields === null || typeof fields !== 'object')) {
                 throw diagnosticError('contract', new Error('getInfo().customFieldTypes must be an object.'));
             }
@@ -1426,7 +1612,7 @@ class ExtensionManager {
                 }
             }
             for (const menuName of Object.keys(info.menus || {})) {
-                const menu = info.menus[menuName];
+                const menu = required(info.menus)[menuName];
                 const items = menu && typeof menu === 'object' && !Array.isArray(menu) ? menu.items : menu;
                 if (typeof items === 'string' || typeof items === 'function') continue;
                 try {
@@ -1447,7 +1633,7 @@ class ExtensionManager {
         return ids;
     }
 
-    _registerStaged (stage, url, source, keepURL) {
+    _registerStaged (stage: Stage, url: string, source: string, keepURL: boolean) {
         this.runtime.setExternalCommunicationMethod('customExtensions', true);
         this._markUserSupplied(stage.entries.map(entry => entry.info.id));
         for (const {info, instance, serviceName} of stage.entries) {
@@ -1459,7 +1645,7 @@ class ExtensionManager {
         this._recordStagedWorker(stage, url, source, keepURL);
     }
 
-    _recordStagedWorker (stage, url, source, keepURL) {
+    _recordStagedWorker (stage: Stage, url: string, source: string, keepURL: boolean) {
         if (stage.mode === 'unsandboxed') installConsoleCapture(this);
         this.workerURLs[stage.workerId] = url;
         this._workerLoadedURLs[stage.workerId] = keepURL ? null : url;
@@ -1471,16 +1657,16 @@ class ExtensionManager {
         this._urlModes.set(url, stage.mode);
     }
 
-    _compilerEntries (ids) {
+    _compilerEntries (ids: string[]): Compilers {
         const prefixes = ids.map(id => `${id}_`);
-        const entries = new Map();
+        const entries = new Map<string, NonNullable<InstanceType<typeof IR.IntermediateInput>['inputs']['compiler']>>();
         for (const [opcode, entry] of this.runtime.compilerExtensions.entries()) {
             if (prefixes.some(prefix => opcode.startsWith(prefix))) entries.set(opcode, entry);
         }
         return entries;
     }
 
-    _restoreCompilerEntries (ids, snapshot) {
+    _restoreCompilerEntries (ids: string[], snapshot: Compilers) {
         for (const opcode of this._compilerEntries(ids).keys()) {
             if (!snapshot.has(opcode)) this.runtime.compilerExtensions.delete(opcode);
         }
@@ -1489,7 +1675,7 @@ class ExtensionManager {
         }
     }
 
-    async requestUnsandboxedAllowance (id, source, fileName) {
+    async requestUnsandboxedAllowance (id: string, source: string, fileName: string) {
         this._unsandboxedAllowances.delete(id);
         if (typeof id !== 'string' || typeof source !== 'string') return false;
         const allowed = await this.securityManager.canRunUnsandboxedFromFile(fileName, source, id);
@@ -1497,16 +1683,16 @@ class ExtensionManager {
         return allowed === true;
     }
 
-    _consumeUnsandboxedAllowance (id, source) {
+    _consumeUnsandboxedAllowance (id: string, source: string) {
         const allowed = this._unsandboxedAllowances.get(id) === source;
         this._unsandboxedAllowances.delete(id);
         return allowed;
     }
 
-    _reloadDiff (stage) {
-        const results = [];
-        const removedOpcodes = new Set();
-        const details = {};
+    _reloadDiff (stage: Stage) {
+        const results: (Changes & {id: string})[] = [];
+        const removedOpcodes = new Set<string>();
+        const details: Details = {};
         let metadataChanged = false;
         for (const {info} of stage.entries) {
             const oldSnapshot = this._extensionMetadata.get(info.id);
@@ -1516,17 +1702,17 @@ class ExtensionManager {
             }
             const oldOpcodes = opcodeMetadata(oldSnapshot);
             const newOpcodes = opcodeMetadata(newSnapshot);
-            const removed = [];
-            const added = [];
-            const changed = [];
+            const removed: string[] = [];
+            const added: string[] = [];
+            const changed: string[] = [];
             for (const [opcode, metadata] of oldOpcodes.entries()) {
                 if (!newOpcodes.has(opcode)) {
                     removed.push(`${info.id}_${opcode}`);
                 } else if (newOpcodes.get(opcode) !== metadata) {
                     changed.push(`${info.id}_${opcode}`);
                     details[`${info.id}_${opcode}`] = {
-                        before: JSON.parse(metadata),
-                        after: JSON.parse(newOpcodes.get(opcode))
+                        before: parse(metadata),
+                        after: parse(required(newOpcodes.get(opcode)))
                     };
                 }
             }
@@ -1539,7 +1725,7 @@ class ExtensionManager {
         return {results, removedOpcodes, metadataChanged, details};
     }
 
-    async reloadExtension (id, source, {keepURL = false, url = null, confirm = null, mode: requestedMode = null} = {}) {
+    async reloadExtension (id: string, source: string, {keepURL = false, url = null, confirm = null, mode: requestedMode = null}: ReloadOptions = {}) {
         if (typeof source !== 'string') {
             throw diagnosticError('load', new Error('The extension source must be a string.'));
         }
@@ -1547,7 +1733,7 @@ class ExtensionManager {
             if (this._unloadedExtensionURLs.has(id)) return this._fixUnloadedExtension(id, source, keepURL);
             throw diagnosticError('load', new Error(`Unknown extension: ${id}`));
         }
-        const workerId = this._workerIdFor(id);
+        const workerId = required(this._workerIdFor(id));
         const currentMode = this._workerModes[workerId] || this._urlModes.get(this.workerURLs[workerId]);
         if (this.isBuiltinExtension(id) || !currentMode) {
             throw diagnosticError('load', new Error(`${id} is built in and cannot be reloaded.`));
@@ -1567,13 +1753,13 @@ class ExtensionManager {
         const ticket = ++this._reloadCounter;
         for (const oldId of oldIds) this._reloadSequence.set(oldId, ticket);
         const isNewest = () => oldIds.every(oldId => this._reloadSequence.get(oldId) === ticket);
-        let stage = null;
-        let stagedCompilers = null;
+        let stage: Stage | null = null;
+        let stagedCompilers: Compilers | null = null;
         try {
             stage = await this._stageExtensionScript(source, mode);
             if (!isNewest()) throw diagnosticError('load', new Error('A newer edit replaced this one.'));
             const newIds = this._validateStage(stage);
-            const currentIds = this._loadedExtensions.has(id) ? this._siblingIds(this._workerIdFor(id)) : [];
+            const currentIds = this._loadedExtensions.has(id) ? this._siblingIds(required(this._workerIdFor(id))) : [];
             if (newIds.length !== currentIds.length || newIds.some(newId => !currentIds.includes(newId))) {
                 throw diagnosticError('contract', new Error(
                     `The script must register exactly ${currentIds.join(', ')}, but it registered ` +
@@ -1587,7 +1773,7 @@ class ExtensionManager {
                 const generation = this.vm._projectLoadGeneration;
                 const serviceName = this._loadedExtensions.get(id);
                 const {results, details} = this._reloadDiff(stage);
-                const diff = {ids: newIds, mode, removed: [], added: [], changed: [], details};
+                const diff: Diff = {ids: newIds, mode, removed: [], added: [], changed: [], details};
                 for (const entry of results) {
                     diff.removed.push(...entry.removed);
                     diff.added.push(...entry.added);
@@ -1610,14 +1796,14 @@ class ExtensionManager {
         } catch (error) {
             this._discardStage(stage);
             if (isNewest()) this._restoreCompilerEntries(oldIds, compilerSnapshot);
-            throw error.diagnostics ? error : diagnosticError('load', error);
+            throw member(error, 'diagnostics') ? error : diagnosticError('load', error);
         }
         return this._commitReload(stage, source, {keepURL, url}, compilerSnapshot, stagedCompilers, currentMode);
     }
 
-    _commitReload (stage, source, {keepURL, url}, compilerSnapshot, capturedCompilers, oldMode) {
+    _commitReload (stage: Stage, source: string, {keepURL, url}: {keepURL: boolean; url: string | null}, compilerSnapshot: Compilers, capturedCompilers: Compilers, oldMode: Mode) {
         const ids = stage.entries.map(entry => entry.info.id);
-        const oldWorkerId = this._workerIdFor(ids[0]);
+        const oldWorkerId = required(this._workerIdFor(ids[0]));
         const oldURL = this.workerURLs[oldWorkerId];
         const oldWorker = this._workers[oldWorkerId];
         const stagedCompilers = capturedCompilers || this._compilerEntries(ids);
@@ -1627,7 +1813,7 @@ class ExtensionManager {
             .some(([opcode, entry]) => this.runtime._seededCompilers.get(opcode) !== entry);
         for (const {info} of stage.entries) {
             if (this.runtime._extensionCompilerOpcodes.has(info.id)) usesCompilers = true;
-            if (Array.isArray(info.blocks) && info.blocks.some(block => block && block.compFunc)) usesCompilers = true;
+            if (Array.isArray(info.blocks) && info.blocks.some(block => block && typeof block === 'object' && block.compFunc)) usesCompilers = true;
         }
         for (const [opcode, entry] of stagedCompilers.entries()) {
             if (compilerSnapshot.get(opcode) !== entry) usesCompilers = true;
@@ -1667,10 +1853,10 @@ class ExtensionManager {
         }
 
         for (const id of ids) {
-            const oldServiceName = backup.serviceNames.get(id);
+            const oldServiceName = required(backup.serviceNames.get(id));
             if ((oldMode || stage.mode) === 'unsandboxed') {
                 const oldInstance = dispatch.services[oldServiceName];
-                if (oldInstance && typeof oldInstance.dispose === 'function') {
+                if (oldInstance && 'dispose' in oldInstance && callable(oldInstance.dispose)) {
                     try {
                         oldInstance.dispose();
                     } catch (error) {
@@ -1697,7 +1883,7 @@ class ExtensionManager {
         for (const id of ids) this._belongingExtensions.add(id);
         this.runtime.emitProjectChanged();
 
-        const result = {ids, removed: [], added: [], changed: []};
+        const result: Result = {ids, removed: [], added: [], changed: []};
         for (const entry of results) {
             result.removed.push(...entry.removed);
             result.added.push(...entry.added);
@@ -1707,10 +1893,10 @@ class ExtensionManager {
         return result;
     }
 
-    _backupForCommit (ids, oldWorkerId) {
+    _backupForCommit (ids: string[], oldWorkerId: number) {
         const prefixes = ids.map(id => `${id}_`);
-        const pick = object => {
-            const picked = {};
+        const pick = <T>(object: Record<string, T>) => {
+            const picked: Record<string, T> = {};
             for (const key of Object.keys(object)) {
                 if (prefixes.some(prefix => key.startsWith(prefix))) picked[key] = object[key];
             }
@@ -1719,12 +1905,12 @@ class ExtensionManager {
         const backup = {
             ids,
             userSupplied: ids.filter(id => this.runtime._userSuppliedExtensionIds.has(id)),
-            serviceNames: new Map(),
-            holders: new Map(),
-            metadata: new Map(),
-            instances: new Map(),
-            compilerOpcodes: new Map(),
-            categories: new Map(),
+            serviceNames: new Map<string, string>(),
+            holders: new Map<string, Holder>(),
+            metadata: new Map<string, unknown>(),
+            instances: new Map<string, object | undefined>(),
+            compilerOpcodes: new Map<string, Set<string> | undefined>(),
+            categories: new Map<Category, Category>(),
             primitives: pick(this.runtime._primitives),
             hats: pick(this.runtime._hats),
             flowing: pick(this.runtime._flowing),
@@ -1740,7 +1926,7 @@ class ExtensionManager {
             }
         };
         for (const id of ids) {
-            backup.serviceNames.set(id, this._loadedExtensions.get(id));
+            backup.serviceNames.set(id, required(this._loadedExtensions.get(id)));
             backup.holders.set(id, Object.assign({}, this._getHolder(id)));
             backup.metadata.set(id, this._extensionMetadata.get(id));
             backup.instances.set(id, this.runtime[`ext_${id}`]);
@@ -1751,9 +1937,9 @@ class ExtensionManager {
         return backup;
     }
 
-    _restoreCommitBackup (backup, stage, compilerSnapshot) {
+    _restoreCommitBackup (backup: ReturnType<ExtensionManager['_backupForCommit']>, stage: Stage, compilerSnapshot: Compilers) {
         for (const id of backup.ids) {
-            this._loadedExtensions.set(id, backup.serviceNames.get(id));
+            this._loadedExtensions.set(id, required(backup.serviceNames.get(id)));
             Object.assign(this._getHolder(id), backup.holders.get(id));
             this._extensionMetadata.set(id, backup.metadata.get(id));
             if (typeof backup.instances.get(id) === 'undefined') {
@@ -1768,7 +1954,7 @@ class ExtensionManager {
         Object.assign(this.runtime._flowing, backup.flowing);
         for (const [key, callback] of backup.buttons) this.runtime.extensionButtons.set(key, callback);
         for (const [category, copy] of backup.categories.entries()) {
-            for (const key of Object.keys(category)) delete category[key];
+            for (const key of Object.keys(category)) Reflect.deleteProperty(category, key);
             Object.assign(category, copy);
         }
         for (const id of backup.ids) {
@@ -1802,11 +1988,11 @@ class ExtensionManager {
         }
     }
 
-    async _fixUnloadedExtension (id, source, keepURL) {
+    async _fixUnloadedExtension (id: string, source: string, keepURL: boolean) {
         const ticket = ++this._reloadCounter;
         this._reloadSequence.set(id, ticket);
-        const url = this._unloadedExtensionURLs.get(id);
-        const details = this._unloadedExtensionDetails.get(id) || {};
+        const url = required(this._unloadedExtensionURLs.get(id));
+        const details = this._unloadedExtensionDetails.get(id) || {denied: false};
         let mode = details.denied ? null : this._urlModes.get(url);
         if (!mode) {
             if (details.denied && !await this.securityManager.canLoadExtensionFromProject(url)) {
@@ -1814,8 +2000,8 @@ class ExtensionManager {
             }
             mode = await this.securityManager.getSandboxMode(url);
         }
-        let stage = null;
-        let ids;
+        let stage: Stage | null = null;
+        let ids: string[];
         try {
             stage = await this._stageExtensionScript(source, mode);
             if (this._reloadSequence.get(id) !== ticket) {
@@ -1833,10 +2019,10 @@ class ExtensionManager {
             }
         } catch (error) {
             this._discardStage(stage);
-            throw error.diagnostics ? error : diagnosticError('load', error);
+            throw member(error, 'diagnostics') ? error : diagnosticError('load', error);
         }
         this._registerStaged(stage, keepURL ? url : toDataURL(source), source, keepURL);
-        const result = {ids, removed: [], added: [], changed: []};
+        const result: Result = {ids, removed: [], added: [], changed: []};
         for (const newId of ids) {
             this._forgetUnloaded(newId);
             this._belongingExtensions.add(newId);
@@ -1850,7 +2036,7 @@ class ExtensionManager {
         return result;
     }
 
-    async createExtension (source, {unsandboxed = false} = {}) {
+    async createExtension (source: string, {unsandboxed = false} = {}) {
         if (typeof source !== 'string') {
             throw diagnosticError('load', new Error('The extension source must be a string.'));
         }
@@ -1858,8 +2044,8 @@ class ExtensionManager {
             throw diagnosticError('load', new Error('Running this extension without the sandbox was not allowed.'));
         }
         const mode = unsandboxed ? 'unsandboxed' : 'iframe';
-        let stage = null;
-        let ids;
+        let stage: Stage | null = null;
+        let ids: string[];
         try {
             stage = await this._stageExtensionScript(source, mode);
             ids = this._validateStage(stage);
@@ -1869,7 +2055,7 @@ class ExtensionManager {
             }
         } catch (error) {
             this._discardStage(stage);
-            throw error.diagnostics ? error : diagnosticError('load', error);
+            throw member(error, 'diagnostics') ? error : diagnosticError('load', error);
         }
         this._registerStaged(stage, toDataURL(source), source, false);
         let fixedUnloaded = false;
@@ -1883,14 +2069,14 @@ class ExtensionManager {
         return ids;
     }
 
-    async convertToEmbedded (id) {
+    async convertToEmbedded (id: string) {
         const source = await this.getExtensionSource(id, {fetch: true});
         if (typeof source !== 'string') {
             throw new Error(`${id} has no source to embed.`);
         }
         const url = toDataURL(source);
         if (this._loadedExtensions.has(id)) {
-            const workerId = this._workerIdFor(id);
+            const workerId = required(this._workerIdFor(id));
             const mode = this._workerModes[workerId];
             const oldURL = this.workerURLs[workerId];
             this.workerURLs[workerId] = url;
@@ -1901,7 +2087,7 @@ class ExtensionManager {
             for (const siblingId of this._siblingIds(workerId)) this._belongingExtensions.add(siblingId);
             this._markUserSupplied(this._siblingIds(workerId));
         } else {
-            const oldURL = this._unloadedExtensionURLs.get(id);
+            const oldURL = required(this._unloadedExtensionURLs.get(id));
             const mode = this._urlModes.get(oldURL);
             this._unloadedExtensionURLs.set(id, url);
             if (mode) this._urlModes.set(url, mode);
@@ -1912,11 +2098,11 @@ class ExtensionManager {
         this.runtime.emitProjectChanged();
     }
 
-    async _readExtensionURL (url) {
+    async _readExtensionURL (url: string) {
         if (url.startsWith('data:')) {
             return require('./tw-unsandboxed-extension-runner').decodeDataURL(url);
         }
-        let response;
+        let response: Response;
         try {
             response = await fetch(url);
         } catch (error) {
@@ -1928,10 +2114,10 @@ class ExtensionManager {
         return response.text();
     }
 
-    getExtensionSource (id, {fetch: allowFetch = false, fresh = false} = {}) {
+    getExtensionSource (id: string, {fetch: allowFetch = false, fresh = false} = {}) {
         if (this._loadedExtensions.has(id)) {
             if (this.isBuiltinExtension(id)) return Promise.resolve(null);
-            const workerId = this._workerIdFor(id);
+            const workerId = required(this._workerIdFor(id));
             const savedURL = this.workerURLs[workerId];
             const fromURL = typeof savedURL === 'string' && !savedURL.startsWith('data:');
             if (typeof this._runningSources[workerId] === 'string' && !(fresh && fromURL)) {
@@ -1942,35 +2128,35 @@ class ExtensionManager {
             return this._readExtensionURL(url);
         }
         if (this._unloadedExtensionURLs.has(id)) {
-            const url = this._unloadedExtensionURLs.get(id);
+            const url = required(this._unloadedExtensionURLs.get(id));
             if (!url.startsWith('data:') && !allowFetch) return Promise.resolve(null);
             return this._readExtensionURL(url);
         }
         return Promise.resolve(null);
     }
 
-    getExtensionMode (id) {
+    getExtensionMode (id: string) {
         if (this._loadedExtensions.has(id)) {
             if (this.isBuiltinExtension(id)) return null;
-            const workerId = this._workerIdFor(id);
+            const workerId = required(this._workerIdFor(id));
             return this._workerModes[workerId] || this._urlModes.get(this.workerURLs[workerId]) || null;
         }
         if (this._unloadedExtensionURLs.has(id)) {
-            return this._urlModes.get(this._unloadedExtensionURLs.get(id)) || null;
+            return this._urlModes.get(required(this._unloadedExtensionURLs.get(id))) || null;
         }
         return null;
     }
 
     getExtensionEntries () {
-        const entries = [];
-        const kindOf = url => {
+        const entries: ExtensionEntry[] = [];
+        const kindOf = (url: string | null) => {
             if (typeof url !== 'string') return 'builtin';
             return url.startsWith('data:') ? 'embedded' : 'url';
         };
         for (const id of this._loadedExtensions.keys()) {
             if (this.isCoreExtension(id)) continue;
             const builtin = this.isBuiltinExtension(id);
-            const url = builtin ? null : (this.workerURLs[this._workerIdFor(id)] || null);
+            const url = builtin ? null : (this.workerURLs[required(this._workerIdFor(id))] || null);
             const category = this.runtime._blockInfo.find(info => info.id === id);
             entries.push({
                 id,
@@ -1998,9 +2184,9 @@ class ExtensionManager {
         return entries;
     }
 
-    isExtensionURLLoaded (url) {
+    isExtensionURLLoaded (url: string) {
         return Object.values(this.workerURLs).includes(url);
     }
 }
 
-module.exports = ExtensionManager;
+export = ExtensionManager;
