@@ -1,16 +1,56 @@
-const ArgumentType = require('../../extension-support/argument-type');
-const BlockType = require('../../extension-support/block-type');
-const Clone = require('../../util/clone');
-const Cast = require('../../util/cast');
+import type Target = require('../../sprites/rendered-target');
+import type BlockUtility = require('../../engine/block-utility');
+import RuntimeEvents = require('../../engine/runtime-events');
+type Input = BlockUtility.Input;
+interface Player {
+    isPlaying: boolean;
+    isStarting: boolean;
+    outputNode: AudioBufferSourceNode;
+    once (event: 'stop', callback: () => void): void;
+    connect (destination: {getInputNode (): AudioNode}): void;
+    take (): Player;
+    play (): void;
+}
+interface Engine {
+    audioContext: AudioContext;
+    currentTime: number;
+    getInputNode (): AudioNode;
+    decodeSoundPlayer (sound: {data: {buffer: ArrayBuffer}}): Promise<Player>;
+}
+interface Runtime {
+    audioEngine: Engine | null;
+    runtimeOptions: {miscLimits: boolean};
+    getTargetForStage (): Target | null;
+    getEditingTarget (): Target | null;
+    on (event: typeof RuntimeEvents.TARGET_WAS_CREATED, callback: (target: Target, source?: Target | null) => void): void;
+    on (event: typeof RuntimeEvents.PLAY_NOTE, callback: (note: number, category: string) => void): void;
+}
+interface Playback {
+    runtime: Runtime;
+    target: Target;
+}
+interface Timing {
+    stackFrame: {timer?: Timer | null; duration?: number};
+    yield (): void;
+}
+type Util = Playback & Timing;
+declare function require (name: 'format-message'): (descriptor: {
+    id: string; default: string; description?: string;
+}) => string;
+declare function require (name: './manifest'): typeof import('./manifest');
+import ArgumentType = require('../../extension-support/argument-type');
+import BlockType = require('../../extension-support/block-type');
+import Clone = require('../../util/clone');
+import Cast = require('../../util/cast');
 const formatMessage = require('format-message');
-const MathUtil = require('../../util/math-util');
-const Timer = require('../../util/timer');
+import MathUtil = require('../../util/math-util');
+import Timer = require('../../util/timer');
 
 /**
  * The instrument and drum sounds, loaded as static assets.
  * @type {object}
  */
-let assetData = {};
+let assetData: Record<string, string> = {};
 try {
     assetData = require('./manifest');
 } catch (e) {
@@ -37,7 +77,14 @@ const menuIconURI = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53M
  * @constructor
  */
 class Scratch3MusicBlocks {
-    constructor (runtime) {
+    runtime: Runtime;
+    _concurrencyCounter: number;
+    _drumPlayers: Player[];
+    _instrumentPlayerArrays: Player[][];
+    _instrumentPlayerNoteArrays: Player[][];
+    _bufferSources: AudioBufferSourceNode[];
+
+    constructor (runtime: Runtime) {
         /**
          * The runtime instantiating this block package.
          * @type {Runtime}
@@ -84,17 +131,17 @@ class Scratch3MusicBlocks {
         this._loadAllSounds();
 
         this._onTargetCreated = this._onTargetCreated.bind(this);
-        this.runtime.on('targetWasCreated', this._onTargetCreated);
+        this.runtime.on(RuntimeEvents.TARGET_WAS_CREATED, this._onTargetCreated);
 
         this._playNoteForPicker = this._playNoteForPicker.bind(this);
-        this.runtime.on('PLAY_NOTE', this._playNoteForPicker);
+        this.runtime.on(RuntimeEvents.PLAY_NOTE, this._playNoteForPicker);
     }
 
     /**
      * Decode the full set of drum and instrument sounds, and store the audio buffers in arrays.
      */
     _loadAllSounds () {
-        const loadingPromises = [];
+        const loadingPromises: (Promise<void> | undefined)[] = [];
         this.DRUM_INFO.forEach((drumInfo, index) => {
             const filePath = `drums/${drumInfo.fileName}`;
             const promise = this._storeSound(filePath, index, this._drumPlayers);
@@ -121,7 +168,7 @@ class Scratch3MusicBlocks {
      * @param {array} playerArray - the array of players in which to store it.
      * @return {Promise} - a promise which will resolve once the sound has been stored.
      */
-    _storeSound (filePath, index, playerArray) {
+    _storeSound (filePath: string, index: number, playerArray: Player[]) {
         const fullPath = `${filePath}.mp3`;
 
         if (!assetData[fullPath]) return;
@@ -141,7 +188,7 @@ class Scratch3MusicBlocks {
      * @param  {ArrayBuffer} soundBuffer - a buffer containing the encoded audio.
      * @return {Promise} - a promise which will resolve once the sound has decoded.
      */
-    _decodeSound (soundBuffer) {
+    _decodeSound (soundBuffer: ArrayBuffer) {
         const engine = this.runtime.audioEngine;
 
         if (!engine) {
@@ -159,12 +206,9 @@ class Scratch3MusicBlocks {
      * @return {array} - An array of objects with text and value properties.
      * @private
      */
-    _buildMenu (info) {
+    _buildMenu (info: {name: string}[]) {
         return info.map((entry, index) => {
-            const obj = {};
-            obj.text = entry.name;
-            obj.value = String(index + 1);
-            return obj;
+            return {text: entry.name, value: String(index + 1)};
         });
     }
 
@@ -675,7 +719,7 @@ class Scratch3MusicBlocks {
      * The key to load & store a target's music-related state.
      * @type {string}
      */
-    static get STATE_KEY () {
+    static get STATE_KEY (): 'Scratch.music' {
         return 'Scratch.music';
     }
 
@@ -726,10 +770,10 @@ class Scratch3MusicBlocks {
      * @returns {MusicState} the mutable music state associated with that target. This will be created if necessary.
      * @private
      */
-    _getMusicState (target) {
+    _getMusicState (target: Target) {
         let musicState = target.getCustomState(Scratch3MusicBlocks.STATE_KEY);
         if (!musicState) {
-            musicState = Clone.simple(Scratch3MusicBlocks.DEFAULT_MUSIC_STATE);
+            musicState = Scratch3MusicBlocks.DEFAULT_MUSIC_STATE;
             target.setCustomState(Scratch3MusicBlocks.STATE_KEY, musicState);
         }
         return musicState;
@@ -742,7 +786,7 @@ class Scratch3MusicBlocks {
      * @listens Runtime#event:targetWasCreated
      * @private
      */
-    _onTargetCreated (newTarget, sourceTarget) {
+    _onTargetCreated (newTarget: Target, sourceTarget?: Target | null) {
         if (sourceTarget) {
             const musicState = sourceTarget.getCustomState(Scratch3MusicBlocks.STATE_KEY);
             if (musicState) {
@@ -939,7 +983,7 @@ class Scratch3MusicBlocks {
      * @property {int} DRUM - the number of the drum to play.
      * @property {number} BEATS - the duration in beats of the drum sound.
      */
-    playDrumForBeats (args, util) {
+    playDrumForBeats (args: Record<'BEATS' | 'DRUM', Input>, util: Util) {
         this._playDrumForBeats(args.DRUM, args.BEATS, util);
     }
 
@@ -950,7 +994,7 @@ class Scratch3MusicBlocks {
      * @param {object} args - the block arguments.
      * @param {object} util - utility object provided by the runtime.
      */
-    midiPlayDrumForBeats (args, util) {
+    midiPlayDrumForBeats (args: Record<'BEATS' | 'DRUM', Input>, util: Util) {
         let drumNum = Cast.toNumber(args.DRUM);
         drumNum = Math.round(drumNum);
         const midiDescription = this.MIDI_DRUMS[drumNum - 35];
@@ -969,7 +1013,7 @@ class Scratch3MusicBlocks {
      * @param {beats} beats - the duration in beats to pause after playing the sound.
      * @param {object} util - utility object provided by the runtime.
      */
-    _playDrumForBeats (drumNum, beats, util) {
+    _playDrumForBeats (drumNum: Input, beats: Input, util: Util) {
         if (this._stackTimerNeedsInit(util)) {
             drumNum = Cast.toNumber(drumNum);
             drumNum = Math.round(drumNum);
@@ -990,7 +1034,7 @@ class Scratch3MusicBlocks {
      * @param {number} drumNum - the number of the drum to play.
      * @private
      */
-    _playDrumNum (util, drumNum) {
+    _playDrumNum (util: Playback, drumNum: number) {
         if (util.runtime.audioEngine === null) return;
         if (util.target.sprite.soundBank === null) return;
         // If we're playing too many sounds, do not play the drum sound.
@@ -1033,7 +1077,7 @@ class Scratch3MusicBlocks {
      * @param {object} util - utility object provided by the runtime.
      * @property {number} BEATS - the duration in beats of the rest.
      */
-    restForBeats (args, util) {
+    restForBeats (args: Record<'BEATS', Input>, util: Timing) {
         if (this._stackTimerNeedsInit(util)) {
             let beats = Cast.toNumber(args.BEATS);
             beats = this._clampBeats(beats);
@@ -1051,7 +1095,7 @@ class Scratch3MusicBlocks {
      * @property {number} NOTE - the pitch of the note to play, interpreted as a MIDI note number.
      * @property {number} BEATS - the duration in beats of the note.
      */
-    playNoteForBeats (args, util) {
+    playNoteForBeats (args: Record<'BEATS' | 'NOTE', Input>, util: Util) {
         if (this._stackTimerNeedsInit(util)) {
             let note = Cast.toNumber(args.NOTE);
             note = MathUtil.clamp(note,
@@ -1072,7 +1116,7 @@ class Scratch3MusicBlocks {
         }
     }
 
-    _playNoteForPicker (noteNum, category) {
+    _playNoteForPicker (noteNum: number, category: string) {
         if (category !== this.getInfo().name) return;
         const util = {
             runtime: this.runtime,
@@ -1090,8 +1134,9 @@ class Scratch3MusicBlocks {
      * @param {number} durationSec - the duration in seconds to play the note.
      * @private
      */
-    _playNote (util, note, durationSec) {
+    _playNote (util: {runtime: Runtime; target: Target | null}, note: number, durationSec: number) {
         if (util.runtime.audioEngine === null) return;
+        if (!util.target) throw new TypeError('Missing music target');
         if (util.target.sprite.soundBank === null) return;
 
         // If we're playing too many sounds, do not play the note.
@@ -1176,7 +1221,7 @@ class Scratch3MusicBlocks {
      * @return {index} the index of the selected sample in the samples array.
      * @private
      */
-    _selectSampleIndexForNote (note, samples) {
+    _selectSampleIndexForNote (note: number, samples: number[]) {
         // Step backwards through the array of samples, i.e. in descending pitch, in order to find
         // the sample that is the closest one below (or matching) the pitch of the input note.
         for (let i = samples.length - 1; i >= 0; i--) {
@@ -1193,7 +1238,7 @@ class Scratch3MusicBlocks {
      * @return {number} a ratio corresponding to the input interval.
      * @private
      */
-    _ratioForPitchInterval (interval) {
+    _ratioForPitchInterval (interval: number) {
         return Math.pow(2, (interval / 12));
     }
 
@@ -1203,7 +1248,7 @@ class Scratch3MusicBlocks {
      * @return {number} - the clamped duration.
      * @private
      */
-    _clampBeats (beats) {
+    _clampBeats (beats: number) {
         return MathUtil.clamp(beats, Scratch3MusicBlocks.BEAT_RANGE.min, Scratch3MusicBlocks.BEAT_RANGE.max);
     }
 
@@ -1213,7 +1258,7 @@ class Scratch3MusicBlocks {
      * @return {number} seconds - number of seconds `beats` will last.
      * @private
      */
-    _beatsToSec (beats) {
+    _beatsToSec (beats: number) {
         return (60 / this.getTempo()) * beats;
     }
 
@@ -1223,7 +1268,7 @@ class Scratch3MusicBlocks {
      * @return {boolean} - true if the stack timer needs to be initialized.
      * @private
      */
-    _stackTimerNeedsInit (util) {
+    _stackTimerNeedsInit (util: Timing) {
         return !util.stackFrame.timer;
     }
 
@@ -1233,7 +1278,7 @@ class Scratch3MusicBlocks {
      * @param {number} duration - a duration in seconds to set the timer for.
      * @private
      */
-    _startStackTimer (util, duration) {
+    _startStackTimer (util: Timing, duration: number) {
         util.stackFrame.timer = new Timer();
         util.stackFrame.timer.start();
         util.stackFrame.duration = duration;
@@ -1245,9 +1290,10 @@ class Scratch3MusicBlocks {
      * @param {object} util - utility object provided by the runtime.
      * @private
      */
-    _checkStackTimer (util) {
+    _checkStackTimer (util: Timing) {
+        if (!util.stackFrame.timer) throw new TypeError('Missing music timer');
         const timeElapsed = util.stackFrame.timer.timeElapsed();
-        if (timeElapsed < util.stackFrame.duration * 1000) {
+        if (timeElapsed < (util.stackFrame.duration ?? NaN) * 1000) {
             util.yield();
         }
     }
@@ -1258,7 +1304,7 @@ class Scratch3MusicBlocks {
      * @param {object} util - utility object provided by the runtime.
      * @property {int} INSTRUMENT - the number of the instrument to select.
      */
-    setInstrument (args, util) {
+    setInstrument (args: Record<'INSTRUMENT', Input>, util: {target: Target}) {
         this._setInstrument(args.INSTRUMENT, util, false);
     }
 
@@ -1269,7 +1315,7 @@ class Scratch3MusicBlocks {
      * @param {object} util - utility object provided by the runtime.
      * @property {int} INSTRUMENT - the MIDI number of the instrument to select.
      */
-    midiSetInstrument (args, util) {
+    midiSetInstrument (args: Record<'INSTRUMENT', Input>, util: {target: Target}) {
         this._setInstrument(args.INSTRUMENT, util, true);
     }
 
@@ -1280,7 +1326,7 @@ class Scratch3MusicBlocks {
      * @param {object} util - utility object provided by the runtime.
      * @param {boolean} mapMidi - whether or not instNum is a MIDI instrument number.
      */
-    _setInstrument (instNum, util, mapMidi) {
+    _setInstrument (instNum: Input, util: {target: Target}, mapMidi: boolean) {
         const musicState = this._getMusicState(util.target);
         instNum = Cast.toNumber(instNum);
         instNum = Math.round(instNum);
@@ -1297,7 +1343,7 @@ class Scratch3MusicBlocks {
      * @param {object} args - the block arguments.
      * @property {number} TEMPO - the tempo, in beats per minute.
      */
-    setTempo (args) {
+    setTempo (args: Record<'TEMPO', Input>) {
         const tempo = Cast.toNumber(args.TEMPO);
         this._updateTempo(tempo);
     }
@@ -1307,7 +1353,7 @@ class Scratch3MusicBlocks {
      * @param {object} args - the block arguments.
      * @property {number} TEMPO - the amount to change the tempo, in beats per minute.
      */
-    changeTempo (args) {
+    changeTempo (args: Record<'TEMPO', Input>) {
         const change = Cast.toNumber(args.TEMPO);
         const tempo = change + this.getTempo();
         this._updateTempo(tempo);
@@ -1318,7 +1364,7 @@ class Scratch3MusicBlocks {
      * @param {number} tempo - the tempo to set, in beats per minute.
      * @private
      */
-    _updateTempo (tempo) {
+    _updateTempo (tempo: number) {
         tempo = MathUtil.clamp(tempo, Scratch3MusicBlocks.TEMPO_RANGE.min, Scratch3MusicBlocks.TEMPO_RANGE.max);
         const stage = this.runtime.getTargetForStage();
         if (stage) {
@@ -1339,4 +1385,4 @@ class Scratch3MusicBlocks {
     }
 }
 
-module.exports = Scratch3MusicBlocks;
+export = Scratch3MusicBlocks;

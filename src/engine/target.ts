@@ -30,6 +30,7 @@ interface Events {
 }
 declare namespace Target {
     interface CustomStates {
+        'Scratch.music': {currentInstrument: number};
         'Scratch.pen': typeof import('../extensions/scratch3_pen').DEFAULT_PEN_STATE;
         'Scratch.videoSensing': {motionFrameNumber: number; motionAmount: number; motionDirection: number};
         'Scratch.sound': {effects: {pitch: number; pan: number; [effect: string]: number}};
