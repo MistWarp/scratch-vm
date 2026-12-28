@@ -41,7 +41,7 @@ interface Fields {
     targetId: string | null;
     opcode: string | null;
     value: unknown;
-    params: unknown;
+    params: Record<string, unknown> | null;
     mode: string;
     sliderMin: number;
     sliderMax: number;

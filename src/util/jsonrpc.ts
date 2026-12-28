@@ -124,7 +124,7 @@ class JSONRPC {
                 result => {
                     this._sendResponse(id, result);
                 },
-                error => {
+                (error: unknown) => {
                     this._sendResponse(id, null, error);
                 }
             );

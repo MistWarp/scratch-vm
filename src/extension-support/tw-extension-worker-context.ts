@@ -1,6 +1,9 @@
+type WorkerTransfer = Exclude<Transferable, ReadableStream | WritableStream | TransformStream> |
+    ReadableStream<unknown> | WritableStream<unknown> | TransformStream<unknown, unknown>;
+
 interface WorkerContext {
     isWorker: boolean;
-    centralDispatchService: {postMessage (message: unknown, transfer?: Transferable[]): void};
+    centralDispatchService: {postMessage (message: unknown, transfer?: WorkerTransfer[]): void};
 }
 
 declare const self: WorkerContext["centralDispatchService"];

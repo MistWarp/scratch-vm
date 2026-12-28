@@ -39,7 +39,7 @@ const fetchWithTimeout = (resource: RequestInfo | URL, init: RequestInit | null 
         myFetch(resource, Object.assign({signal}, init)).then(response => {
             clearTimeout(timeoutID);
             return response;
-        }, error => {
+        }, (error: unknown) => {
             clearTimeout(timeoutID);
             throw error;
         }),
