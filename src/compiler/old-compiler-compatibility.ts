@@ -17,9 +17,43 @@
  *    they use. Can not rely on the default JS generator.
  */
 
-const {InputOpcode, InputType} = require('./enums');
-// eslint-disable-next-line no-unused-vars
-const {IntermediateInput, IntermediateStackBlock, IntermediateStack} = require('./intermediate');
+import enums = require('./enums');
+import ir = require('./intermediate');
+import type Target = require('../sprites/rendered-target');
+import type compile = require('./compile');
+const {InputOpcode, InputType} = enums;
+const {IntermediateInput, IntermediateStackBlock} = ir;
+type Input = InstanceType<typeof ir.IntermediateInput>;
+type Stack = InstanceType<typeof ir.IntermediateStack>;
+type Command = InstanceType<typeof ir.IntermediateStackBlock>;
+type Script = InstanceType<typeof ir.IntermediateScript>;
+type LegacyNode = NonNullable<Input['inputs']['oldNode']>;
+type Block = NonNullable<ReturnType<Target['blocks']['getBlock']>>;
+interface TreeGenerator {
+    thread: Parameters<typeof compile>[0];
+    target: Target;
+    blocks: Target['blocks'];
+    runtime: Target['runtime'];
+    stage: Target | undefined;
+    script: Script;
+    descendInputOfBlock (parentBlock: Block, name: string, preserve: boolean): Input;
+    descendSubstack (parentBlock: Block, name: string): Stack;
+}
+interface Generator {
+    script: Script;
+    ir: InstanceType<typeof ir.IntermediateRepresentation>;
+    target: Target;
+    frames: Frame[];
+    currentFrame: Frame | null | undefined;
+    source: string;
+    descendForeignInput (input: Input): string;
+    descendForeignStack (stack: Stack, frame: Frame): void;
+    yieldLoop (): void;
+    yieldNotWarp (): void;
+    yieldStuckOrNotWarp (): void;
+    yielded (): void;
+    requestRedraw (): void;
+}
 
 class IRGeneratorStub {
     // Doesn't seem like extensions override anything, though the class may
@@ -27,10 +61,16 @@ class IRGeneratorStub {
 }
 
 class ScriptTreeGeneratorStub {
+    real: TreeGenerator;
+    fakeThis: Omit<TreeGenerator, 'descendInputOfBlock'> & {
+        descendInputOfBlock (parent: Block, name: string): Input;
+        analyzeLoop (): void;
+    };
+
     /**
      * @param {import("./irgen").ScriptTreeGenerator} real
      */
-    constructor (real) {
+    constructor (real: TreeGenerator) {
         /**
          * @type {import("./irgen").ScriptTreeGenerator}
          */
@@ -49,7 +89,7 @@ class ScriptTreeGeneratorStub {
              * @param {string} inputName Name of input.
              * @returns opaque object
              */
-            descendInputOfBlock (parentBlock, inputName) {
+            descendInputOfBlock (parentBlock: Block, inputName: string) {
                 const node = real.descendInputOfBlock(parentBlock, inputName, true);
                 return node;
             },
@@ -59,7 +99,7 @@ class ScriptTreeGeneratorStub {
              * @param {*} substackName Name of substack.
              * @returns opaque object
              */
-            descendSubstack (parentBlock, substackName) {
+            descendSubstack (parentBlock: Block, substackName: string) {
                 const substack = real.descendSubstack(parentBlock, substackName);
                 return substack;
             },
@@ -77,7 +117,7 @@ class ScriptTreeGeneratorStub {
      * @param {{opcode: string}} block VM block
      * @returns {{kind: string}} Node object from old compiler.
      */
-    descendInput (block) { // eslint-disable-line no-unused-vars
+    descendInput (this: ScriptTreeGeneratorStub['fakeThis'], block: Block): LegacyNode | null { // eslint-disable-line no-unused-vars
         return null;
     }
 
@@ -87,7 +127,7 @@ class ScriptTreeGeneratorStub {
      * @param {{opcode: string}} block VM block
      * @returns {{kind: string}} Node object from old compiler.
      */
-    descendStackedBlock (block) { // eslint-disable-line no-unused-vars
+    descendStackedBlock (this: ScriptTreeGeneratorStub['fakeThis'], block: Block): LegacyNode | null { // eslint-disable-line no-unused-vars
         return null;
     }
 
@@ -95,7 +135,7 @@ class ScriptTreeGeneratorStub {
      * @param block VM block
      * @returns {IntermediateInput|null}
      */
-    descendInputFromNewCompiler (block) {
+    descendInputFromNewCompiler (block: Block): Input | null {
         const node = this.descendInput.call(this.fakeThis, block);
         if (node) {
             return new IntermediateInput(InputOpcode.OLD_COMPILER_COMPATIBILITY_LAYER, InputType.ANY, {
@@ -109,7 +149,7 @@ class ScriptTreeGeneratorStub {
      * @param block VM block
      * @returns {IntermediateStackBlock|null}
      */
-    descendStackedBlockFromNewCompiler (block) {
+    descendStackedBlockFromNewCompiler (block: Block): Command | null {
         const node = this.descendStackedBlock.call(this.fakeThis, block);
         if (node) {
             return new IntermediateStackBlock(InputOpcode.OLD_COMPILER_COMPATIBILITY_LAYER, {
@@ -131,11 +171,15 @@ const TYPE_NUMBER_NAN = 5;
  * Part of the old compiler's API.
  */
 class TypedInput {
+    source: string;
+    type: number;
+    intermediate: Input | null;
+
     /**
      * @param {string} source JavaScript
      * @param {number|IntermediateInput} typeOrIntermediate
      */
-    constructor (source, typeOrIntermediate) {
+    constructor (source: string, typeOrIntermediate: number | Input) {
         /**
          * JavaScript.
          * @type {string}
@@ -206,7 +250,9 @@ class TypedInput {
 }
 
 class ConstantInput extends TypedInput {
-    constructor (constantValue, safe) {
+    constantValue: unknown;
+    safe: boolean | undefined;
+    constructor (constantValue: unknown, safe?: boolean) {
         super(typeof constantValue === 'string' ? JSON.stringify(constantValue) : `${constantValue}`, TYPE_UNKNOWN);
         this.constantValue = constantValue;
         this.safe = safe;
@@ -214,18 +260,20 @@ class ConstantInput extends TypedInput {
 }
 
 class VariableInput extends TypedInput {
-    constructor (source) {
+    constructor (source: string) {
         super(source, TYPE_UNKNOWN);
     }
 }
 
-const sanitize = value => JSON.stringify(`${value}`).slice(1, -1);
+const sanitize = (value: unknown) => JSON.stringify(`${value}`).slice(1, -1);
 
 /**
  * Part of the old compiler's API.
  */
 class VariablePool {
-    constructor (prefix) {
+    prefix: string;
+    count: number;
+    constructor (prefix: string) {
         this.prefix = prefix;
         this.count = 0;
     }
@@ -239,17 +287,27 @@ class VariablePool {
  * Part of the old compiler's API.
  */
 class Frame {
-    constructor (isLoop) {
+    isLoop: boolean;
+    isLastBlock: boolean;
+    constructor (isLoop: boolean) {
         this.isLoop = isLoop;
         this.isLastBlock = false;
     }
 }
 
 class JSGeneratorStub {
+    real: Generator;
+    fakeThis: Omit<Generator, 'descendForeignInput' | 'descendForeignStack'> & {
+        localVariables: VariablePool;
+        descendInput (input: Input): TypedInput;
+        descendStack (stack: Stack, frame: Frame): void;
+    };
+    static unstable_exports: typeof unstableExports;
+
     /**
      * @param {import("./jsgen")} real
      */
-    constructor (real) {
+    constructor (real: Generator) {
         /**
          * @type {import("./jsgen")}
          */
@@ -270,7 +328,7 @@ class JSGeneratorStub {
             get source () {
                 return real.source;
             },
-            set source (newSource) {
+            set source (newSource: string) {
                 real.source = newSource;
             },
 
@@ -280,7 +338,7 @@ class JSGeneratorStub {
              * @param {IntermediateInput} intermediate
              * @returns {void} output is concatenated in this.source
              */
-            descendInput (intermediate) {
+            descendInput (intermediate: Input) {
                 if (intermediate.opcode === InputOpcode.CONSTANT) {
                     return new ConstantInput(intermediate.inputs.value, true);
                 }
@@ -292,7 +350,7 @@ class JSGeneratorStub {
              * @param {IntermediateStack} stack Stack of blocks.
              * @param {Frame} frame New frame
              */
-            descendStack (stack, frame) {
+            descendStack (stack: Stack, frame: Frame) {
                 real.descendForeignStack(stack, frame);
             },
 
@@ -310,7 +368,7 @@ class JSGeneratorStub {
      * @param {{kind: string}} node Old compiler AST node.
      * @returns {TypedInput} Old compiler TypedInput.
      */
-    descendInput (node) {
+    descendInput (this: JSGeneratorStub['fakeThis'], node: LegacyNode): TypedInput {
         throw new Error(`Unknown input: ${node.kind}`);
     }
 
@@ -319,7 +377,7 @@ class JSGeneratorStub {
      * Always call from `fakeThis` context.
      * @param {{kind: string}} node Old compiler AST node.
      */
-    descendStackedBlock (node) {
+    descendStackedBlock (this: JSGeneratorStub['fakeThis'], node: LegacyNode): void {
         throw new Error(`Unknown stacked block: ${node.kind}`);
     }
 
@@ -327,8 +385,9 @@ class JSGeneratorStub {
      * @param {IntermediateInput} intermediate
      * @returns {string} JavaScript
      */
-    descendInputFromNewCompiler (intermediate) {
+    descendInputFromNewCompiler (intermediate: Input) {
         const oldNode = intermediate.inputs.oldNode;
+        if (!oldNode) throw new TypeError('Missing legacy compiler node');
         const typedInput = this.descendInput.call(this.fakeThis, oldNode);
         return typedInput.asSafe();
     }
@@ -337,8 +396,9 @@ class JSGeneratorStub {
      * @param {IntermediateStackBlock} intermediate
      * @returns {void} source property on real JSGenerator is modified directly
      */
-    descendStackedBlockFromNewCompiler (intermediate) {
+    descendStackedBlockFromNewCompiler (intermediate: Command) {
         const oldNode = intermediate.inputs.oldNode;
+        if (!oldNode) throw new TypeError('Missing legacy compiler node');
         this.descendStackedBlock.call(this.fakeThis, oldNode);
     }
 }
@@ -346,7 +406,7 @@ class JSGeneratorStub {
 /**
  * Part of old compiler's API.
  */
-JSGeneratorStub.unstable_exports = {
+const unstableExports = {
     TYPE_NUMBER,
     TYPE_STRING,
     TYPE_BOOLEAN,
@@ -360,6 +420,7 @@ JSGeneratorStub.unstable_exports = {
     sanitize
 };
 
+JSGeneratorStub.unstable_exports = unstableExports;
 const oldCompilerCompatibility = {
     enabled: false,
     IRGeneratorStub,
@@ -368,4 +429,4 @@ const oldCompilerCompatibility = {
     JSGeneratorStub
 };
 
-module.exports = oldCompilerCompatibility;
+export = oldCompilerCompatibility;

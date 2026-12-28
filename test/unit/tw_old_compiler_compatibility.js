@@ -30,3 +30,24 @@ test('legacy compiler exports used by extensions remain available', () => {
     ));
     assert.ok(literal instanceof exports.ConstantInput, 'raw patch inputs remain literals');
 });
+
+test('legacy compiler patches receive the live generator and preserve their custom nodes', () => {
+    const script = {yields: false};
+    const tree = new compatibility.ScriptTreeGeneratorStub({script});
+    const callback = () => 'legacy';
+    tree.descendInput = function (block) {
+        this.analyzeLoop();
+        return {kind: block.opcode, callback};
+    };
+    const input = tree.descendInputFromNewCompiler({opcode: 'legacy_reporter'});
+    assert.strictEqual(script.yields, true);
+    assert.strictEqual(input.yields, true);
+    const real = {script, source: ''};
+    const generator = new compatibility.JSGeneratorStub(real);
+    generator.descendInput = function (node) {
+        this.source += node.kind;
+        return new compatibility.TypedInput(node.callback(), input);
+    };
+    assert.strictEqual(generator.descendInputFromNewCompiler(input), 'legacy');
+    assert.strictEqual(real.source, 'legacy_reporter');
+});
