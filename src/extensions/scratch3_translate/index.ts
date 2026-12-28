@@ -1,8 +1,25 @@
-const ArgumentType = require('../../extension-support/argument-type');
-const BlockType = require('../../extension-support/block-type');
-const Cast = require('../../util/cast');
-const log = require('../../util/log');
-const {fetchWithTimeout} = require('../../util/fetch-with-timeout');
+import ArgumentType = require('../../extension-support/argument-type');
+import BlockType = require('../../extension-support/block-type');
+import Cast = require('../../util/cast');
+import log = require('../../util/log');
+import requests = require('../../util/fetch-with-timeout');
+import type BlockUtility = require('../../engine/block-utility');
+const {fetchWithTimeout} = requests;
+type Input = BlockUtility.Input;
+interface Language {
+    code: string;
+    name: string;
+}
+declare function require (name: 'scratch-translate-extension-languages'): {
+    menuMap: Record<string, Language[]>;
+    nameMap: Record<string, string>;
+    scratchToGoogleMap: Record<string, string>;
+    previouslySupported: string[];
+};
+declare function require (name: 'format-message'): {
+    (descriptor: {id: string; default: string; description?: string}): string;
+    setup (): {locale: string};
+};
 const languageNames = require('scratch-translate-extension-languages');
 const formatMessage = require('format-message');
 
@@ -37,6 +54,13 @@ const serverTimeoutMs = 10000; // 10 seconds (chosen arbitrarily).
  * @constructor
  */
 class Scratch3TranslateBlocks {
+    _viewerLanguageCode: string;
+    _supportedLanguages: {text: string; value: string}[];
+    _randomLanguageCode: string;
+    _translateResult: string;
+    _lastLangTranslated: Input;
+    _lastTextTranslated: Input;
+
     constructor () {
         /**
          * Language code of the viewer, based on their locale.
@@ -161,7 +185,7 @@ class Scratch3TranslateBlocks {
      *   language code pairs.
      * @private
      */
-    _getSupportedLanguages (code) {
+    _getSupportedLanguages (code: string) {
         return languageNames.menuMap[code].map(entry => {
             const obj = {text: entry.name, value: entry.code};
             return obj;
@@ -219,7 +243,7 @@ class Scratch3TranslateBlocks {
      * @param  {object} arg A block argument.
      * @return {string} A language code.
      */
-    getLanguageCodeFromArg (arg) {
+    getLanguageCodeFromArg (arg: Input) {
         const languageArg = Cast.toString(arg).toLowerCase();
         // Check if the arg matches a language code in the menu.
         if (Object.prototype.hasOwnProperty.call(languageNames.menuMap, languageArg)) {
@@ -246,10 +270,10 @@ class Scratch3TranslateBlocks {
      * @param {object} args - the block arguments.
      * @return {Promise} - a promise that resolves after the response from the translate server.
      */
-    getTranslate (args) {
+    getTranslate (args: {WORDS: Input; LANGUAGE: Input}) {
         // If the text contains only digits 0-9 and nothing else, return it without
         // making a request.
-        if (/^\d+$/.test(args.WORDS)) return Promise.resolve(args.WORDS);
+        if (/^\d+$/.test(String(args.WORDS))) return Promise.resolve(args.WORDS);
 
         // Don't remake the request if we already have the value.
         if (this._lastTextTranslated === args.WORDS &&
@@ -268,7 +292,12 @@ class Scratch3TranslateBlocks {
         const translatePromise = fetchWithTimeout(urlBase, {}, serverTimeoutMs)
             .then(response => response.text())
             .then(responseText => {
-                const translated = JSON.parse(responseText).result;
+                const response: unknown = JSON.parse(responseText);
+                if (!response || typeof response !== 'object' || !('result' in response) ||
+                    typeof response.result !== 'string') {
+                    throw new TypeError('Invalid translation response');
+                }
+                const translated = response.result;
                 tempThis._translateResult = translated;
                 // Cache what we just translated so we don't keep making the
                 // same call over and over.
@@ -276,11 +305,11 @@ class Scratch3TranslateBlocks {
                 tempThis._lastLangTranslated = args.LANGUAGE;
                 return translated;
             })
-            .catch(err => {
+            .catch((err: unknown) => {
                 log.warn(`error fetching translate result! ${err}`);
                 return args.WORDS;
             });
         return translatePromise;
     }
 }
-module.exports = Scratch3TranslateBlocks;
+export = Scratch3TranslateBlocks;
