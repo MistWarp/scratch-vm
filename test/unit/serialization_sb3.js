@@ -591,3 +591,14 @@ test('empty boolean operands stay empty', async () => {
     assert.deepEqual(sprite.blocks.getBlock('and').inputs, {});
     assert.deepEqual(Object.values(saved).find(block => block.opcode === 'operator_and').inputs, {});
 });
+
+test('numeric input references retain inline primitive data', () => {
+    const [blocks] = sb3.serializeBlocks({
+        parent: {
+            opcode: 'looks_say', inputs: {MESSAGE: {block: 42, shadow: 42}}, fields: {},
+            next: null, parent: null, topLevel: true, shadow: false
+        },
+        42: {opcode: 'text', fields: {TEXT: {value: 'kept'}}, inputs: {}, shadow: true}
+    });
+    assert.deepStrictEqual(blocks.parent.inputs.MESSAGE, [1, [10, 'kept']]);
+});

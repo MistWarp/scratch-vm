@@ -645,7 +645,7 @@ const compressInputTree = function (block: PackedBlock | Primitive, blocks: Pack
             const blockOrShadowID = currInput[i];
             // replace element of currInput directly
             // (modifying input block directly)
-            if (typeof blockOrShadowID !== 'string') continue;
+            if (typeof blockOrShadowID !== 'string' && typeof blockOrShadowID !== 'number') continue;
             const blockOrShadow = blocks[blockOrShadowID];
             if (Array.isArray(blockOrShadow)) {
                 currInput[i] = blockOrShadow;
