@@ -9,7 +9,8 @@ interface Block {
 interface Runtime {
     targets: {blocks: {_scripts: string[]; getBlock (id: string): Block}}[];
     emitMicListening (active: boolean): void;
-    on (event: typeof RuntimeEvents.PROJECT_STOP_ALL | typeof RuntimeEvents.PROJECT_START, callback: () => void): void;
+    on (event: typeof RuntimeEvents.PROJECT_STOP_ALL | typeof RuntimeEvents.PROJECT_START |
+        typeof RuntimeEvents.RUNTIME_DISPOSED, callback: () => void): void;
 }
 interface Matcher {
     Match_Threshold: number;
@@ -32,10 +33,6 @@ const isResult = (value: unknown): value is Result => {
     return first !== null && typeof first === 'object' && 'transcript' in first && typeof first.transcript === 'string' &&
         (!('isFinal' in value) || typeof value.isFinal === 'boolean') &&
         (!('stability' in value) || typeof value.stability === 'number');
-};
-const required = <T>(value: T | null | undefined): T => {
-    if (value == null) throw new TypeError('Missing speech recognition resource');
-    return value;
 };
 const legacyLanguage = (browser: Navigator & {userLanguage?: string}) => browser.userLanguage;
 import ArgumentType = require('../../extension-support/argument-type');
@@ -97,7 +94,7 @@ class Scratch3Speech2TextBlocks {
     _socket: WebSocket | null;
     _context: AudioContext | null;
     _sourceNode: MediaStreamAudioSourceNode | null;
-    _audioPromise: Promise<MediaStream> | null;
+    _session = 0;
     _micStream?: MediaStream;
     _dmp: Matcher;
 
@@ -195,14 +192,6 @@ class Scratch3Speech2TextBlocks {
         this._sourceNode = null;
 
         /**
-         * A Promise whose fulfillment handler receives a MediaStream object when the microphone has been obtained.
-         * @type {Promise}
-         * @private
-         */
-        this._audioPromise = null;
-
-
-        /**
          * Diff Match Patch is used to do some fuzzy matching of the transcription results
          * with what is in the hat blocks.
          */
@@ -210,16 +199,14 @@ class Scratch3Speech2TextBlocks {
         // Threshold for diff match patch to use: (0.0 = perfection, 1.0 = very loose).
         this._dmp.Match_Threshold = 0.3;
 
-        this._newSocketCallback = this._newSocketCallback.bind(this);
-        this._setupSocketCallback = this._setupSocketCallback.bind(this);
-        this._socketMessageCallback = this._socketMessageCallback.bind(this);
         this._processAudioCallback = this._processAudioCallback.bind(this);
         this._onTranscriptionFromServer = this._onTranscriptionFromServer.bind(this);
         this._resetListening = this._resetListening.bind(this);
         this._stopTranscription = this._stopTranscription.bind(this);
 
 
-        this.runtime.on(RuntimeEvents.PROJECT_STOP_ALL, this._resetListening.bind(this));
+        this.runtime.on(RuntimeEvents.PROJECT_STOP_ALL, this._resetListening);
+        this.runtime.on(RuntimeEvents.RUNTIME_DISPOSED, this._resetListening);
         this.runtime.on(RuntimeEvents.PROJECT_START, this._resetEdgeTriggerUtterance.bind(this));
 
     }
@@ -270,10 +257,15 @@ class Scratch3Speech2TextBlocks {
      * @private.
      */
     _resetListening () {
-        this.runtime.emitMicListening(false);
+        this._session++;
+        if (this._speechTimeoutId !== null) clearTimeout(this._speechTimeoutId);
+        if (this._speechFinalResponseTimeout !== null) clearTimeout(this._speechFinalResponseTimeout);
+        this._speechTimeoutId = null;
+        this._speechFinalResponseTimeout = null;
         this._stopListening();
         this._closeWebsocket();
         this._resolveSpeechPromises();
+        this.runtime.emitMicListening(false);
     }
 
     /**
@@ -290,9 +282,9 @@ class Scratch3Speech2TextBlocks {
      * @private
      */
     _closeWebsocket () {
-        if (this._socket && this._socket.readyState === this._socket.OPEN) {
-            this._socket.close();
-        }
+        const socket = this._socket;
+        this._socket = null;
+        if (socket && socket.readyState <= WebSocket.OPEN) socket.close();
     }
 
     /**
@@ -302,18 +294,21 @@ class Scratch3Speech2TextBlocks {
     _stopListening () {
         // Note that this can be called before any Listen And Wait block did setup,
         // so check that things exist before disconnecting them.
-        if (this._context) {
-            this._context.suspend.bind(this._context);
+        const stream = this._micStream;
+        this._micStream = undefined;
+        if (stream) {
+            for (const track of stream.getTracks()) track.stop();
         }
-        // This is called on green flag to reset things that may never have existed
-        // in the first place. Do a bunch of checks.
         if (this._scriptNode) {
             this._scriptNode.removeEventListener('audioprocess', this._processAudioCallback);
             this._scriptNode.disconnect();
+            this._scriptNode = null;
         }
-        if (this._sourceNode) {
-            this._sourceNode.disconnect();
-        }
+        this._sourceNode?.disconnect();
+        this._sourceNode = null;
+        const context = this._context;
+        this._context = null;
+        if (context) context.close().catch(() => log.warn('Could not close speech audio context'));
     }
 
     /**
@@ -335,12 +330,15 @@ class Scratch3Speech2TextBlocks {
      * @private
      */
     _stopTranscription () {
-        this._stopListening();
-        if (this._socket && this._socket.readyState === this._socket.OPEN) {
-            this._socket.send('stopTranscription');
+        this._speechTimeoutId = null;
+        const socket = this._socket;
+        if (!socket || socket.readyState !== WebSocket.OPEN || !this._sourceNode) {
+            this._resetListening();
+            return;
         }
-        // Give it a couple seconds to response before giving up and assuming nothing else will come back.
+        this._stopListening();
         this._speechFinalResponseTimeout = setTimeout(this._resetListening, finalResponseTimeoutDurationMs);
+        socket.send('stopTranscription');
     }
 
     /**
@@ -362,27 +360,9 @@ class Scratch3Speech2TextBlocks {
         // If the result from the speech api isn't very stable and we only had a fuzzy match, we don't want to use it.
         const shouldKeepFuzzyMatch = fuzzyMatchIndex !== -1 && (result.stability ?? 0) > stabilityThreshold;
 
-        // TODO: This is for debugging. Remove when this function is finalized.
-        if (shouldKeepFuzzyMatch) {
-            log.info(`Fuzzy match with high stability.`);
-            log.info(`match index is  ${fuzzyMatchIndex}`);
-            const phrases = this._phraseList.join(' ');
-            const matchPhrase = phrases.substring(fuzzyMatchIndex, fuzzyMatchIndex + normalizedTranscript.length);
-            log.info(`fuzzy match: ${matchPhrase} in ${normalizedTranscript}`);
-        }
-
         // If the result is in the phraseList (i.e. it matches one of the 'When I Hear' blocks), we keep it.
         // This might be aggressive... but so far seems to be a good thing.
         const shouldKeepPhraseListMatch = this._phraseList.includes(normalizedTranscript);
-        // TODO: This is just for debugging. Remove when this function is finalized.
-        if (shouldKeepPhraseListMatch) {
-            log.info(`phrase list ${this._phraseList} includes ${normalizedTranscript}`);
-        }
-        // TODO: This is for debugging. Remove when this function is finalized.
-        if (result.isFinal) {
-            log.info(`result is final`);
-        }
-
         if (!result.isFinal && !shouldKeepPhraseListMatch && !shouldKeepFuzzyMatch) {
             return false;
         }
@@ -431,7 +411,6 @@ class Scratch3Speech2TextBlocks {
      * @private
      */
     _processTranscriptionResult (result: Result) {
-        log.info(`Got result: ${JSON.stringify(result)}`);
         const transcriptionResult = this._normalizeText(result.alternatives[0].transcript);
 
         // Waiting for an exact match is not satisfying.  It makes it hard to catch
@@ -446,21 +425,10 @@ class Scratch3Speech2TextBlocks {
         }
 
         this._currentUtterance = transcriptionResult;
-        log.info(`Keeing result: ${this._currentUtterance}`);
         this._utteranceForEdgeTrigger = transcriptionResult;
 
         // We're done listening so resolove all the promises and reset everying so we're ready for next time.
         this._resetListening();
-
-        // We got results so clear out the timeouts.
-        if (this._speechTimeoutId) {
-            clearTimeout(this._speechTimeoutId);
-            this._speechTimeoutId = null;
-        }
-        if (this._speechFinalResponseTimeout) {
-            clearTimeout(this._speechFinalResponseTimeout);
-            this._speechFinalResponseTimeout = null;
-        }
     }
 
     /**
@@ -474,9 +442,7 @@ class Scratch3Speech2TextBlocks {
         try {
             const parsed: unknown = JSON.parse(e.data);
             result = parsed;
-        } catch (ex) {
-            log.error(`Problem parsing json. continuing: ${ex}`);
-            // TODO: Question - Should we kill listening and continue?
+        } catch {
             return;
         }
         if (isResult(result)) this._processTranscriptionResult(result);
@@ -502,139 +468,60 @@ class Scratch3Speech2TextBlocks {
      * @private
      */
     _startListening () {
+        const session = ++this._session;
         this.runtime.emitMicListening(true);
-        this._initListening();
-        // Force the block to timeout if we don't get any results back/the user didn't say anything.
+        if (session !== this._session) return;
         this._speechTimeoutId = setTimeout(this._stopTranscription, listenAndWaitBlockTimeoutMs);
+        this._initListening(session).catch(() => {
+            if (session === this._session) this._resetListening();
+        });
     }
 
-    /**
-     * Resume listening for audio and re-open the socket to send data.
-     * @private
-     */
-    _resumeListening () {
-        required(this._context).resume.bind(this._context);
-        this._newWebsocket();
-    }
-
-    /**
-     * Does all setup to get microphone data and initializes the web socket.
-     * that data to the speech server.
-     * @private
-     */
-    _initListening () {
-        this._initializeMicrophone();
-        this._initScriptNode();
-        this._newWebsocket();
-    }
-
-    /**
-     * Initialize the audio context and connect the microphone.
-     * @private
-     */
-    _initializeMicrophone () {
-        // Don't make a new context if we already made one.
-        if (!this._context) {
-            // Safari still needs a webkit prefix for audio context
-            const browser: typeof window & {webkitAudioContext?: typeof AudioContext} = window;
-            this._context = new (browser.AudioContext || browser.webkitAudioContext)();
+    async _initListening (session: number) {
+        const browser: typeof window & {webkitAudioContext?: typeof AudioContext} = window;
+        const context = new (browser.AudioContext || browser.webkitAudioContext)();
+        this._context = context;
+        const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+        if (session !== this._session) {
+            for (const track of stream.getTracks()) track.stop();
+            return;
         }
-        // In safari we have to call getUserMedia every time we want to listen. Other browsers allow
-        // you to reuse the mediaStream.  See #1202 for more context.
-        this._audioPromise = navigator.mediaDevices.getUserMedia({
-            audio: true
-        });
-
-        this._audioPromise.then().catch((e: unknown) => {
-            log.error(`Problem connecting to microphone:  ${e}`);
-        });
-    }
-
-    /**
-     * Sets up the script processor and the web socket.
-     * @private
-     *
-     */
-    _initScriptNode () {
-        // Create a node that sends raw bytes across the websocket
-        this._scriptNode = required(this._context).createScriptProcessor(4096, 1, 1);
-    }
-
-    /**
-     * Callback called when it is time to setup the new web socket.
-     * @param {Function} resolve - function to call when the web socket opens succesfully.
-     * @param {Function} reject - function to call if opening the web socket fails.
-     */
-    _newSocketCallback (resolve: (event: Event) => void, reject: (error: unknown) => void) {
-        this._socket = new WebSocket(serverURL);
-        this._socket.addEventListener('open', resolve);
-        this._socket.addEventListener('error', reject);
-    }
-
-    /**
-     * Callback called once we've initially established the web socket is open and working.
-     * Sets up the callback for subsequent messages (i.e. transcription results)  and
-     * connects to the script node to get data.
-     * @private
-     */
-    _socketMessageCallback () {
-        required(this._socket).addEventListener('message', this._onTranscriptionFromServer);
-        this._startByteStream();
-    }
-
-    /**
-     * Sets up callback for when socket and audio are initialized.
-     * @private
-     */
-    _newWebsocket () {
-        const websocketPromise = new Promise<Event>(this._newSocketCallback);
-        Promise.all([this._audioPromise, websocketPromise]).then(
-            this._setupSocketCallback)
-            .catch((e: unknown) => {
-                log.error(`Problem with setup:  ${e}`);
-            });
-    }
-
-    /**
-     * Callback to handle initial setting up of a socket.
-     * Currently we send a setup message (only contains sample rate) but might
-     * be useful to send more data so we can do quota stuff.
-     * @param {Array} values The
-     */
-    _setupSocketCallback (values: [MediaStream | null, Event]) {
-        this._micStream = required(values[0]);
-        if (!(values[1].target instanceof WebSocket)) throw new TypeError('Missing socket');
-        this._socket = values[1].target;
-
-        this._socket.addEventListener('error', e => {
-            log.error(`Error from web socket: ${e}`);
-        });
-
-        // Send the initial configuration message. When the server acknowledges
-        // it, start streaming the audio bytes to the server and listening for
-        // transcriptions.
-        this._socket.addEventListener('message', this._socketMessageCallback, {once: true});
-        const langCode = this._getViewerLanguageCode();
-        this._socket.send(JSON.stringify(
-            {
-                sampleRate: required(this._context).sampleRate,
-                phrases: this._phraseList,
-                locale: langCode
+        this._micStream = stream;
+        const processor = context.createScriptProcessor(4096, 1, 1);
+        this._scriptNode = processor;
+        const socket = new WebSocket(serverURL);
+        this._socket = socket;
+        const abort = () => {
+            if (socket === this._socket) this._resetListening();
+        };
+        socket.addEventListener('error', abort);
+        socket.addEventListener('close', abort);
+        socket.addEventListener('open', () => {
+            if (session !== this._session) return;
+            try {
+                socket.send(JSON.stringify({
+                    sampleRate: context.sampleRate,
+                    phrases: this._phraseList,
+                    locale: this._getViewerLanguageCode()
+                }));
+            } catch {
+                abort();
             }
-        ));
-    }
-
-    /**
-     * Do setup so we can start streaming mic data.
-     * @private
-     */
-    _startByteStream () {
-        // Hook up the scriptNode to the mic
-        this._sourceNode = required(this._context).createMediaStreamSource(required(this._micStream));
-        const processor = required(this._scriptNode);
-        this._sourceNode.connect(processor);
-        processor.addEventListener('audioprocess', this._processAudioCallback);
-        processor.connect(required(this._context).destination);
+        }, {once: true});
+        socket.addEventListener('message', () => {
+            if (session !== this._session || this._micStream !== stream) return;
+            socket.addEventListener('message', (event: MessageEvent<unknown>) => {
+                if (session === this._session) this._onTranscriptionFromServer(event);
+            });
+            try {
+                this._sourceNode = context.createMediaStreamSource(stream);
+                this._sourceNode.connect(processor);
+                processor.addEventListener('audioprocess', this._processAudioCallback);
+                processor.connect(context.destination);
+            } catch {
+                abort();
+            }
+        }, {once: true});
     }
 
     /**
@@ -644,13 +531,8 @@ class Scratch3Speech2TextBlocks {
      * @private
      */
     _processAudioCallback (e: AudioProcessingEvent) {
-        const socket = required(this._socket);
-        if (socket.readyState === WebSocket.CLOSED ||
-        socket.readyState === WebSocket.CLOSING) {
-            log.error(`Not sending data because not in ready state. State: ${socket.readyState}`);
-            // TODO: should we stop trying and reset state so it might work next time?
-            return;
-        }
+        const socket = this._socket;
+        if (!this._scriptNode || e.currentTarget !== this._scriptNode || socket?.readyState !== WebSocket.OPEN) return;
         const MAX_INT = Math.pow(2, 16 - 1) - 1;
         const floatSamples = e.inputBuffer.getChannelData(0);
         // The samples are floats in range [-1, 1]. Convert to 16-bit signed
