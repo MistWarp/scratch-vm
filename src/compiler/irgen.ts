@@ -45,7 +45,7 @@ interface Blocks extends Lookup {
     runtime: {flyoutBlocks: Lookup};
     _cache: {compiledProcedures: Record<string, Script>};
     getProcedureDefinition (name: string): string | null;
-    getProcedureParamNamesIdsAndDefaults (name: string): [string[], string[], (string | number | boolean)[]] | null;
+    getProcedureParamNamesIdsAndDefaults (name: string): [string[], string[], unknown[]] | null;
     populateProcedureCache (): void;
 }
 interface Category {
@@ -241,10 +241,10 @@ class ScriptTreeGenerator {
         return blockInfo;
     }
 
-    createConstantInput (value: string | number | boolean | null, preserveStrings: Preserve = false): Input {
+    createConstantInput (value: unknown, preserveStrings: Preserve = false): Input {
         if (value === null) throw new Error('IR: Constant cannot have a null value.');
 
-        const constant = value + '';
+        const constant = String(value);
         const numConstant = +constant;
         const preserve = () => preserveStrings && this.namesOfCostumesAndSounds.has(constant) && !(
             typeof preserveStrings === 'string' &&

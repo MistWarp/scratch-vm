@@ -56,7 +56,7 @@ interface Mutation extends ReturnType<typeof mutationAdapter> {
 type Field = {id?: string | null; name: string; value: string; variableType?: string};
 type Block = Blocks.Data;
 type Result = ReturnType<typeof compile>;
-type ParametersList = [string[], string[], (string | number | boolean)[]];
+type ParametersList = [string[], string[], unknown[]];
 type Cache = {
     compiledScripts: Record<string, {success: true; value: Result} | {success: false; value: unknown}>;
     compiledProcedures: Record<string, InstanceType<typeof ir.IntermediateScript>>;
@@ -104,19 +104,12 @@ const hasFrameField = <K extends keyof FrameData>(change: Partial<FrameData>, ke
     change is Partial<FrameData> & Pick<FrameData, K> => Object.prototype.hasOwnProperty.call(change, key);
 const parseArray = (text: string | undefined): unknown[] => {
     const values: unknown = JSON.parse(String(text));
-    if (!isArray(values)) throw new TypeError('Invalid procedure arguments');
-    return values;
+    if (isArray(values)) return values;
+    return typeof values === 'string' ? values.split('') : [];
 };
 const parseStrings = (text: string | undefined) => {
     const values = parseArray(text);
-    if (!values.every(value => typeof value === 'string')) throw new TypeError('Invalid procedure argument names');
-    return values;
-};
-const parseDefaults = (text: string | undefined) => {
-    const values = parseArray(text);
-    if (!values.every(value => typeof value === 'string' || typeof value === 'number' ||
-        typeof value === 'boolean')) throw new TypeError('Invalid procedure defaults');
-    return values;
+    return values.every(value => typeof value === 'string') ? values : values.map(String);
 };
 
 /**
@@ -497,7 +490,7 @@ class Blocks {
                 // tw: make sure that populateProcedureCache is kept up to date with this method
                 const names = parseStrings(required(block.mutation).argumentnames);
                 const ids = parseStrings(required(block.mutation).argumentids);
-                const defaults = parseDefaults(required(block.mutation).argumentdefaults);
+                const defaults = parseArray(required(block.mutation).argumentdefaults);
 
                 this._cache.procedureParamNames[name] = [names, ids, defaults];
                 return this._cache.procedureParamNames[name];
@@ -531,7 +524,7 @@ class Blocks {
                 if (!this._cache.procedureParamNames[name]) {
                     const names = parseStrings(required(block.mutation).argumentnames);
                     const ids = parseStrings(required(block.mutation).argumentids);
-                    const defaults = parseDefaults(required(block.mutation).argumentdefaults);
+                    const defaults = parseArray(required(block.mutation).argumentdefaults);
                     this._cache.procedureParamNames[name] = [names, ids, defaults];
                 }
                 continue;

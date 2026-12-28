@@ -14,7 +14,7 @@ interface Util {
         getAllparams (): Record<string, unknown> | null;
         peekStackFrame (): {params: Record<string, unknown> | null; waitingReporter: boolean} | null;
     };
-    getProcedureParamNamesIdsAndDefaults (code: string): [string[], string[], Input[]] | null;
+    getProcedureParamNamesIdsAndDefaults (code: string): [string[], string[], unknown[]] | null;
     initParams (): void;
     pushParam (name: string, value: unknown): void;
     getParam (name: string): unknown;
