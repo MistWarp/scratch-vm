@@ -19,6 +19,7 @@ interface Runtime {
     } | null;
     renderer?: {
         createSVGSkin (svg: string, center?: Center): number;
+        createSVGSkinForLater? (svg: string, center?: Center): number;
         createBitmapSkin (data: Bitmap, resolution?: number, center?: Center): number;
         getSkinSize (id: number): number[];
         getSkinRotationCenter (id: number): Center;
@@ -43,7 +44,8 @@ const {loadSvgString, serializeSvgToString} = require('@turbowarp/scratch-svg-re
 import costumeIO = require('../serialization/tw-costume-import-export');
 const {parseVectorMetadata} = costumeIO;
 
-const loadVector_ = function (costume: Costume, runtime: Runtime, rotationCenter?: Center, optVersion?: number | null) {
+const loadVector_ = function (costume: Costume, runtime: Runtime, rotationCenter?: Center, optVersion?: number | null,
+    later?: boolean) {
     return new Promise<Costume>(resolve => {
         if (!costume.asset) throw new TypeError('Missing SVG asset');
         let svgString = costume.asset.decodeText();
@@ -77,7 +79,10 @@ const loadVector_ = function (costume: Costume, runtime: Runtime, rotationCenter
 
         // createSVGSkin does the right thing if rotationCenter isn't provided, so it's okay if it's
         // undefined here
-        costume.skinId = required(runtime.renderer).createSVGSkin(svgString, rotationCenter);
+        const renderer = required(runtime.renderer);
+        costume.skinId = later && renderer.createSVGSkinForLater ?
+            renderer.createSVGSkinForLater(svgString, rotationCenter) :
+            renderer.createSVGSkin(svgString, rotationCenter);
         costume.size = required(runtime.renderer).getSkinSize(costume.skinId);
         // Now we should have a rotationCenter even if we didn't before
         if (!rotationCenter) {
@@ -445,7 +450,8 @@ const handleCostumeLoadError = function (costume: Costume, runtime: Runtime, ass
  * @param {ProjectAssetLoad} [assetLoad] - project-scoped image decode cache
  * @returns {?Promise} - a promise which will resolve after skinId is set, or null on error.
  */
-const loadCostumeFromAsset = function (costume: Costume, runtime: Runtime, optVersion?: number | null, assetLoad?: Cache) {
+const loadCostumeFromAsset = function (costume: Costume, runtime: Runtime, optVersion?: number | null, assetLoad?: Cache,
+    later?: boolean) {
     if (!costume.asset) throw new TypeError('Missing costume asset');
     costume.assetId = costume.asset.assetId;
     const renderer = runtime.renderer;
@@ -462,7 +468,7 @@ const loadCostumeFromAsset = function (costume: Costume, runtime: Runtime, optVe
         rotationCenter = [costume.rotationCenterX, costume.rotationCenterY];
     }
     if (costume.asset.assetType.runtimeFormat === AssetType.ImageVector.runtimeFormat) {
-        return loadVector_(costume, runtime, rotationCenter, optVersion)
+        return loadVector_(costume, runtime, rotationCenter, optVersion, later)
             .catch((error: unknown) => {
                 log.warn(`Error loading vector image: ${error}`);
                 return handleCostumeLoadError(costume, runtime, assetLoad);
@@ -494,7 +500,7 @@ const loadCostumeFromAsset = function (costume: Costume, runtime: Runtime, optVe
  * @returns {?Promise} - a promise which will resolve after skinId is set, or null on error.
  */
 const loadCostume = function (md5ext: string, costume: Costume, runtime: Runtime, optVersion?: number | null,
-    assetPromise?: Promise<Asset | null> | null, assetLoad?: Cache) {
+    assetPromise?: Promise<Asset | null> | null, assetLoad?: Cache, later?: boolean) {
     const idParts = StringUtil.splitFirst(md5ext, '.');
     const md5 = idParts[0];
     const ext = required(idParts[1]).toLowerCase();
@@ -502,7 +508,7 @@ const loadCostume = function (md5ext: string, costume: Costume, runtime: Runtime
 
     if (costume.asset) {
         // Costume comes with asset. It could be coming from image upload, drag and drop, or file
-        return loadCostumeFromAsset(costume, runtime, optVersion, assetLoad);
+        return loadCostumeFromAsset(costume, runtime, optVersion, assetLoad, later);
     }
 
     // Need to load the costume from storage. The server should have a reference to this md5.
@@ -541,7 +547,7 @@ const loadCostume = function (md5ext: string, costume: Costume, runtime: Runtime
             if (assetArray[1]) {
                 costume.textLayerAsset = assetArray[1];
             }
-            return loadCostumeFromAsset(costume, runtime, optVersion, assetLoad);
+            return loadCostumeFromAsset(costume, runtime, optVersion, assetLoad, later);
         })
         .catch((error: unknown) => {
             // Handle case where storage.load rejects with errors

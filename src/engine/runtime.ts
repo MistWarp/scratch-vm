@@ -129,6 +129,8 @@ type Renderer = NonNullable<Target.Runtime['renderer']> & NonNullable<Constructo
         setUseHighQualityRender (enabled: boolean): void;
         setCustomFonts? (fonts: Dict<string>): void | Promise<void>;
         setPrivateSkinAccess? (enabled: boolean): void;
+        readonly waitingSkinCount?: number;
+        loadWaitingSkins? (): void;
         offscreenTouching: boolean; useHighQualityRender: boolean;
     };
 type StorageServices = NonNullable<Parameters<typeof SB3.serialize>[0]['storage']> &
@@ -300,6 +302,7 @@ class Runtime extends EventEmitter {
     declare static readonly COMPILER_OPTIONS_CHANGED: typeof RuntimeEvents.COMPILER_OPTIONS_CHANGED;
     declare static readonly FRAMERATE_CHANGED: typeof RuntimeEvents.FRAMERATE_CHANGED;
     declare static readonly INTERPOLATION_CHANGED: typeof RuntimeEvents.INTERPOLATION_CHANGED;
+    declare static readonly WAITING_FOR_COSTUMES: typeof RuntimeEvents.WAITING_FOR_COSTUMES;
     declare static readonly STAGE_SIZE_CHANGED: typeof RuntimeEvents.STAGE_SIZE_CHANGED;
     declare static readonly COMPILE_ERROR: typeof RuntimeEvents.COMPILE_ERROR;
     declare static readonly BEFORE_EXECUTE: typeof RuntimeEvents.BEFORE_EXECUTE;
@@ -382,6 +385,9 @@ class Runtime extends EventEmitter {
     getNumberOfCloudVariables;
     hasCloudData;
     interpolationEnabled;
+    loadsOtherCostumesLater;
+    waitingForCostumes;
+    _greenFlagWaitsForCostumes;
     isPackaged;
     nameFlowStale;
     platform;
@@ -781,6 +787,12 @@ class Runtime extends EventEmitter {
         this.breakpointsRevision = 0;
 
         this.interpolationEnabled = false;
+
+        this.loadsOtherCostumesLater = false;
+
+        this.waitingForCostumes = false;
+
+        this._greenFlagWaitsForCostumes = false;
 
         this.extendableOperators = true;
 
@@ -2253,6 +2265,7 @@ class Runtime extends EventEmitter {
         this.emit(Runtime.PROJECT_START);
         this.updateCurrentMSecs();
         this.ioDevices.clock.resetProjectTimer();
+        this._greenFlagWaitsForCostumes = Boolean(this.renderer?.waitingSkinCount);
         this.targets.forEach(target => target.clearEdgeActivatedValues());
         // Inform all targets of the green flag.
         for (let i = 0; i < this.targets.length; i++) {
@@ -2267,6 +2280,7 @@ class Runtime extends EventEmitter {
     stopAll () {
         // Emit stop event to allow blocks to clean up any state.
         this.emit(Runtime.PROJECT_STOP_ALL);
+        this._greenFlagWaitsForCostumes = false;
         this._loggedScriptErrors.clear();
 
         // Dispose all clones.
@@ -2438,7 +2452,7 @@ class Runtime extends EventEmitter {
         }
 
         // Find all edge-activated hats, and add them to threads to be evaluated.
-        if (!this._paused) {
+        if (!this._paused && !this.renderer?.waitingSkinCount) {
             for (const hatType in this._hats) {
                 if (!Object.prototype.hasOwnProperty.call(this._hats, hatType)) continue;
                 const hat = this._hats[hatType];
@@ -2457,7 +2471,7 @@ class Runtime extends EventEmitter {
         }
         if (this._pausedThreads !== null) ThreadPause.keepThreadsHeld(this._pausedThreads, this.threads);
         this.emit(Runtime.BEFORE_EXECUTE);
-        const doneThreads = this.sequencer.stepThreads();
+        const doneThreads = this._scriptsWaitForCostumes() ? [] : this.sequencer.stepThreads();
         if (this.profiler !== null) {
             this.profiler.stop();
         }
@@ -2597,6 +2611,26 @@ class Runtime extends EventEmitter {
         this.interpolationEnabled = interpolationEnabled;
         this.frameLoop.setInterpolation(this.interpolationEnabled);
         this.emit(Runtime.INTERPOLATION_CHANGED, interpolationEnabled);
+    }
+
+    setLoadsOtherCostumesLater (loadsOtherCostumesLater: boolean) {
+        this.loadsOtherCostumesLater = loadsOtherCostumesLater;
+    }
+
+    _scriptsWaitForCostumes () {
+        const waiting = Boolean(this.renderer?.waitingSkinCount) &&
+            (this._greenFlagWaitsForCostumes || this.threads.some(thread => !thread.updateMonitor));
+        if (waiting) this.renderer?.loadWaitingSkins?.();
+        if (waiting !== this.waitingForCostumes) {
+            this.waitingForCostumes = waiting;
+            this.emit(Runtime.WAITING_FOR_COSTUMES, waiting);
+        }
+        if (this._greenFlagWaitsForCostumes && !waiting) {
+            this._greenFlagWaitsForCostumes = false;
+            this.updateCurrentMSecs();
+            this.ioDevices.clock.resetProjectTimer();
+        }
+        return waiting;
     }
 
     setExtendableOperators (extendableOperators: boolean) {

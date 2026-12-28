@@ -66,6 +66,8 @@ const RuntimeEvents = {
      */
     INTERPOLATION_CHANGED: 'INTERPOLATION_CHANGED',
 
+    WAITING_FOR_COSTUMES: 'WAITING_FOR_COSTUMES',
+
     /**
      * Event name for stage size changing.
      * @const {string}
