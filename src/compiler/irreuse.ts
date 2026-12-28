@@ -1,11 +1,40 @@
-// @ts-check
-
-const {StackOpcode, InputOpcode} = require('./enums.js');
-const {IntermediateStackBlock, IntermediateInput, IntermediateStack} = require('./intermediate');
+import enums = require('./enums.js');
+import ir = require('./intermediate');
+const {StackOpcode, InputOpcode} = enums;
+const {IntermediateStackBlock, IntermediateInput, IntermediateStack} = ir;
+type Block = InstanceType<typeof ir.IntermediateStackBlock>;
+type Input = InstanceType<typeof ir.IntermediateInput>;
+type Stack = InstanceType<typeof ir.IntermediateStack>;
+type Script = InstanceType<typeof ir.IntermediateScript>;
+type Value = NonNullable<Input['reuse']>;
+type Variable = NonNullable<Value['variable']>;
+type Id = Variable['id'];
+type Table = Map<string, Value>;
+interface Tables {
+    variables: Table;
+    arguments: Table;
+}
+interface State extends Tables {dead: boolean}
+interface Summary {all: boolean; ids: Set<Id>}
+interface Loop extends Tables {block: Block; summary: Summary}
+interface Context {block: Block | null; pure: boolean}
+interface Site {block: Block; loop: Loop | null}
+interface Use {node: Input; value: Value}
+interface Store {block: Block; value: Value}
+declare function require (path: './jsgen'): {PROMOTION_SAFE_INPUT: ReadonlySet<Input['opcode']>};
 const JSGenerator = require('./jsgen');
+const isArray: (value: unknown) => value is unknown[] = Array.isArray;
+const required = <T>(value: T | undefined): T => {
+    if (value === undefined) throw new TypeError('Missing compiler operand');
+    return value;
+};
+const reporter = (value: Input['inputs'][string]): Input => {
+    if (!(value instanceof IntermediateInput)) throw new TypeError('Expected compiler input');
+    return value;
+};
 
 const RAW = 'raw';
-const REUSABLE_CASTS = new Set([
+const REUSABLE_CASTS = new Set<Input['opcode']>([
     InputOpcode.CAST_NUMBER,
     InputOpcode.CAST_NUMBER_OR_NAN,
     InputOpcode.CAST_NUMBER_INDEX,
@@ -16,16 +45,16 @@ const KINDS = [RAW, ...REUSABLE_CASTS];
 const SCOPES = ['target', 'stage'];
 const MAX_OPAQUE_DEPTH = 4;
 
-const LOOPS = new Set([StackOpcode.CONTROL_REPEAT, StackOpcode.CONTROL_WHILE, StackOpcode.CONTROL_FOR]);
-const LIST_WRITES = new Set([
+const LOOPS = new Set<Block['opcode']>([StackOpcode.CONTROL_REPEAT, StackOpcode.CONTROL_WHILE, StackOpcode.CONTROL_FOR]);
+const LIST_WRITES = new Set<Block['opcode']>([
     StackOpcode.LIST_ADD,
     StackOpcode.LIST_INSERT,
     StackOpcode.LIST_REPLACE,
     StackOpcode.LIST_DELETE,
     StackOpcode.LIST_DELETE_ALL
 ]);
-const LIST_ITEM_WRITES = new Set([StackOpcode.LIST_ADD, StackOpcode.LIST_INSERT, StackOpcode.LIST_REPLACE]);
-const TRANSPARENT = new Set([
+const LIST_ITEM_WRITES = new Set<Block['opcode']>([StackOpcode.LIST_ADD, StackOpcode.LIST_INSERT, StackOpcode.LIST_REPLACE]);
+const TRANSPARENT = new Set<Block['opcode']>([
     StackOpcode.NOP,
     StackOpcode.MOTION_X_SET,
     StackOpcode.MOTION_Y_SET,
@@ -60,7 +89,7 @@ const TRANSPARENT = new Set([
     StackOpcode.PEN_SIZE_CHANGE,
     StackOpcode.PEN_DRAW_TRIANGLE
 ]);
-const HANDLED = new Set([
+const HANDLED = new Set<Block['opcode']>([
     ...TRANSPARENT,
     ...LOOPS,
     ...LIST_WRITES,
@@ -71,39 +100,39 @@ const HANDLED = new Set([
     StackOpcode.PROCEDURE_RETURN
 ]);
 
-const KILLS_EVERYTHING = {all: true, ids: new Set()};
+const KILLS_EVERYTHING = {all: true, ids: new Set<Id>()};
 const OPAQUE = {block: null, pure: false};
 const EVERY_ITERATION = {block: null, pure: true};
 
-const isTracked = variable => variable.type === '' && !variable.isCloud;
+const isTracked = (variable: Variable) => variable.type === '' && !variable.isCloud;
 
-const variableKey = (variable, kind) => `${variable.scope}:${kind}:${variable.id}`;
+const variableKey = (variable: Variable, kind: Value['kind']) => `${variable.scope}:${kind}:${variable.id}`;
 
-const isPlainObject = value => typeof value === 'object' && value !== null &&
-    Object.getPrototypeOf(value) === Object.prototype;
+const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null &&
+    Reflect.getPrototypeOf(value) === Object.prototype;
 
-const find = value => {
+const find = (value: Value) => {
     while (value.parent) value = value.parent;
     return value;
 };
 
-const union = (a, b) => {
+const union = (a: Value, b: Value) => {
     const rootA = find(a);
     const rootB = find(b);
     if (rootA !== rootB) rootB.parent = rootA;
     return rootA;
 };
 
-const emptyState = () => ({variables: new Map(), arguments: new Map(), dead: false});
+const emptyState = (): State => ({variables: new Map<string, Value>(), arguments: new Map<string, Value>(), dead: false});
 
-const cloneState = state => ({
+const cloneState = (state: State): State => ({
     variables: new Map(state.variables),
     arguments: new Map(state.arguments),
     dead: state.dead
 });
 
-const joinValues = (a, b) => {
-    const joined = new Map();
+const joinValues = (a: Table, b: Table) => {
+    const joined = new Map<string, Value>();
     for (const [key, value] of a) {
         const other = b.get(key);
         if (other) joined.set(key, union(value, other));
@@ -111,7 +140,7 @@ const joinValues = (a, b) => {
     return joined;
 };
 
-const joinStates = (a, b) => {
+const joinStates = (a: State, b: State) => {
     if (a.dead) return b;
     if (b.dead) return a;
     return {
@@ -121,16 +150,16 @@ const joinStates = (a, b) => {
     };
 };
 
-const isPure = value => {
+const isPure = (value: unknown): boolean => {
     if (value instanceof IntermediateInput) {
         if (!JSGenerator.PROMOTION_SAFE_INPUT.has(value.opcode) || value.yields) return false;
         return Object.values(value.inputs).every(isPure);
     }
-    if (Array.isArray(value)) return value.every(isPure);
+    if (isArray(value)) return value.every(isPure);
     return !(value instanceof IntermediateStack || value instanceof IntermediateStackBlock);
 };
 
-const ownInputs = block => {
+const ownInputs = (block: Block) => {
     const node = block.inputs;
     switch (block.opcode) {
     case StackOpcode.CONTROL_IF_ELSE:
@@ -146,7 +175,19 @@ const ownInputs = block => {
 };
 
 class ValueReuse {
-    constructor (script) {
+    script: Script;
+    state: State;
+    loops: Loop[];
+    values: Value[];
+    uses: Use[];
+    bindings: (Use & Store)[];
+    stores: Store[];
+    seen: Set<Input | Block>;
+    shared: boolean;
+    opaque: WeakMap<Block, boolean>;
+    summaries: WeakMap<Stack, Summary>;
+
+    constructor (script: Script) {
         this.script = script;
         this.state = emptyState();
         this.loops = [];
@@ -154,18 +195,18 @@ class ValueReuse {
         this.uses = [];
         this.bindings = [];
         this.stores = [];
-        this.seen = new Set();
+        this.seen = new Set<Block | Input>();
         this.shared = false;
-        this.opaque = new WeakMap();
-        this.summaries = new WeakMap();
+        this.opaque = new WeakMap<Block, boolean>();
+        this.summaries = new WeakMap<Stack, Summary>();
     }
 
-    mark (node) {
+    mark (node: Block | Input) {
         if (this.seen.has(node)) this.shared = true;
         this.seen.add(node);
     }
 
-    isOpaque (block) {
+    isOpaque (block: Block) {
         let opaque = this.opaque.get(block);
         if (typeof opaque === 'undefined') {
             opaque = !HANDLED.has(block.opcode) ||
@@ -176,18 +217,18 @@ class ValueReuse {
         return opaque;
     }
 
-    callYieldsFirst (block) {
+    callYieldsFirst (block: Block) {
         return !this.script.isWarp && block.inputs.code === this.script.procedureCode;
     }
 
-    loopYields (block) {
+    loopYields (block: Block) {
         return !this.script.isWarp || this.script.warpTimer || block.inputs.warpTimer || block.yields;
     }
 
-    summarize (stack) {
+    summarize (stack: Stack): Summary {
         let summary = this.summaries.get(stack);
         if (!summary) {
-            summary = {all: false, ids: new Set()};
+            summary = {all: false, ids: new Set<Id>()};
             for (const block of stack.blocks) {
                 this.addKills(block, summary);
                 if (summary.all) break;
@@ -197,41 +238,41 @@ class ValueReuse {
         return summary;
     }
 
-    mergeKills (summary, other) {
+    mergeKills (summary: Summary, other: Summary) {
         if (other.all) summary.all = true;
         for (const id of other.ids) summary.ids.add(id);
     }
 
-    addKills (block, summary) {
+    addKills (block: Block, summary: Summary) {
         if (this.isOpaque(block)) {
             summary.all = true;
             return;
         }
         const node = block.inputs;
         if (block.opcode === StackOpcode.VAR_SET) {
-            summary.ids.add(node.variable.id);
+            summary.ids.add(required(node.variable).id);
         } else if (LIST_WRITES.has(block.opcode)) {
-            summary.ids.add(node.list.id);
+            summary.ids.add(required(node.list).id);
         } else if (block.opcode === StackOpcode.PROCEDURE_CALL) {
             summary.all = true;
         } else if (block.opcode === StackOpcode.CONTROL_IF_ELSE) {
-            this.mergeKills(summary, this.summarize(node.whenTrue));
-            this.mergeKills(summary, this.summarize(node.whenFalse));
+            this.mergeKills(summary, this.summarize(required(node.whenTrue)));
+            this.mergeKills(summary, this.summarize(required(node.whenFalse)));
         } else if (LOOPS.has(block.opcode)) {
             this.mergeKills(summary, this.loopSummary(block));
         }
     }
 
-    loopSummary (block) {
+    loopSummary (block: Block): Summary {
         if (this.loopYields(block)) return KILLS_EVERYTHING;
-        const body = this.summarize(block.inputs.do);
+        const body = this.summarize(required(block.inputs.do));
         if (block.opcode !== StackOpcode.CONTROL_FOR) return body;
         const summary = {all: body.all, ids: new Set(body.ids)};
-        summary.ids.add(block.inputs.variable.id);
+        summary.ids.add(required(block.inputs.variable).id);
         return summary;
     }
 
-    kill (id) {
+    kill (id: Id) {
         for (const scope of SCOPES) {
             for (const kind of KINDS) {
                 this.state.variables.delete(`${scope}:${kind}:${id}`);
@@ -239,7 +280,7 @@ class ValueReuse {
         }
     }
 
-    applyKills (summary) {
+    applyKills (summary: Summary) {
         if (summary.all) {
             this.state.variables.clear();
             return;
@@ -247,7 +288,7 @@ class ValueReuse {
         for (const id of summary.ids) this.kill(id);
     }
 
-    lookup (map, key) {
+    lookup (map: keyof Tables, key: string) {
         const value = this.state[map].get(key);
         if (value) return value;
         for (const loop of this.loops) {
@@ -257,7 +298,7 @@ class ValueReuse {
         return null;
     }
 
-    siteFor (variable, context) {
+    siteFor (variable: Variable | null, context: Context): Site | null {
         for (const loop of this.loops) {
             if (!variable || (!loop.summary.all && !loop.summary.ids.has(variable.id))) {
                 return {block: loop.block, loop};
@@ -266,16 +307,16 @@ class ValueReuse {
         return context.block ? {block: context.block, loop: null} : null;
     }
 
-    define (site, map, key, node, kind, variable) {
-        const value = {parent: null, reads: 0, kind, variable};
+    define (site: Site, map: keyof Tables, key: string, node: Input, kind: Value['kind'], variable: Variable | null) {
+        const value: Value = {parent: null, reads: 0, kind, variable};
         this.values.push(value);
         (site.loop || this.state)[map].set(key, value);
         this.bindings.push({block: site.block, value, node});
         return value;
     }
 
-    useArgumentCast (node, context) {
-        const key = `${node.opcode}:${node.inputs.target.inputs.index}`;
+    useArgumentCast (node: Input, context: Context, target: Input) {
+        const key = `${node.opcode}:${target.inputs.index}`;
         let value = this.lookup('arguments', key);
         if (value) {
             value.reads++;
@@ -288,8 +329,8 @@ class ValueReuse {
         this.uses.push({node, value});
     }
 
-    useRaw (node, context, insideBinding) {
-        const variable = node.inputs.variable;
+    useRaw (node: Input, context: Context, insideBinding: boolean) {
+        const variable = required(node.inputs.variable);
         const key = variableKey(variable, RAW);
         let value = this.lookup('variables', key);
         if (value) {
@@ -303,9 +344,8 @@ class ValueReuse {
         this.uses.push({node, value});
     }
 
-    useCast (node, context) {
-        const target = node.inputs.target;
-        const variable = target.inputs.variable;
+    useCast (node: Input, context: Context, target: Input) {
+        const variable = required(target.inputs.variable);
         const key = variableKey(variable, node.opcode);
         let value = this.lookup('variables', key);
         if (value) {
@@ -320,22 +360,22 @@ class ValueReuse {
         this.uses.push({node, value});
     }
 
-    visitInput (node, context, isStoredItem) {
+    visitInput (node: Input, context: Context, isStoredItem: boolean) {
         this.mark(node);
         if (!isStoredItem) {
             if (REUSABLE_CASTS.has(node.opcode)) {
-                const target = node.inputs.target;
+                const target = reporter(node.inputs.target);
                 if (target.opcode === InputOpcode.PROCEDURE_ARGUMENT) {
                     this.mark(target);
-                    this.useArgumentCast(node, context);
+                    this.useArgumentCast(node, context, target);
                     return;
                 }
-                if (context.pure && target.opcode === InputOpcode.VAR_GET && isTracked(target.inputs.variable)) {
+                if (context.pure && target.opcode === InputOpcode.VAR_GET && isTracked(required(target.inputs.variable))) {
                     this.mark(target);
-                    this.useCast(node, context);
+                    this.useCast(node, context, target);
                     return;
                 }
-            } else if (context.pure && node.opcode === InputOpcode.VAR_GET && isTracked(node.inputs.variable)) {
+            } else if (context.pure && node.opcode === InputOpcode.VAR_GET && isTracked(required(node.inputs.variable))) {
                 this.useRaw(node, context, false);
                 return;
             }
@@ -343,10 +383,10 @@ class ValueReuse {
         for (const value of Object.values(node.inputs)) this.visitValue(value, context, 1);
     }
 
-    visitValue (value, context, depth) {
+    visitValue (value: unknown, context: Context, depth: number) {
         if (value instanceof IntermediateInput) {
             this.visitInput(value, context, false);
-        } else if (Array.isArray(value)) {
+        } else if (isArray(value)) {
             for (const item of value) this.visitValue(item, context, depth);
         } else if (context.pure) {
             return;
@@ -357,23 +397,23 @@ class ValueReuse {
         }
     }
 
-    walkNested (stack) {
+    walkNested (stack: Stack) {
         const outer = this.state;
-        this.state = {variables: new Map(), arguments: new Map(outer.arguments), dead: false};
+        this.state = {variables: new Map<string, Value>(), arguments: new Map(outer.arguments), dead: false};
         this.walkStack(stack);
         this.state = outer;
     }
 
-    walkSwitch (stack) {
+    walkSwitch (stack: Stack) {
         const outer = this.state;
         for (const block of stack.blocks) {
-            this.state = {variables: new Map(), arguments: new Map(outer.arguments), dead: false};
+            this.state = {variables: new Map<string, Value>(), arguments: new Map(outer.arguments), dead: false};
             this.walkBlock(block);
         }
         this.state = outer;
     }
 
-    walkOpaque (block) {
+    walkOpaque (block: Block) {
         this.state.variables.clear();
         if (block.opcode === StackOpcode.CONTROL_SWITCH && block.inputs.do instanceof IntermediateStack) {
             this.visitValue(block.inputs.value, OPAQUE, 0);
@@ -385,28 +425,28 @@ class ValueReuse {
         this.state.arguments.clear();
     }
 
-    walkLoop (block) {
+    walkLoop (block: Block) {
         const node = block.inputs;
         const context = {block, pure: true};
-        if (block.opcode === StackOpcode.CONTROL_REPEAT) this.visitInput(node.times, context, false);
-        const loop = {block, summary: this.loopSummary(block), variables: new Map(), arguments: new Map()};
+        if (block.opcode === StackOpcode.CONTROL_REPEAT) this.visitInput(required(node.times), context, false);
+        const loop: Loop = {block, summary: this.loopSummary(block), variables: new Map<string, Value>(), arguments: new Map<string, Value>()};
         this.applyKills(loop.summary);
         this.loops.push(loop);
-        if (block.opcode === StackOpcode.CONTROL_WHILE) this.visitInput(node.condition, EVERY_ITERATION, false);
-        if (block.opcode === StackOpcode.CONTROL_FOR) this.visitInput(node.count, EVERY_ITERATION, false);
+        if (block.opcode === StackOpcode.CONTROL_WHILE) this.visitInput(required(node.condition), EVERY_ITERATION, false);
+        if (block.opcode === StackOpcode.CONTROL_FOR) this.visitInput(required(node.count), EVERY_ITERATION, false);
         const head = this.state;
         this.state = cloneState(head);
-        this.walkStack(node.do);
+        this.walkStack(required(node.do));
         this.loops.pop();
         this.state = head;
-        for (const map of ['variables', 'arguments']) {
+        for (const map of ['variables', 'arguments'] as const) {
             for (const [key, value] of loop[map]) {
                 if (!head[map].has(key)) head[map].set(key, value);
             }
         }
     }
 
-    walkBlock (block) {
+    walkBlock (block: Block) {
         this.mark(block);
         if (this.isOpaque(block)) {
             this.walkOpaque(block);
@@ -417,21 +457,22 @@ class ValueReuse {
         if (LOOPS.has(block.opcode)) {
             this.walkLoop(block);
         } else if (block.opcode === StackOpcode.CONTROL_IF_ELSE) {
-            this.visitInput(node.condition, context, false);
+            this.visitInput(required(node.condition), context, false);
             const before = this.state;
             this.state = cloneState(before);
-            this.walkStack(node.whenTrue);
+            this.walkStack(required(node.whenTrue));
             const whenTrue = this.state;
             this.state = before;
-            this.walkStack(node.whenFalse);
+            this.walkStack(required(node.whenFalse));
             this.state = joinStates(whenTrue, this.state);
         } else if (block.opcode === StackOpcode.VAR_SET) {
-            this.visitInput(node.value, context, false);
-            this.kill(node.variable.id);
-            if (isTracked(node.variable)) {
-                const value = {parent: null, reads: 0, kind: RAW, variable: node.variable};
+            this.visitInput(reporter(node.value), context, false);
+            const variable = required(node.variable);
+            this.kill(variable.id);
+            if (isTracked(variable)) {
+                const value: Value = {parent: null, reads: 0, kind: RAW, variable};
                 this.values.push(value);
-                this.state.variables.set(variableKey(node.variable, RAW), value);
+                this.state.variables.set(variableKey(variable, RAW), value);
                 this.stores.push({block, value});
             }
         } else if (LIST_WRITES.has(block.opcode)) {
@@ -442,7 +483,7 @@ class ValueReuse {
                     this.visitValue(value, context, 0);
                 }
             }
-            this.kill(node.list.id);
+            this.kill(required(node.list).id);
         } else {
             this.visitValue(Object.values(node), context, 0);
             if (block.opcode === StackOpcode.PROCEDURE_CALL) {
@@ -455,7 +496,7 @@ class ValueReuse {
         }
     }
 
-    walkStack (stack) {
+    walkStack (stack: Stack) {
         for (const block of stack.blocks) this.walkBlock(block);
     }
 
@@ -481,9 +522,9 @@ class ValueReuse {
     }
 }
 
-const analyzed = new WeakSet();
+const analyzed = new WeakSet<Script>();
 
-const reuseValues = script => {
+const reuseValues = (script: Script) => {
     if (!script.stack || analyzed.has(script)) return;
     analyzed.add(script);
     const pass = new ValueReuse(script);
@@ -491,4 +532,4 @@ const reuseValues = script => {
     pass.annotate();
 };
 
-module.exports = reuseValues;
+export = reuseValues;

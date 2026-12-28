@@ -23,7 +23,31 @@ interface Descriptor {
 type LegacyNode = Record<string, unknown>;
 type InputValue = Constant | IntermediateInput | IntermediateStack | null | undefined |
     InputValue[] | Descriptor | LegacyNode;
+type VariableRef = {
+    scope: 'stage' | 'target';
+    id: string | null;
+    name: string;
+    type: '' | 'list' | 'broadcast_msg';
+    isCloud: boolean;
+};
+interface ReusedValue {
+    parent: ReusedValue | null;
+    reads: number;
+    kind: 'raw' | Reporter;
+    variable: VariableRef | null;
+}
 interface Inputs {
+    variable?: VariableRef;
+    list?: VariableRef;
+    whenTrue?: IntermediateStack;
+    whenFalse?: IntermediateStack;
+    do?: IntermediateStack;
+    condition?: IntermediateInput;
+    times?: IntermediateInput;
+    count?: IntermediateInput;
+    warpTimer?: boolean;
+    index?: number | IntermediateInput;
+
     [name: string]: InputValue;
     compiler?: Descriptor;
     oldNode?: LegacyNode;
@@ -56,6 +80,8 @@ import log = require('../util/log');
  * Describes a 'stackable' block (eg. show)
  */
 class IntermediateStackBlock {
+    reuseBindings?: {value: ReusedValue, node: IntermediateInput}[];
+    reuseStore?: ReusedValue;
     opcode: Command;
     inputs: Inputs;
     yields: boolean;
@@ -113,6 +139,7 @@ class IntermediateStackBlock {
  * This could be a constant, variable or math operation.
  */
 class IntermediateInput {
+    reuse?: ReusedValue | null;
     opcode: Reporter;
     type: number;
     inputs: Inputs;

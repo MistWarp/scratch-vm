@@ -12,12 +12,11 @@ interface Thread {
 declare function require (path: './irgen'): {IRGenerator: new (thread: Thread) => {generate (): Representation}};
 declare function require (path: './iroptimizer'): {IROptimizer: new (ir: Representation) => {optimize (): void}};
 declare function require (path: './jsgen'): new (script: Script, ir: Representation, target: Target) => {compile (): Factory};
-declare function require (path: './irreuse'): (script: Script) => void;
 
 const {IRGenerator} = require('./irgen');
 const {IROptimizer} = require('./iroptimizer');
 const JSGenerator = require('./jsgen');
-const reuseValues = require('./irreuse');
+import reuseValues = require('./irreuse');
 
 const compile = (thread: Thread) => {
     const irGenerator = new IRGenerator(thread);
