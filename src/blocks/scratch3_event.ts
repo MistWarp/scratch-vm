@@ -1,7 +1,30 @@
-const Cast = require('../util/cast');
+import type RenderedTarget = require('../sprites/rendered-target');
+import type Variable = require('../engine/variable');
+type Input = string | number | boolean;
+interface Thread {status: number; topBlock: string}
+interface Runtime {
+    audioEngine?: {getLoudness (): number} | null;
+    on (event: 'KEY_PRESSED', handler: (key: string) => void): void;
+    startHats (opcode: string, fields: {KEY_OPTION: string}): Thread[];
+    threads: Thread[];
+    isWaitingThread (thread: Thread): boolean;
+}
+interface Util {
+    runtime: {getTargetForStage (): RenderedTarget};
+    target: RenderedTarget;
+    stackFrame: {broadcastVar?: Variable; startedThreads?: Thread[]};
+    startHats (opcode: string, fields: {BROADCAST_OPTION: string}): Thread[];
+    ioQuery (device: 'clock', method: 'projectTimer'): number;
+    yield (): void;
+    yieldTick (): void;
+}
+
+import Cast = require('../util/cast');
 
 class Scratch3EventBlocks {
-    constructor (runtime) {
+    runtime: Runtime;
+
+    constructor (runtime: Runtime) {
         /**
          * The runtime instantiating this block package.
          * @type {Runtime}
@@ -62,11 +85,11 @@ class Scratch3EventBlocks {
         };
     }
 
-    touchingObject (args, util) {
+    touchingObject (args: {TOUCHINGOBJECTMENU: string}, util: Util) {
         return util.target.isTouchingObject(args.TOUCHINGOBJECTMENU);
     }
 
-    hatGreaterThanPredicate (args, util) {
+    hatGreaterThanPredicate (args: {WHENGREATERTHANMENU: Input; VALUE: Input}, util: Util) {
         const option = Cast.toString(args.WHENGREATERTHANMENU).toLowerCase();
         const value = Cast.toNumber(args.VALUE);
         switch (option) {
@@ -78,7 +101,7 @@ class Scratch3EventBlocks {
         return false;
     }
 
-    broadcast (args, util) {
+    broadcast (args: {BROADCAST_OPTION: {id: string | null; name: string}}, util: Util) {
         const broadcastVar = util.runtime.getTargetForStage().lookupBroadcastMsg(
             args.BROADCAST_OPTION.id, args.BROADCAST_OPTION.name);
         if (broadcastVar) {
@@ -89,7 +112,7 @@ class Scratch3EventBlocks {
         }
     }
 
-    broadcastAndWait (args, util) {
+    broadcastAndWait (args: {BROADCAST_OPTION: {id: string | null; name: string}}, util: Util) {
         if (!util.stackFrame.broadcastVar) {
             util.stackFrame.broadcastVar = util.runtime.getTargetForStage().lookupBroadcastMsg(
                 args.BROADCAST_OPTION.id, args.BROADCAST_OPTION.name);
@@ -134,4 +157,4 @@ class Scratch3EventBlocks {
     }
 }
 
-module.exports = Scratch3EventBlocks;
+export = Scratch3EventBlocks;

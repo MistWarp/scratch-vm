@@ -1,5 +1,32 @@
+type Input = string | number | boolean;
+type Call = {mutation: {proccode: string; return?: boolean | string}} & Record<string, unknown>;
+interface Runtime {
+    getAddonBlock (code: string): {
+        callback (params: Record<string, unknown> | null, util: Util): unknown;
+    } | undefined;
+}
+interface Util {
+    runtime: Runtime;
+    stackFrame: {executed?: boolean; returnValue?: unknown};
+    target: {runtime: {compilerOptions: {enabled: boolean}}};
+    thread: {
+        status: number;
+        getAllparams (): Record<string, unknown> | null;
+        peekStackFrame (): {params: Record<string, unknown> | null; waitingReporter: boolean} | null;
+    };
+    getProcedureParamNamesIdsAndDefaults (code: string): [string[], string[], Input[]] | null;
+    initParams (): void;
+    pushParam (name: string, value: unknown): void;
+    getParam (name: string): unknown;
+    ioQuery (device: 'keyboard', method: 'getLastKeyPressed'): string;
+    startProcedure (code: string): void;
+    stopThisScript (): void;
+}
+
 class Scratch3ProcedureBlocks {
-    constructor (runtime) {
+    runtime: Runtime;
+
+    constructor (runtime: Runtime) {
         /**
          * The runtime instantiating this block package.
          * @type {Runtime}
@@ -25,7 +52,7 @@ class Scratch3ProcedureBlocks {
         // No-op: execute the blocks.
     }
 
-    call (args, util) {
+    call (args: Call, util: Util) {
         const stackFrame = util.stackFrame;
         const isReporter = !!args.mutation.return;
 
@@ -35,6 +62,7 @@ class Scratch3ProcedureBlocks {
                 // This stackframe will be reused for other reporters in this block, so clean it up for them.
                 // Can't use reset() because that will reset too much.
                 const threadStackFrame = util.thread.peekStackFrame();
+                if (!threadStackFrame) throw new Error('Missing procedure frame');
                 threadStackFrame.params = null;
                 delete stackFrame.returnValue;
                 delete stackFrame.executed;
@@ -84,7 +112,9 @@ class Scratch3ProcedureBlocks {
         stackFrame.executed = true;
 
         if (isReporter) {
-            util.thread.peekStackFrame().waitingReporter = true;
+            const frame = util.thread.peekStackFrame();
+            if (!frame) throw new Error('Missing procedure frame');
+            frame.waitingReporter = true;
             // Default return value
             stackFrame.returnValue = '';
         }
@@ -92,7 +122,7 @@ class Scratch3ProcedureBlocks {
         util.startProcedure(procedureCode);
     }
 
-    return (args, util) {
+    return (args: {VALUE: Input}, util: Util) {
         util.stopThisScript();
         // If used outside of a custom block, there may be no stackframe.
         if (util.thread.peekStackFrame()) {
@@ -100,7 +130,7 @@ class Scratch3ProcedureBlocks {
         }
     }
 
-    argumentReporterStringNumber (args, util) {
+    argumentReporterStringNumber (args: {VALUE: string}, util: Util) {
         const value = util.getParam(args.VALUE);
         if (value === null) {
             // tw: support legacy block
@@ -114,11 +144,11 @@ class Scratch3ProcedureBlocks {
         return value;
     }
 
-    argumentReporterBoolean (args, util) {
+    argumentReporterBoolean (args: {VALUE: string}, util: Util) {
         const value = util.getParam(args.VALUE);
         if (value === null) {
             // tw: implement is compiled? and is mistwarp?
-            const normalizeValue = input => {
+            const normalizeValue = (input: string) => {
                 const lowered = String(input)
                     .toLowerCase()
                     .trim()
@@ -141,4 +171,4 @@ class Scratch3ProcedureBlocks {
     }
 }
 
-module.exports = Scratch3ProcedureBlocks;
+export = Scratch3ProcedureBlocks;

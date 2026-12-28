@@ -215,6 +215,8 @@ class Cast {
      * @param {boolean} acceptAll Whether it should accept "all" or not.
      * @return {(number|string)} 1-based index for list, LIST_ALL, or LIST_INVALID.
      */
+    static toListIndex (index: unknown, length: number, acceptAll: false): number | 'INVALID';
+    static toListIndex (index: unknown, length: number, acceptAll: boolean): number | 'INVALID' | 'ALL';
     static toListIndex (index: unknown, length: number, acceptAll: boolean) {
         if (typeof index !== 'number') {
             if (index === 'all') {

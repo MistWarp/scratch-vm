@@ -1,9 +1,30 @@
-const Cast = require('../util/cast');
-const MathUtil = require('../util/math-util');
-const Timer = require('../util/timer');
+import type RenderedTarget = require('../sprites/rendered-target');
+type Runtime = Pick<RenderedTarget.Runtime, 'stageWidth' | 'stageHeight' | 'getSpriteTargetByName'>;
+type Input = string | number | boolean;
+interface Glide {
+    timer: Timer;
+    duration: number;
+    startX: number;
+    startY: number;
+    endX: number;
+    endY: number;
+}
+const isGliding = (frame: Partial<Glide>): frame is Glide => !!frame.timer;
+interface Util {
+    stackFrame: Partial<Glide>;
+    target: RenderedTarget;
+    ioQuery (device: 'mouse', method: 'getScratchX' | 'getScratchY'): number;
+    yield (): void;
+}
+
+import Cast = require('../util/cast');
+import MathUtil = require('../util/math-util');
+import Timer = require('../util/timer');
 
 class Scratch3MotionBlocks {
-    constructor (runtime) {
+    runtime: Runtime;
+
+    constructor (runtime: Runtime) {
         /**
          * The runtime instantiating this block package.
          * @type {Runtime}
@@ -50,37 +71,37 @@ class Scratch3MotionBlocks {
         return {
             motion_xposition: {
                 isSpriteSpecific: true,
-                getId: targetId => `${targetId}_xposition`
+                getId: (targetId: string) => `${targetId}_xposition`
             },
             motion_yposition: {
                 isSpriteSpecific: true,
-                getId: targetId => `${targetId}_yposition`
+                getId: (targetId: string) => `${targetId}_yposition`
             },
             motion_direction: {
                 isSpriteSpecific: true,
-                getId: targetId => `${targetId}_direction`
+                getId: (targetId: string) => `${targetId}_direction`
             }
         };
     }
 
-    moveSteps (args, util) {
+    moveSteps (args: {STEPS: Input}, util: Util) {
         const steps = Cast.toNumber(args.STEPS);
         this._moveSteps(steps, util.target);
     }
-    _moveSteps (steps, target) { // used by compiler
+    _moveSteps (steps: number, target: RenderedTarget) { // used by compiler
         const radians = MathUtil.degToRad(90 - target.direction);
         const dx = steps * Math.cos(radians);
         const dy = steps * Math.sin(radians);
         target.setXY(target.x + dx, target.y + dy);
     }
 
-    goToXY (args, util) {
+    goToXY (args: {X: Input; Y: Input}, util: Util) {
         const x = Cast.toNumber(args.X);
         const y = Cast.toNumber(args.Y);
         util.target.setXY(x, y);
     }
 
-    getTargetXY (targetName, util) {
+    getTargetXY (targetName: Input, util: Util) {
         let targetX = 0;
         let targetY = 0;
         if (targetName === '_mouse_') {
@@ -101,29 +122,29 @@ class Scratch3MotionBlocks {
         return [targetX, targetY];
     }
 
-    goTo (args, util) {
+    goTo (args: {TO: Input}, util: Util) {
         const targetXY = this.getTargetXY(args.TO, util);
         if (targetXY) {
             util.target.setXY(targetXY[0], targetXY[1]);
         }
     }
 
-    turnRight (args, util) {
+    turnRight (args: {DEGREES: Input}, util: Util) {
         const degrees = Cast.toNumber(args.DEGREES);
         util.target.setDirection(util.target.direction + degrees);
     }
 
-    turnLeft (args, util) {
+    turnLeft (args: {DEGREES: Input}, util: Util) {
         const degrees = Cast.toNumber(args.DEGREES);
         util.target.setDirection(util.target.direction - degrees);
     }
 
-    pointInDirection (args, util) {
+    pointInDirection (args: {DIRECTION: Input}, util: Util) {
         const direction = Cast.toNumber(args.DIRECTION);
         util.target.setDirection(direction);
     }
 
-    pointTowards (args, util) {
+    pointTowards (args: {TOWARDS: string}, util: Util) {
         let targetX = 0;
         let targetY = 0;
         if (args.TOWARDS === '_mouse_') {
@@ -146,7 +167,7 @@ class Scratch3MotionBlocks {
         util.target.setDirection(direction);
     }
 
-    pointTowards_xy (args, util) {
+    pointTowards_xy (args: {X: Input; Y: Input}, util: Util) {
         const targetX = Cast.toNumber(args.X);
         const targetY = Cast.toNumber(args.Y);
         const dx = targetX - util.target.x;
@@ -155,15 +176,15 @@ class Scratch3MotionBlocks {
         util.target.setDirection(direction);
     }
 
-    pointTowards_xyfrom (args, util) {
+    pointTowards_xyfrom (args: {X: Input; FROMX: Input; Y: Input; FROMY: Input}, util: Util) {
         const dx = Cast.toNumber(args.X) - Cast.toNumber(args.FROMX);
         const dy = Cast.toNumber(args.Y) - Cast.toNumber(args.FROMY);
         const direction = 90 - MathUtil.radToDeg(Math.atan2(dy, dx));
         util.target.setDirection(direction);
     }
 
-    glide (args, util) {
-        if (util.stackFrame.timer) {
+    glide (args: {SECS: Input; X: Input; Y: Input}, util: Util) {
+        if (isGliding(util.stackFrame)) {
             const timeElapsed = util.stackFrame.timer.timeElapsed();
             if (timeElapsed < util.stackFrame.duration * 1000) {
                 // In progress: move to intermediate position.
@@ -197,17 +218,17 @@ class Scratch3MotionBlocks {
         }
     }
 
-    glideTo (args, util) {
+    glideTo (args: {TO: Input; SECS: Input}, util: Util) {
         const targetXY = this.getTargetXY(args.TO, util);
         if (targetXY) {
             this.glide({SECS: args.SECS, X: targetXY[0], Y: targetXY[1]}, util);
         }
     }
 
-    ifOnEdgeBounce (args, util) {
+    ifOnEdgeBounce (args: object, util: Util) {
         this._ifOnEdgeBounce(util.target);
     }
-    _ifOnEdgeBounce (target) { // used by compiler
+    _ifOnEdgeBounce (target: RenderedTarget) { // used by compiler
         const bounds = target.getBounds();
         if (!bounds) {
             return;
@@ -260,47 +281,48 @@ class Scratch3MotionBlocks {
         target.setDirection(newDirection);
         // Keep within the stage.
         const fencedPosition = target.keepInFence(target.x, target.y);
+        if (!fencedPosition) return;
         target.setXY(fencedPosition[0], fencedPosition[1]);
     }
 
-    setRotationStyle (args, util) {
+    setRotationStyle (args: {STYLE: string}, util: Util) {
         util.target.setRotationStyle(args.STYLE);
     }
 
-    changeX (args, util) {
+    changeX (args: {DX: Input}, util: Util) {
         const dx = Cast.toNumber(args.DX);
         util.target.setXY(util.target.x + dx, util.target.y);
     }
 
-    setX (args, util) {
+    setX (args: {X: Input}, util: Util) {
         const x = Cast.toNumber(args.X);
         util.target.setXY(x, util.target.y);
     }
 
-    changeY (args, util) {
+    changeY (args: {DY: Input}, util: Util) {
         const dy = Cast.toNumber(args.DY);
         util.target.setXY(util.target.x, util.target.y + dy);
     }
 
-    setY (args, util) {
+    setY (args: {Y: Input}, util: Util) {
         const y = Cast.toNumber(args.Y);
         util.target.setXY(util.target.x, y);
     }
 
-    getX (args, util) {
+    getX (args: object, util: Util) {
         return this.limitPrecision(util.target.x);
     }
 
-    getY (args, util) {
+    getY (args: object, util: Util) {
         return this.limitPrecision(util.target.y);
     }
 
-    getDirection (args, util) {
+    getDirection (args: object, util: Util) {
         return util.target.direction;
     }
 
     // This corresponds to snapToInteger in Scratch 2
-    limitPrecision (coordinate) {
+    limitPrecision (coordinate: number) {
         const rounded = Math.round(coordinate);
         const delta = coordinate - rounded;
         const limitedCoord = (Math.abs(delta) < 1e-9) ? rounded : coordinate;
@@ -309,4 +331,4 @@ class Scratch3MotionBlocks {
     }
 }
 
-module.exports = Scratch3MotionBlocks;
+export = Scratch3MotionBlocks;

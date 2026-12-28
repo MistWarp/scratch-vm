@@ -1,7 +1,53 @@
-const Cast = require('../util/cast');
+import type RenderedTarget = require('../sprites/rendered-target');
+type Input = string | number | boolean;
+interface Runtime extends Pick<RenderedTarget.Runtime, 'getSpriteTargetByName' | 'requestRedraw'> {
+    on (event: 'RUNTIME_DISPOSED', callback: () => void): void;
+    addTarget (target: RenderedTarget): void;
+    disposeTarget (target: RenderedTarget): void;
+}
+interface Context {
+    loopCounter?: number;
+    index?: number;
+    switchExecuted?: boolean;
+    switchValue?: string;
+    isSwitch?: boolean;
+    isBreakable?: boolean;
+    caseMatched?: boolean;
+    hasDefaultRun?: boolean;
+    caseExecuted?: boolean;
+    caseValue?: string;
+    defaultExecuted?: boolean;
+}
+interface Thread {
+    status: number;
+    stackFrames: {executionContext: Context | null; isLoop: boolean; op?: {id: string} | null}[];
+    stack: (string | null)[];
+    blockContainer: {getBlock (id: string): {opcode: string; next: string | null} | undefined};
+    peekStack (): string | null;
+    popStack (): void;
+    pushStack (id: string | null): void;
+}
+interface Util {
+    target: RenderedTarget;
+    stackFrame: Context;
+    thread: Thread;
+    startBranch (index: number, isLoop: boolean): void;
+    stackTimerNeedsInit (): boolean;
+    stackTimerFinished (): boolean;
+    startStackTimer (duration: number): void;
+    stopAll (): void;
+    stopThisScript (): void;
+    stopOtherTargetThreads (): void;
+    yield (): void;
+}
+
+import Cast = require('../util/cast');
 
 class Scratch3ControlBlocks {
-    constructor (runtime) {
+    runtime: Runtime;
+    _counter: number;
+
+    constructor (runtime: Runtime) {
         /**
          * The runtime instantiating this block package.
          * @type {Runtime}
@@ -55,7 +101,7 @@ class Scratch3ControlBlocks {
         };
     }
 
-    repeat (args, util) {
+    repeat (args: {TIMES: Input}, util: Util) {
         const times = Math.round(Cast.toNumber(args.TIMES));
         // Initialize loop
         if (typeof util.stackFrame.loopCounter === 'undefined') {
@@ -72,7 +118,7 @@ class Scratch3ControlBlocks {
         }
     }
 
-    repeatUntil (args, util) {
+    repeatUntil (args: {CONDITION: Input}, util: Util) {
         const condition = Cast.toBoolean(args.CONDITION);
         // If the condition is false (repeat UNTIL), start the branch.
         if (!condition) {
@@ -80,7 +126,7 @@ class Scratch3ControlBlocks {
         }
     }
 
-    repeatWhile (args, util) {
+    repeatWhile (args: {CONDITION: Input}, util: Util) {
         const condition = Cast.toBoolean(args.CONDITION);
         // If the condition is true (repeat WHILE), start the branch.
         if (condition) {
@@ -88,7 +134,7 @@ class Scratch3ControlBlocks {
         }
     }
 
-    forEach (args, util) {
+    forEach (args: {VARIABLE: {id: string; name: string}; VALUE: Input}, util: Util) {
         const variable = util.target.lookupOrCreateVariable(
             args.VARIABLE.id, args.VARIABLE.name);
 
@@ -103,18 +149,18 @@ class Scratch3ControlBlocks {
         }
     }
 
-    waitUntil (args, util) {
+    waitUntil (args: {CONDITION: Input}, util: Util) {
         const condition = Cast.toBoolean(args.CONDITION);
         if (!condition) {
             util.yield();
         }
     }
 
-    forever (args, util) {
+    forever (args: object, util: Util) {
         util.startBranch(1, true);
     }
 
-    wait (args, util) {
+    wait (args: {DURATION: Input}, util: Util) {
         if (util.stackTimerNeedsInit()) {
             const duration = Math.max(0, 1000 * Cast.toNumber(args.DURATION));
 
@@ -126,14 +172,14 @@ class Scratch3ControlBlocks {
         }
     }
 
-    if (args, util) {
+    if (args: {CONDITION: Input}, util: Util) {
         const condition = Cast.toBoolean(args.CONDITION);
         if (condition) {
             util.startBranch(1, false);
         }
     }
 
-    ifElse (args, util) {
+    ifElse (args: {CONDITION: Input}, util: Util) {
         const condition = Cast.toBoolean(args.CONDITION);
         if (condition) {
             util.startBranch(1, false);
@@ -142,7 +188,7 @@ class Scratch3ControlBlocks {
         }
     }
 
-    stop (args, util) {
+    stop (args: {STOP_OPTION: Input}, util: Util) {
         const option = args.STOP_OPTION;
         if (option === 'all') {
             util.stopAll();
@@ -154,12 +200,12 @@ class Scratch3ControlBlocks {
         }
     }
 
-    createClone (args, util) {
+    createClone (args: {CLONE_OPTION: Input}, util: Util) {
         this._createClone(Cast.toString(args.CLONE_OPTION), util.target);
     }
-    _createClone (cloneOption, target) { // used by compiler
+    _createClone (cloneOption: string, target: RenderedTarget) { // used by compiler
         // Set clone target
-        let cloneTarget;
+        let cloneTarget: RenderedTarget | undefined;
         if (cloneOption === '_myself_') {
             cloneTarget = target;
         } else {
@@ -179,7 +225,7 @@ class Scratch3ControlBlocks {
         }
     }
 
-    deleteClone (args, util) {
+    deleteClone (args: object, util: Util) {
         if (util.target.isOriginal) return;
         // disposeTarget -> target.dispose() already calls stopForTarget.
         this.runtime.disposeTarget(util.target);
@@ -197,7 +243,7 @@ class Scratch3ControlBlocks {
         this._counter++;
     }
 
-    allAtOnce (args, util) {
+    allAtOnce (args: object, util: Util) {
         // Since the "all at once" block is implemented for compatiblity with
         // Scratch 2.0 projects, it behaves the same way it did in 2.0, which
         // is to simply run the contained script (like "if 1 = 1").
@@ -212,7 +258,7 @@ class Scratch3ControlBlocks {
      * @param {object} args - the block arguments.
      * @param {object} util - utility object provided by the runtime.
      */
-    switch (args, util) {
+    switch (args: {VALUE: Input}, util: Util) {
         const frame = util.stackFrame;
         if (!frame.switchExecuted) {
             frame.switchExecuted = true;
@@ -230,7 +276,7 @@ class Scratch3ControlBlocks {
      * @param {object} args - the block arguments.
      * @param {object} util - utility object provided by the runtime.
      */
-    case (args, util) {
+    case (args: {VALUE: Input}, util: Util) {
         const frame = util.stackFrame;
         const parentFrame = this._getParentSwitchFrame(util.thread);
         
@@ -260,7 +306,7 @@ class Scratch3ControlBlocks {
      * @param {object} args - the block arguments.
      * @param {object} util - utility object provided by the runtime.
      */
-    default (args, util) {
+    default (args: object, util: Util) {
         const frame = util.stackFrame;
         const parentFrame = this._getParentSwitchFrame(util.thread);
         
@@ -283,7 +329,7 @@ class Scratch3ControlBlocks {
      * @param {object} args - the block arguments.
      * @param {object} util - utility object provided by the runtime.
      */
-    break (args, util) {
+    break (args: object, util: Util) {
         this._breakCurrentLoop(util.thread);
     }
 
@@ -292,7 +338,7 @@ class Scratch3ControlBlocks {
      * @param {object} args - the block arguments.
      * @param {object} util - utility object provided by the runtime.
      */
-    continue (args, util) {
+    continue (args: object, util: Util) {
         this._continueCurrentLoop(util.thread);
     }
 
@@ -302,7 +348,7 @@ class Scratch3ControlBlocks {
      * @param {object} util - utility object provided by the runtime.
      * @returns {string} The switch value or empty string if not in a switch.
      */
-    switchValue (args, util) {
+    switchValue (args: object, util: Util) {
         const parentFrame = this._getParentSwitchFrame(util.thread);
         return parentFrame && parentFrame.switchValue ? parentFrame.switchValue : '';
     }
@@ -313,7 +359,7 @@ class Scratch3ControlBlocks {
      * @param {object} util - utility object provided by the runtime.
      * @returns {string} The case value or empty string if not in a case.
      */
-    caseValue (args, util) {
+    caseValue (args: object, util: Util) {
         const frame = this._getParentCaseFrame(util.thread);
         return frame && frame.caseValue ? frame.caseValue : '';
     }
@@ -324,7 +370,7 @@ class Scratch3ControlBlocks {
      * @returns {object|null} The switch frame or null if not found.
      * @private
      */
-    _getParentSwitchFrame (thread) {
+    _getParentSwitchFrame (thread: Thread) {
         const frames = thread.stackFrames;
         // Switch/case bookkeeping lives on the frame's executionContext (that is what
         // BlockUtility.stackFrame exposes), not on the _StackFrame itself.
@@ -343,7 +389,7 @@ class Scratch3ControlBlocks {
      * @returns {object|null} The case frame or null if not found.
      * @private
      */
-    _getParentCaseFrame (thread) {
+    _getParentCaseFrame (thread: Thread) {
         const frames = thread.stackFrames;
         for (let i = frames.length - 1; i >= 0; i--) {
             const ctx = frames[i].executionContext;
@@ -359,13 +405,13 @@ class Scratch3ControlBlocks {
      * @param {Thread} thread - the thread to break.
      * @private
      */
-    _breakCurrentLoop (thread) {
+    _breakCurrentLoop (thread: Thread) {
         const blocks = thread.blockContainer;
         const frames = thread.stackFrames;
         
         // Find the nearest breakable frame
         let loopFrameIndex = -1;
-        let loopFrameBlock = null;
+        let loopFrameBlock: string | null = null;
         
         for (let i = frames.length - 1; i >= 0; i--) {
             // isLoop is a native _StackFrame flag; isBreakable is set by switch/case on the
@@ -373,18 +419,21 @@ class Scratch3ControlBlocks {
             const ctx = frames[i].executionContext;
             if (frames[i].isLoop || (ctx && ctx.isBreakable)) {
                 loopFrameIndex = i;
-                loopFrameBlock = frames[i].op ? frames[i].op.id : null;
+                loopFrameBlock = frames[i].op?.id ?? null;
                 break;
             }
         }
         
         if (loopFrameIndex === -1 || !loopFrameBlock) return;
         
-        const afterLoop = blocks.getBlock(loopFrameBlock).next;
+        const loop = blocks.getBlock(loopFrameBlock);
+        if (!loop) return;
+        const afterLoop = loop.next;
         
         // Remove blocks from stack until we reach the breakable block
         while (thread.stack.length > 0 && thread.peekStack() !== loopFrameBlock) {
-            if (blocks.getBlock(thread.peekStack()).opcode === 'procedures_call') return;
+            const id = thread.peekStack();
+            if (id === null || blocks.getBlock(id)?.opcode === 'procedures_call') return;
             thread.popStack();
         }
         
@@ -411,16 +460,16 @@ class Scratch3ControlBlocks {
      * @param {Thread} thread - the thread to continue.
      * @private
      */
-    _continueCurrentLoop (thread) {
+    _continueCurrentLoop (thread: Thread) {
         const blocks = thread.blockContainer;
         const frames = thread.stackFrames;
         
         // Find the nearest loop frame
-        let loopFrameBlock = null;
+        let loopFrameBlock: string | null = null;
         
         for (let i = frames.length - 1; i >= 0; i--) {
             if (frames[i].isLoop) {
-                loopFrameBlock = frames[i].op ? frames[i].op.id : null;
+                loopFrameBlock = frames[i].op?.id ?? null;
                 break;
             }
         }
@@ -429,13 +478,15 @@ class Scratch3ControlBlocks {
         
         // Remove blocks from stack until we reach the loop block
         while (thread.stack.length > 0 && thread.peekStack() !== loopFrameBlock) {
-            if (blocks.getBlock(thread.peekStack()).opcode === 'procedures_call') return;
+            const id = thread.peekStack();
+            if (id === null || blocks.getBlock(id)?.opcode === 'procedures_call') return;
             thread.popStack();
         }
         
         // Yield to restart the loop
-        thread.status = thread.constructor.STATUS_YIELD;
+        const ctor = thread.constructor;
+        if ('STATUS_YIELD' in ctor && typeof ctor.STATUS_YIELD === 'number') thread.status = ctor.STATUS_YIELD;
     }
 }
 
-module.exports = Scratch3ControlBlocks;
+export = Scratch3ControlBlocks;

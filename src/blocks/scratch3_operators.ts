@@ -1,17 +1,25 @@
-const Cast = require('../util/cast.js');
-const MathUtil = require('../util/math-util.js');
+type Runtime = import('../engine/target').Runtime;
+type Input = string | number | boolean;
+type Count = {mutation?: {itemcount?: string | number}};
+type Operands<Prefix extends string> = Count & Record<`${Prefix}${1 | 2}`, Input> &
+    Record<`${Prefix}${number}`, Input>;
 
-const operandCount = args => {
+import Cast = require('../util/cast.js');
+import MathUtil = require('../util/math-util.js');
+
+const operandCount = (args: Count) => {
     const mutation = args.mutation;
     if (mutation && mutation.itemcount) {
-        const count = parseInt(mutation.itemcount, 10);
+        const count = parseInt(String(mutation.itemcount), 10);
         if (count >= 2) return count;
     }
     return 2;
 };
 
 class Scratch3OperatorsBlocks {
-    constructor (runtime) {
+    runtime: Runtime;
+
+    constructor (runtime: Runtime) {
         /**
          * The runtime instantiating this block package.
          * @type {Runtime}
@@ -57,7 +65,7 @@ class Scratch3OperatorsBlocks {
         };
     }
 
-    add (args) {
+    add (args: Operands<'NUM'>) {
         const count = operandCount(args);
         let result = Cast.toNumber(args.NUM1) + Cast.toNumber(args.NUM2);
         for (let i = 3; i <= count; i++) {
@@ -66,7 +74,7 @@ class Scratch3OperatorsBlocks {
         return result;
     }
 
-    subtract (args) {
+    subtract (args: Operands<'NUM'>) {
         const count = operandCount(args);
         let result = Cast.toNumber(args.NUM1) - Cast.toNumber(args.NUM2);
         for (let i = 3; i <= count; i++) {
@@ -75,7 +83,7 @@ class Scratch3OperatorsBlocks {
         return result;
     }
 
-    multiply (args) {
+    multiply (args: Operands<'NUM'>) {
         const count = operandCount(args);
         let result = Cast.toNumber(args.NUM1) * Cast.toNumber(args.NUM2);
         for (let i = 3; i <= count; i++) {
@@ -84,7 +92,7 @@ class Scratch3OperatorsBlocks {
         return result;
     }
 
-    divide (args) {
+    divide (args: Operands<'NUM'>) {
         const count = operandCount(args);
         let result = Cast.toNumber(args.NUM1) / Cast.toNumber(args.NUM2);
         for (let i = 3; i <= count; i++) {
@@ -93,37 +101,37 @@ class Scratch3OperatorsBlocks {
         return result;
     }
 
-    clamp (args) {
+    clamp (args: {NUM: Input; MIN: Input; MAX: Input}) {
         return Math.min(Math.max(Cast.toNumber(args.NUM), Cast.toNumber(args.MIN)), Cast.toNumber(args.MAX));
     }
 
-    min (args) {
+    min (args: Operands<'NUM'>) {
         const count = operandCount(args);
         let result = Infinity;
         for (let i = 1; i <= count; i++) result = Math.min(result, Cast.toNumber(args[`NUM${i}`]));
         return result;
     }
 
-    max (args) {
+    max (args: Operands<'NUM'>) {
         const count = operandCount(args);
         let result = -Infinity;
         for (let i = 1; i <= count; i++) result = Math.max(result, Cast.toNumber(args[`NUM${i}`]));
         return result;
     }
 
-    lt (args) {
+    lt (args: {OPERAND1: Input; OPERAND2: Input}) {
         return Cast.compare(args.OPERAND1, args.OPERAND2) < 0;
     }
 
-    equals (args) {
+    equals (args: {OPERAND1: Input; OPERAND2: Input}) {
         return Cast.compare(args.OPERAND1, args.OPERAND2) === 0;
     }
 
-    gt (args) {
+    gt (args: {OPERAND1: Input; OPERAND2: Input}) {
         return Cast.compare(args.OPERAND1, args.OPERAND2) > 0;
     }
 
-    and (args) {
+    and (args: Operands<'OPERAND'>) {
         const count = operandCount(args);
         if (count <= 2) return Cast.toBoolean(args.OPERAND1) && Cast.toBoolean(args.OPERAND2);
         for (let i = 1; i <= count; i++) {
@@ -132,7 +140,7 @@ class Scratch3OperatorsBlocks {
         return true;
     }
 
-    or (args) {
+    or (args: Operands<'OPERAND'>) {
         const count = operandCount(args);
         if (count <= 2) return Cast.toBoolean(args.OPERAND1) || Cast.toBoolean(args.OPERAND2);
         for (let i = 1; i <= count; i++) {
@@ -141,14 +149,14 @@ class Scratch3OperatorsBlocks {
         return false;
     }
 
-    not (args) {
+    not (args: {OPERAND: Input}) {
         return !Cast.toBoolean(args.OPERAND);
     }
 
-    random (args) {
+    random (args: {FROM: Input; TO: Input}) {
         return this._random(args.FROM, args.TO);
     }
-    _random (from, to) { // used by compiler
+    _random (from: Input, to: Input) { // used by compiler
         const nFrom = Cast.toNumber(from);
         const nTo = Cast.toNumber(to);
         const low = nFrom <= nTo ? nFrom : nTo;
@@ -161,7 +169,7 @@ class Scratch3OperatorsBlocks {
         return (Math.random() * (high - low)) + low;
     }
 
-    join (args) {
+    join (args: Operands<'STRING'>) {
         const count = operandCount(args);
         if (count <= 2) return Cast.toString(args.STRING1) + Cast.toString(args.STRING2);
         let result = '';
@@ -171,7 +179,7 @@ class Scratch3OperatorsBlocks {
         return result;
     }
 
-    letterOf (args) {
+    letterOf (args: {LETTER: Input; STRING: Input}) {
         const index = Cast.toNumber(args.LETTER) - 1;
         const str = Cast.toString(args.STRING);
         // Out of bounds?
@@ -181,25 +189,25 @@ class Scratch3OperatorsBlocks {
         return str.charAt(index);
     }
 
-    length (args) {
+    length (args: {STRING: Input}) {
         return Cast.toString(args.STRING).length;
     }
 
-    contains (args) {
-        const format = function (string) {
+    contains (args: {STRING1: Input; STRING2: Input}) {
+        const format = function (string: Input) {
             return Cast.toString(string).toLowerCase();
         };
         return format(args.STRING1).includes(format(args.STRING2));
     }
 
-    lettersOf (args) {
+    lettersOf (args: {STRING: Input; LETTER1: Input; LETTER2: Input}) {
         return Cast.toString(args.STRING).substring(
             Cast.toNumber(args.LETTER1) - 1,
             Cast.toNumber(args.LETTER2)
         );
     }
 
-    indexOf (args) {
+    indexOf (args: {STRING: Input; SUBSTRING: Input}) {
         return Cast.toString(args.STRING)
             .toLowerCase()
             .indexOf(
@@ -207,7 +215,7 @@ class Scratch3OperatorsBlocks {
             ) + 1;
     }
 
-    replace (args) {
+    replace (args: {SUBSTRING: Input; STRING: Input; REPLACE: Input}) {
         const substring = Cast.toString(args.SUBSTRING).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         return Cast.toString(args.STRING).replace(
             new RegExp(substring, 'gi'),
@@ -215,28 +223,28 @@ class Scratch3OperatorsBlocks {
         );
     }
 
-    repeat (args) {
+    repeat (args: {REPEAT: Input; STRING: Input}) {
         const count = Math.floor(Cast.toNumber(args.REPEAT));
         return count < 0 || !Number.isFinite(count) ? '' : Cast.toString(args.STRING).repeat(count);
     }
 
-    changeCase (args) {
+    changeCase (args: {STRING: Input; CASE: Input}) {
         const string = Cast.toString(args.STRING);
         return args.CASE === 'uppercase' ? string.toUpperCase() : string.toLowerCase();
     }
 
-    trim (args) {
+    trim (args: {STRING: Input}) {
         return Cast.toString(args.STRING).trim();
     }
 
-    _mod (n, modulus) {
+    _mod (n: number, modulus: number) {
         let result = n % modulus;
         // Scratch mod uses floored division instead of truncated division.
         if (result / modulus < 0) result += modulus;
         return result;
     }
 
-    mod (args) {
+    mod (args: Operands<'NUM'>) {
         const count = operandCount(args);
         let result = this._mod(Cast.toNumber(args.NUM1), Cast.toNumber(args.NUM2));
         for (let i = 3; i <= count; i++) {
@@ -253,11 +261,11 @@ class Scratch3OperatorsBlocks {
         return '\n';
     }
 
-    round (args) {
+    round (args: {NUM: Input}) {
         return Math.round(Cast.toNumber(args.NUM));
     }
 
-    mathop (args) {
+    mathop (args: {OPERATOR: Input; NUM: Input}) {
         const operator = Cast.toString(args.OPERATOR).toLowerCase();
         const n = Cast.toNumber(args.NUM);
         switch (operator) {
@@ -280,4 +288,4 @@ class Scratch3OperatorsBlocks {
     }
 }
 
-module.exports = Scratch3OperatorsBlocks;
+export = Scratch3OperatorsBlocks;

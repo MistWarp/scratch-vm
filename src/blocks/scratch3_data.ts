@@ -1,7 +1,32 @@
-const Cast = require('../util/cast');
+import type Target = require('../engine/target');
+import type Variable = require('../engine/variable');
+type Input = Exclude<Variable['value'], unknown[]>;
+type Field = {id: string; name: string};
+interface Runtime {
+    runtimeOptions: {caseSensitiveLists: boolean};
+    monitorBlocks: {
+        changeBlock (change: {id: string; element: 'checkbox'; value: boolean}, runtime: Runtime): void;
+    };
+}
+interface Util {
+    thread: {updateMonitor: boolean};
+    target: Pick<Target, 'lookupOrCreateVariable' | 'lookupOrCreateList'>;
+    ioQuery (device: 'cloud', method: 'requestUpdateVariable', args: [string, Input]): void;
+}
+
+const getList = (target: Util['target'], field: Field) => {
+    const list = target.lookupOrCreateList(field.id, field.name);
+    if (!isList(list)) throw new TypeError('Expected a list variable');
+    return list;
+};
+const isList = (variable: Variable): variable is Variable & {value: Input[]} => Array.isArray(variable.value);
+
+import Cast = require('../util/cast');
 
 class Scratch3DataBlocks {
-    constructor (runtime) {
+    runtime: Runtime;
+
+    constructor (runtime: Runtime) {
         /**
          * The runtime instantiating this block package.
          * @type {Runtime}
@@ -36,13 +61,13 @@ class Scratch3DataBlocks {
         };
     }
 
-    getVariable (args, util) {
+    getVariable (args: {VARIABLE: Field}, util: Util) {
         const variable = util.target.lookupOrCreateVariable(
             args.VARIABLE.id, args.VARIABLE.name);
         return variable.value;
     }
 
-    setVariableTo (args, util) {
+    setVariableTo (args: {VARIABLE: Field; VALUE: Input}, util: Util) {
         const variable = util.target.lookupOrCreateVariable(
             args.VARIABLE.id, args.VARIABLE.name);
         variable.value = args.VALUE;
@@ -52,7 +77,7 @@ class Scratch3DataBlocks {
         }
     }
 
-    changeVariableBy (args, util) {
+    changeVariableBy (args: {VARIABLE: Field; VALUE: Input}, util: Util) {
         const variable = util.target.lookupOrCreateVariable(
             args.VARIABLE.id, args.VARIABLE.name);
         const castedValue = Cast.toNumber(variable.value);
@@ -65,7 +90,7 @@ class Scratch3DataBlocks {
         }
     }
 
-    changeMonitorVisibility (id, visible) {
+    changeMonitorVisibility (id: string, visible: boolean) {
         // Send the monitor blocks an event like the flyout checkbox event.
         // This both updates the monitor state and changes the isMonitored block flag.
         this.runtime.monitorBlocks.changeBlock({
@@ -75,25 +100,24 @@ class Scratch3DataBlocks {
         }, this.runtime);
     }
 
-    showVariable (args) {
+    showVariable (args: {VARIABLE: Field}) {
         this.changeMonitorVisibility(args.VARIABLE.id, true);
     }
 
-    hideVariable (args) {
+    hideVariable (args: {VARIABLE: Field}) {
         this.changeMonitorVisibility(args.VARIABLE.id, false);
     }
 
-    showList (args) {
+    showList (args: {LIST: Field}) {
         this.changeMonitorVisibility(args.LIST.id, true);
     }
 
-    hideList (args) {
+    hideList (args: {LIST: Field}) {
         this.changeMonitorVisibility(args.LIST.id, false);
     }
 
-    getListContents (args, util) {
-        const list = util.target.lookupOrCreateList(
-            args.LIST.id, args.LIST.name);
+    getListContents (args: {LIST: Field}, util: Util) {
+        const list = getList(util.target, args.LIST);
 
         // If block is running for monitors, return copy of list as an array if changed.
         if (util.thread.updateMonitor) {
@@ -125,16 +149,14 @@ class Scratch3DataBlocks {
 
     }
 
-    addToList (args, util) {
-        const list = util.target.lookupOrCreateList(
-            args.LIST.id, args.LIST.name);
+    addToList (args: {LIST: Field; ITEM: Input}, util: Util) {
+        const list = getList(util.target, args.LIST);
         list.value.push(args.ITEM);
         list._monitorUpToDate = false;
     }
 
-    deleteOfList (args, util) {
-        const list = util.target.lookupOrCreateList(
-            args.LIST.id, args.LIST.name);
+    deleteOfList (args: {LIST: Field; INDEX: Input}, util: Util) {
+        const list = getList(util.target, args.LIST);
         const index = Cast.toListIndex(args.INDEX, list.value.length, true);
         if (index === Cast.LIST_INVALID) {
             return;
@@ -146,18 +168,16 @@ class Scratch3DataBlocks {
         list._monitorUpToDate = false;
     }
 
-    deleteAllOfList (args, util) {
-        const list = util.target.lookupOrCreateList(
-            args.LIST.id, args.LIST.name);
+    deleteAllOfList (args: {LIST: Field}, util: Util) {
+        const list = getList(util.target, args.LIST);
         list.value = [];
         list._searchIndex = null;
         return;
     }
 
-    insertAtList (args, util) {
+    insertAtList (args: {ITEM: Input; LIST: Field; INDEX: Input}, util: Util) {
         const item = args.ITEM;
-        const list = util.target.lookupOrCreateList(
-            args.LIST.id, args.LIST.name);
+        const list = getList(util.target, args.LIST);
         const index = Cast.toListIndex(args.INDEX, list.value.length + 1, false);
         if (index === Cast.LIST_INVALID) {
             return;
@@ -166,10 +186,9 @@ class Scratch3DataBlocks {
         list._monitorUpToDate = false;
     }
 
-    replaceItemOfList (args, util) {
+    replaceItemOfList (args: {ITEM: Input; LIST: Field; INDEX: Input}, util: Util) {
         const item = args.ITEM;
-        const list = util.target.lookupOrCreateList(
-            args.LIST.id, args.LIST.name);
+        const list = getList(util.target, args.LIST);
         const index = Cast.toListIndex(args.INDEX, list.value.length, false);
         if (index === Cast.LIST_INVALID) {
             return;
@@ -178,9 +197,8 @@ class Scratch3DataBlocks {
         list._monitorUpToDate = false;
     }
 
-    getItemOfList (args, util) {
-        const list = util.target.lookupOrCreateList(
-            args.LIST.id, args.LIST.name);
+    getItemOfList (args: {LIST: Field; INDEX: Input}, util: Util) {
+        const list = getList(util.target, args.LIST);
         const index = Cast.toListIndex(args.INDEX, list.value.length, false);
         if (index === Cast.LIST_INVALID) {
             return '';
@@ -188,10 +206,9 @@ class Scratch3DataBlocks {
         return list.value[index - 1];
     }
 
-    getItemNumOfList (args, util) {
+    getItemNumOfList (args: {ITEM: Input; LIST: Field}, util: Util) {
         const item = args.ITEM;
-        const list = util.target.lookupOrCreateList(
-            args.LIST.id, args.LIST.name);
+        const list = getList(util.target, args.LIST);
 
         if (this.runtime && this.runtime.runtimeOptions.caseSensitiveLists) {
             return list.value.indexOf(item) + 1;
@@ -220,22 +237,19 @@ class Scratch3DataBlocks {
         return 0;
     }
 
-    listjson (args, util) {
-        const list = util.target.lookupOrCreateList(
-            args.LIST.id, args.LIST.name);
+    listjson (args: {LIST: Field}, util: Util) {
+        const list = getList(util.target, args.LIST);
         return JSON.stringify(list.value);
     }
 
-    lengthOfList (args, util) {
-        const list = util.target.lookupOrCreateList(
-            args.LIST.id, args.LIST.name);
+    lengthOfList (args: {LIST: Field}, util: Util) {
+        const list = getList(util.target, args.LIST);
         return list.value.length;
     }
 
-    listContainsItem (args, util) {
+    listContainsItem (args: {ITEM: Input; LIST: Field}, util: Util) {
         const item = args.ITEM;
-        const list = util.target.lookupOrCreateList(
-            args.LIST.id, args.LIST.name);
+        const list = getList(util.target, args.LIST);
         if (this.runtime && this.runtime.runtimeOptions.caseSensitiveLists) {
             return list.value.indexOf(item) !== -1;
         }
@@ -253,4 +267,4 @@ class Scratch3DataBlocks {
     }
 }
 
-module.exports = Scratch3DataBlocks;
+export = Scratch3DataBlocks;
