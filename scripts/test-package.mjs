@@ -27,6 +27,12 @@ try {
         if (!key.includes('*')) require.resolve('scratch-vm' + key.slice(1));
     }
     fs.writeFileSync(path.join(cwd, 'check.ts'), [
+        "import adapter = require('scratch-vm/adapter');",
+        "import AssetManager = require('scratch-vm/asset-manager');",
+        "const blocks = adapter({xml: {outerHTML: '<xml/>'}});",
+        "declare const manager: AssetManager;",
+        "manager.on('change', () => manager.serializeAssets());",
+        "const path: string = AssetManager.normalizePath('data/item.txt');",
         "import WorkerDispatch = require('scratch-vm/src/dispatch/worker-dispatch');",
         "import central = require('scratch-vm/src/dispatch/central-dispatch');",
         "declare const worker: Worker;",
@@ -46,6 +52,8 @@ try {
         "const monitor: MonitorRecord | undefined = new MonitorState().get('example');",
         "type Assert<T extends true> = T;",
         "type Typed<T> = 0 extends (1 & T) ? false : true;",
+        "type ParsedOpcode = Assert<Typed<typeof blocks[number]['opcode']>>;",
+        "type AssetId = Assert<Typed<ReturnType<AssetManager['serializeAssets']>[number]['assetId']>>;",
         "type Receiver = Assert<Parameters<typeof WorkerDispatch._onMessage>['length'] extends 1 ? true : false>;",
         "type Monitor = Assert<Typed<ReturnType<MonitorState['get']>>>;",
         "type Context = Assert<Typed<ReturnType<typeof getFractchContext>['targets'][number]>>;",

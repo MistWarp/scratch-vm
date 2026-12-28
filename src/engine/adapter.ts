@@ -1,6 +1,31 @@
-const mutationAdapter = require('./mutation-adapter');
+interface Tag {
+    name: string;
+    attribs: Record<string, string>;
+    children: Tag[];
+    data?: string;
+}
+interface Block {
+    id: string;
+    opcode: string;
+    inputs: Record<string, {name: string; block: string; shadow: string | null}>;
+    fields: Record<string, {name: string; id?: string; value: string; variableType?: string}>;
+    next: string | null;
+    topLevel: boolean;
+    parent: string | null;
+    shadow: boolean;
+    x?: string;
+    y?: string;
+    booleanToggle: boolean;
+    comment?: string;
+    mutation?: ReturnType<typeof mutationAdapter>;
+}
+declare function require (name: 'htmlparser2'): {
+    parseDOM (xml: string, options: {decodeEntities: boolean}): Tag[];
+};
+
+import mutationAdapter = require('./mutation-adapter');
 const html = require('htmlparser2');
-const uid = require('../util/uid');
+import uid = require('../util/uid');
 
 /**
  * Convert and an individual block DOM to the representation tree.
@@ -11,13 +36,13 @@ const uid = require('../util/uid');
  * @param {?string} parent Parent block ID.
  * @return {undefined}
  */
-const domToBlock = function (blockDOM, blocks, isTopBlock, parent) {
+const domToBlock = function (blockDOM: Tag, blocks: Record<string, Block>, isTopBlock: boolean, parent: string | null) {
     if (!blockDOM.attribs.id) {
         blockDOM.attribs.id = uid();
     }
 
     // Block skeleton.
-    const block = {
+    const block: Block = {
         id: blockDOM.attribs.id, // Block ID
         opcode: blockDOM.attribs.type, // For execution, "event_whengreenflag".
         inputs: {}, // Inputs to this block and the blocks they point to.
@@ -38,8 +63,8 @@ const domToBlock = function (blockDOM, blocks, isTopBlock, parent) {
     for (let i = 0; i < blockDOM.children.length; i++) {
         const xmlChild = blockDOM.children[i];
         // Enclosed blocks and shadows
-        let childBlockNode = null;
-        let childShadowNode = null;
+        let childBlockNode: Tag | null = null;
+        let childShadowNode: Tag | null = null;
         for (let j = 0; j < xmlChild.children.length; j++) {
             const grandChildNode = xmlChild.children[j];
             if (!grandChildNode.name) {
@@ -95,6 +120,7 @@ const domToBlock = function (blockDOM, blocks, isTopBlock, parent) {
         case 'value':
         case 'statement':
         {
+            if (!childBlockNode) throw new TypeError('Missing block for input');
             // Recursively generate block structure for input block.
             domToBlock(childBlockNode, blocks, false, block.id);
             if (childShadowNode && childBlockNode !== childShadowNode) {
@@ -138,9 +164,9 @@ const domToBlock = function (blockDOM, blocks, isTopBlock, parent) {
  * @param {Element} blocksDOM DOM tree for this event.
  * @return {Array.<object>} Usable list of blocks from this CREATE event.
  */
-const domToBlocks = function (blocksDOM) {
+const domToBlocks = function (blocksDOM: Tag[]) {
     // At this level, there could be multiple blocks adjacent in the DOM tree.
-    const blocks = {};
+    const blocks: Record<string, Block> = {};
     for (let i = 0; i < blocksDOM.length; i++) {
         const block = blocksDOM[i];
         if (!block.name || !block.attribs) {
@@ -152,7 +178,7 @@ const domToBlocks = function (blocksDOM) {
         }
     }
     // Flatten blocks object into a list.
-    const blocksList = [];
+    const blocksList: Block[] = [];
     for (const b in blocks) {
         if (!Object.prototype.hasOwnProperty.call(blocks, b)) continue;
         blocksList.push(blocks[b]);
@@ -166,10 +192,12 @@ const domToBlocks = function (blocksDOM) {
  * @param {object} e `Blockly.events.create` or `Blockly.events.endDrag`
  * @return {Array.<object>} List of blocks from this CREATE event.
  */
-const adapter = function (e) {
+function adapter (e: {xml: {outerHTML: string}}): Block[];
+function adapter (e: unknown): Block[] | undefined;
+function adapter (e: unknown) {
     // Validate input
-    if (typeof e !== 'object') return;
-    if (typeof e.xml !== 'object') return;
+    if (!e || typeof e !== 'object' || !('xml' in e)) return;
+    if (!e.xml || typeof e.xml !== 'object' || !('outerHTML' in e.xml) || typeof e.xml.outerHTML !== 'string') return;
 
     const dom = html.parseDOM(e.xml.outerHTML, {decodeEntities: true});
     // A frame drag carries every script inside the frame, wrapped in one <xml>.
@@ -177,6 +205,6 @@ const adapter = function (e) {
         return domToBlocks(dom[0].children);
     }
     return domToBlocks(dom);
-};
+}
 
-module.exports = adapter;
+export = adapter;

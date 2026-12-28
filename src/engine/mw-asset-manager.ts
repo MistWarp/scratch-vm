@@ -1,6 +1,37 @@
+interface AssetType {
+    contentType: string;
+    name: string;
+    runtimeFormat: string;
+    immutable: boolean;
+}
+interface Asset {
+    assetId: string;
+    dataFormat: string;
+    data: Uint8Array<ArrayBuffer>;
+}
+interface Runtime {
+    storage?: {
+        AssetType: {CustomAsset?: AssetType};
+        createAsset (kind: AssetType, format: string, data: Uint8Array, id: null, generate: true): Asset;
+        load (kind: AssetType, id: string, format: string): Promise<Asset>;
+    };
+    wrapAssetRequest (load: () => Promise<Asset>): Promise<Asset>;
+}
+const hasStorage = (runtime: Runtime): runtime is Runtime & {storage: NonNullable<Runtime['storage']>} =>
+    !!runtime.storage;
+
+interface Changes {
+    on (event: 'change', listener: () => void): this;
+    once (event: 'change', listener: () => void): this;
+    off (event: 'change', listener: () => void): this;
+    removeListener (event: 'change', listener: () => void): this;
+    emit (event: 'change'): boolean;
+}
+declare function require (name: 'events'): new () => Changes;
+const isUnknownArray: (value: unknown) => value is unknown[] = Array.isArray;
 const EventEmitter = require('events');
-const AssetUtil = require('../util/tw-asset-util');
-const log = require('../util/log');
+import AssetUtil = require('../util/tw-asset-util');
+import log = require('../util/log');
 
 const FALLBACK_ASSET_TYPE = {
     contentType: 'application/octet-stream',
@@ -9,7 +40,7 @@ const FALLBACK_ASSET_TYPE = {
     immutable: true
 };
 
-const CONTENT_TYPES = {
+const CONTENT_TYPES: Record<string, string> = {
     png: 'image/png',
     jpg: 'image/jpeg',
     jpeg: 'image/jpeg',
@@ -27,40 +58,47 @@ const CONTENT_TYPES = {
     html: 'text/html'
 };
 
-const getContentType = dataFormat => CONTENT_TYPES[dataFormat] || 'application/octet-stream';
+const getContentType = (dataFormat: string) => CONTENT_TYPES[dataFormat] || 'application/octet-stream';
 
 const UNSAFE_PATH_CHARS = '<>:"|?*';
 
-const stripUnsafe = segment => Array.from(segment)
+const stripUnsafe = (segment: string) => Array.from(segment)
     .filter(character => character.charCodeAt(0) > 0x1f && !UNSAFE_PATH_CHARS.includes(character))
     .join('');
 
-const normalizePath = path => String(path)
+const normalizePath = (path: string) => String(path)
     .replace(/\\/g, '/')
     .split('/')
     .map(segment => stripUnsafe(segment.trim()))
     .filter(segment => segment !== '' && segment !== '.' && segment !== '..')
     .join('/');
 
-const getFolder = path => {
+const getFolder = (path: string) => {
     const index = path.lastIndexOf('/');
     return index === -1 ? '' : path.substring(0, index);
 };
 
-const getBaseName = path => {
+const getBaseName = (path: string) => {
     const index = path.lastIndexOf('/');
     return index === -1 ? path : path.substring(index + 1);
 };
 
 class AssetManager extends EventEmitter {
-    constructor (runtime) {
+    static getContentType: typeof getContentType;
+    static getFolder: typeof getFolder;
+    static normalizePath: typeof normalizePath;
+    runtime: Runtime;
+    assets: {name: string; asset: Asset}[];
+    _objectURLs: Map<string, string>;
+
+    constructor (runtime: Runtime) {
         super();
 
         this.runtime = runtime;
 
         this.assets = [];
 
-        this._objectURLs = new Map();
+        this._objectURLs = new Map<string, string>();
     }
 
     get assetType () {
@@ -71,7 +109,7 @@ class AssetManager extends EventEmitter {
         return FALLBACK_ASSET_TYPE;
     }
 
-    getUnusedName (path) {
+    getUnusedName (path: string) {
         const normalized = normalizePath(path) || 'asset';
         if (!this.getAsset(normalized)) {
             return normalized;
@@ -90,17 +128,17 @@ class AssetManager extends EventEmitter {
         }
     }
 
-    getAsset (name) {
+    getAsset (name: string) {
         const normalized = normalizePath(name).toLowerCase();
         return this.assets.find(i => i.name.toLowerCase() === normalized) || null;
     }
 
-    listFolder (folder) {
+    listFolder (folder: string) {
         const normalized = normalizePath(folder);
         return this.assets.filter(i => getFolder(i.name).toLowerCase() === normalized.toLowerCase());
     }
 
-    addAsset (name, asset) {
+    addAsset (name: string, asset: Asset) {
         const normalized = normalizePath(name);
         if (!normalized) {
             return;
@@ -115,7 +153,8 @@ class AssetManager extends EventEmitter {
         this.changed();
     }
 
-    createAsset (name, data, dataFormat) {
+    createAsset (name: string, data: Uint8Array, dataFormat: string) {
+        if (!hasStorage(this.runtime)) throw new TypeError('Cannot create an asset without storage');
         const asset = this.runtime.storage.createAsset(
             this.assetType,
             dataFormat,
@@ -127,7 +166,7 @@ class AssetManager extends EventEmitter {
         return asset;
     }
 
-    renameAsset (index, newName) {
+    renameAsset (index: number, newName: string) {
         const entry = this.assets[index];
         const normalized = normalizePath(newName);
         if (!entry || !normalized || entry.name === normalized) {
@@ -139,7 +178,7 @@ class AssetManager extends EventEmitter {
         this.changed();
     }
 
-    deleteAsset (index) {
+    deleteAsset (index: number) {
         const entry = this.assets[index];
         if (!entry) {
             return;
@@ -149,7 +188,7 @@ class AssetManager extends EventEmitter {
         this.changed();
     }
 
-    deleteAssetByName (name) {
+    deleteAssetByName (name: string) {
         const normalized = normalizePath(name).toLowerCase();
         const index = this.assets.findIndex(i => i.name.toLowerCase() === normalized);
         if (index !== -1) {
@@ -157,13 +196,14 @@ class AssetManager extends EventEmitter {
         }
     }
 
-    getObjectURL (name) {
+    getObjectURL (name: string) {
         const entry = this.getAsset(name);
         if (!entry) {
             return '';
         }
-        if (this._objectURLs.has(entry.name)) {
-            return this._objectURLs.get(entry.name);
+        const existing = this._objectURLs.get(entry.name);
+        if (existing !== undefined) {
+            return existing;
         }
         if (typeof URL === 'undefined' || typeof Blob === 'undefined' || !URL.createObjectURL) {
             return '';
@@ -176,7 +216,7 @@ class AssetManager extends EventEmitter {
         return url;
     }
 
-    releaseObjectURL (name) {
+    releaseObjectURL (name: string) {
         const url = this._objectURLs.get(name);
         if (url) {
             URL.revokeObjectURL(url);
@@ -214,12 +254,12 @@ class AssetManager extends EventEmitter {
         return this.assets.map(i => i.asset);
     }
 
-    async deserialize (json, zip, keepExisting) {
+    async deserialize (json: unknown, zip: Parameters<typeof AssetUtil.getByMd5ext>[1], keepExisting?: boolean) {
         if (!keepExisting) {
             this.clear();
         }
 
-        if (!Array.isArray(json)) {
+        if (!isUnknownArray(json)) {
             return;
         }
 
@@ -229,12 +269,14 @@ class AssetManager extends EventEmitter {
             }
 
             try {
+                if (!('name' in entry) || !('md5ext' in entry)) continue;
                 const name = entry.name;
                 const md5ext = entry.md5ext;
                 if (typeof name !== 'string' || typeof md5ext !== 'string' || this.getAsset(name)) {
                     continue;
                 }
 
+                if (!hasStorage(this.runtime)) throw new TypeError('Cannot load an asset without storage');
                 const asset = await AssetUtil.getByMd5ext(this.runtime, zip, this.assetType, md5ext);
                 this.addAsset(name, asset);
             } catch (e) {
@@ -244,7 +286,8 @@ class AssetManager extends EventEmitter {
     }
 }
 
-module.exports = AssetManager;
-module.exports.getContentType = getContentType;
-module.exports.getFolder = getFolder;
-module.exports.normalizePath = normalizePath;
+AssetManager.getContentType = getContentType;
+AssetManager.getFolder = getFolder;
+AssetManager.normalizePath = normalizePath;
+
+export = AssetManager;
