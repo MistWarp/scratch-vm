@@ -45,6 +45,8 @@ declare namespace Target {
         };
     }
     interface BlockStore {
+        getProcedureParamNamesAndIds (name: string): [string[], string[]];
+        getProcedureParamNamesIdsAndDefaults (name: string): [string[], string[], (string | number | boolean)[]] | null;
         revision: number;
         getBlock (id: string): (Sprite.Block & {comment?: string}) | undefined;
         resetCache (): void;

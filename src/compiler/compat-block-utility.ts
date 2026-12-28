@@ -1,21 +1,22 @@
-// @ts-check
-
-const BlockUtility = require('../engine/block-utility');
+import BlockUtility = require('../engine/block-utility');
 
 class CompatibilityLayerBlockUtility extends BlockUtility {
+    _stackFrame: BlockUtility.Context;
+    _startedBranch: [number, boolean] | null;
+
     constructor () {
         super();
         this._stackFrame = {};
         this._startedBranch = null;
     }
 
-    get stackFrame () {
+    get stackFrame (): BlockUtility.Context | null {
         const thread = this.thread;
         if (!thread) return thread;
         return thread.compatibilityStackFrame || (thread.compatibilityStackFrame = {});
     }
 
-    startBranch (branchNumber, isLoop) {
+    startBranch (branchNumber: number, isLoop: boolean) {
         this._startedBranch = [branchNumber, isLoop];
     }
 
@@ -34,7 +35,7 @@ class CompatibilityLayerBlockUtility extends BlockUtility {
         throw new Error('getParam is not supported by this BlockUtility');
     }
 
-    init (thread, fakeBlockId, stackFrame) {
+    init (thread: BlockUtility.Thread, fakeBlockId: string, stackFrame: BlockUtility.Context | null) {
         this.thread = thread;
         this.sequencer = thread.target.runtime.sequencer;
         this._startedBranch = null;
@@ -44,4 +45,4 @@ class CompatibilityLayerBlockUtility extends BlockUtility {
 }
 
 // Export a single instance to be reused.
-module.exports = new CompatibilityLayerBlockUtility();
+export = new CompatibilityLayerBlockUtility();
