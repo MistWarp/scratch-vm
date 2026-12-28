@@ -1,15 +1,50 @@
+import reader = require('./read-zip-entry');
+type ZipEntry = Parameters<typeof reader.readZipEntryOnce>[0];
+interface Zip {
+    file (name: string): ZipEntry | null;
+    file (pattern: RegExp): ZipEntry[];
+}
+interface Kind {
+    name: string;
+}
+interface Asset {
+    data: Uint8Array;
+    assetType: Kind;
+    dataFormat: string;
+    assetId: string;
+}
+interface Storage {
+    AssetType: {Sound: Kind; ImageVector: Kind; ImageBitmap: Kind};
+    DataFormat: {WAV: string; MP3: string; OGG?: string};
+    createAsset (type: Kind | null, format: string, data: Uint8Array, assetId: string | null, generate: boolean): Asset;
+}
+interface Media {
+    name: string;
+    md5: string;
+    assetId: string;
+    dataFormat: string;
+    asset?: Asset;
+    textLayerMD5?: string;
+    textLayerAsset?: Asset;
+}
+interface Runtime {
+    storage?: Storage;
+}
+declare function require (name: '@turbowarp/jszip'): {support: {uint8array: boolean}};
+
 const JSZip = require('@turbowarp/jszip');
-const log = require('../util/log');
-const {readZipEntryOnce} = require('./read-zip-entry');
+import log = require('../util/log');
+const {readZipEntryOnce} = reader;
 
 // A single asset can be referenced by several sprites. JSZip otherwise
 // inflates it, hashes it, and creates the same storage asset once per reference.
 // Key first by storage so a zip reused with another runtime cannot return an
 // asset created by an incompatible storage instance. Weak keys allow both
 // levels to disappear after loading.
-const assetPromises = new WeakMap();
+const assetPromises = new WeakMap<Storage, WeakMap<ZipEntry, Map<string, Promise<Asset>>>>();
 
-const createAssetOnce = function (file, storage, assetType, dataFormat, assetId, generateId) {
+const createAssetOnce = function (file: ZipEntry, storage: Storage, assetType: Kind | null, dataFormat: string,
+    assetId: string | null, generateId: boolean) {
     let byFile = assetPromises.get(storage);
     if (!byFile) {
         byFile = new WeakMap();
@@ -34,11 +69,11 @@ const createAssetOnce = function (file, storage, assetType, dataFormat, assetId,
     return promise;
 };
 
-const extensionOf = fileName => fileName.slice(fileName.lastIndexOf('.') + 1).toLowerCase();
+const extensionOf = (fileName: string) => fileName.slice(fileName.lastIndexOf('.') + 1).toLowerCase();
 
-const escapeRegExp = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const findSoundStoredWithAnotherExtension = function (zip, fileName) {
+const findSoundStoredWithAnotherExtension = function (zip: Zip, fileName: string) {
     const dot = fileName.lastIndexOf('.');
     if (dot === -1) return null;
     const assetId = escapeRegExp(fileName.slice(0, dot));
@@ -58,7 +93,7 @@ const findSoundStoredWithAnotherExtension = function (zip, fileName) {
  * into the runtime storage cache, the sound was already stored, or an error has
  * occurred.
  */
-const deserializeSound = function (sound, runtime, zip, assetFileName) {
+const deserializeSound = function (sound: Media, runtime: Runtime, zip?: Zip | null, assetFileName?: string) {
     const fileName = assetFileName ? assetFileName : sound.md5;
     const storage = runtime.storage;
     if (!storage) {
@@ -130,7 +165,8 @@ const deserializeSound = function (sound, runtime, zip, assetFileName) {
  * into the runtime storage cache, the costume was already stored, or an error has
  * occurred.
  */
-const deserializeCostume = function (costume, runtime, zip, assetFileName, textLayerFileName) {
+const deserializeCostume = function (costume: Media, runtime: Runtime, zip?: Zip | null, assetFileName?: string,
+    textLayerFileName?: string) {
     const storage = runtime.storage;
     const assetId = costume.assetId;
     const fileName = assetFileName ? assetFileName :
@@ -147,7 +183,7 @@ const deserializeCostume = function (costume, runtime, zip, assetFileName, textL
         return Promise.resolve(storage.createAsset(
             costume.asset.assetType,
             costume.asset.dataFormat,
-            new Uint8Array(Object.keys(costume.asset.data).map(key => costume.asset.data[key])),
+            new Uint8Array(Object.keys(costume.asset.data).map(key => costume.asset!.data[key as `${number}`])),
             null,
             true
         )).then(asset => {
@@ -191,7 +227,7 @@ const deserializeCostume = function (costume, runtime, zip, assetFileName, textL
     // that was opened in Scratch 2.0. In this case, set costume.textLayerAsset.
     let textLayerFilePromise;
     if (costume.textLayerMD5) {
-        const textLayerFile = zip.file(textLayerFileName);
+        const textLayerFile = zip.file(textLayerFileName!);
         if (!textLayerFile) {
             log.error(`Could not find text layer file associated with the ${costume.name} costume.`);
             return Promise.resolve(null);
@@ -229,7 +265,7 @@ const deserializeCostume = function (costume, runtime, zip, assetFileName, textL
     ]);
 };
 
-module.exports = {
+export = {
     deserializeSound,
     deserializeCostume
 };

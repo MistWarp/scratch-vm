@@ -1,10 +1,53 @@
+import zipReader = require('./read-zip-entry');
+import schemas = require('./validator-schemas');
+
+type Binary = ArrayBuffer | ArrayBufferView;
+type Input = Binary | string;
+type Project = Record<string, unknown> & {projectVersion?: 2 | 3};
+type Entry = Parameters<typeof zipReader.readZipEntry>[0] & {
+    _data?: {
+        compressedContent?: Uint8Array<ArrayBuffer>;
+        compressedSize?: number;
+        compression?: {magic: string};
+    };
+};
+interface Archive {
+    file (pattern: RegExp): Entry[];
+    file (name: string): Entry | null;
+}
+interface ValidationFailure {
+    validationError: string;
+    sb3Errors: unknown;
+    sb2Errors: unknown;
+}
+type Failure = Error | string | ValidationFailure;
+type Callback<T> = (error: Failure | null, result?: T) => void;
+type Unpacked = [string, Archive | null];
+type Progress = (stage: 'unzipping' | 'parsing' | 'checking', loaded: number, total: number) => void;
+type Validator = { (input: Project): boolean; errors?: unknown };
+type SchemaName = keyof typeof schemas.SCHEMAS;
+interface Registry {
+    compile (schema: object): Validator;
+    getSchema (id: string): unknown;
+    addSchema (schema: object): unknown;
+}
+type ReaderClass = new () => {readProject (input: unknown[]): {outputJson (): Project}};
+declare function require (name: '@turbowarp/jszip'): {loadAsync (input: Binary): Promise<Archive>};
+declare function require (name: 'scratch-parser/lib/unpack'):
+    (input: Input, isSprite: boolean, callback: Callback<Unpacked>, progress: Progress) => void;
+declare function require (name: 'scratch-parser/lib/parse'): (input: string, callback: Callback<Project>) => void;
+declare function require (name: '../scsf-bundle.js'): {Reader: ReaderClass};
+declare function require (name: '@turbowarp/sb3fix'): {fixJSON (input: Project): Project};
+declare function require (name: 'ajv'): (options: {meta: false; validateSchema: false}) => Registry;
+declare function require (name: `./validators/${SchemaName}.generated.js`): Validator;
+
 const JSZip = require('@turbowarp/jszip');
-const log = require('../util/log');
-const {readZipEntry} = require('./read-zip-entry');
+import log = require('../util/log');
+const {readZipEntry} = zipReader;
 const unpack = require('scratch-parser/lib/unpack');
 const parse = require('scratch-parser/lib/parse');
 // Loaded only for scsf projects.
-let scsfReader;
+let scsfReader: ReaderClass | null | undefined;
 const getScsfReader = () => {
     if (typeof scsfReader === 'undefined') {
         try {
@@ -19,12 +62,12 @@ const getScsfReader = () => {
 // Building the schema validators with ajv is a large part of loading a project, so they are precompiled by
 // tools/generate-validators.js, and each is only loaded when first used (an sb3 project needs just the sb3 one). If a
 // precompiled validator is missing, it is built at runtime instead.
-const {SCHEMAS, prepareAjv} = require('./validator-schemas');
+const {SCHEMAS, prepareAjv} = schemas;
 
-let ajv = null;
-const lazyValidator = name => {
-    let validate = null;
-    const run = input => {
+let ajv: Registry | null = null;
+const lazyValidator = (name: SchemaName) => {
+    let validate: Validator | null = null;
+    const run: Validator = input => {
         if (!validate) {
             try {
                 validate = require(`./validators/${name}.generated.js`);
@@ -45,7 +88,7 @@ const validateSprite3 = lazyValidator('sprite3');
 const validateSb2 = lazyValidator('sb2');
 const validateSprite2 = lazyValidator('sprite2');
 
-const validateOnce = function (isSprite, input, callback) {
+const validateOnce = function (isSprite: boolean, input: Project, callback: Callback<Project>) {
     const validate3 = isSprite ? validateSprite3 : validateSb3;
     if (validate3(input)) {
         input.projectVersion = 3;
@@ -65,7 +108,7 @@ const validateOnce = function (isSprite, input, callback) {
     });
 };
 
-const validateWithFix = function (isSprite, input, callback) {
+const validateWithFix = function (isSprite: boolean, input: Project, callback: Callback<Project>) {
     validateOnce(isSprite, input, (err, result) => {
         if (!err) {
             callback(null, result);
@@ -89,7 +132,7 @@ const validateWithFix = function (isSprite, input, callback) {
     });
 };
 
-const parseProject = function (input, callback) {
+const parseProject = function (input: string, callback: Callback<Project>) {
     const hasBackspaceEscape = typeof input === 'string' &&
         (input.indexOf('\\b') !== -1 || input.indexOf('\\u0008') !== -1);
     if (typeof input === 'string' && !hasBackspaceEscape) {
@@ -102,7 +145,7 @@ const parseProject = function (input, callback) {
     return parse(input, callback);
 };
 
-const tryConvertScsf = function (content) {
+const tryConvertScsf = function (content: string) {
     // scsf projects are a JSON array; sb2/sb3 are objects. Sniff the first
     // non-whitespace character so we don't parse the whole project twice.
     if (typeof content === 'string') {
@@ -135,7 +178,7 @@ const SCSF_JSON_RE = /^([^/]*\/)?scsf\.json$/;
  * @param {*} input Project data.
  * @returns {boolean} True if it starts with the zip signature.
  */
-const looksLikeZip = function (input) {
+const looksLikeZip = function (input: Input) {
     if (typeof input === 'string') return false;
     let bytes = null;
     if (input instanceof ArrayBuffer) {
@@ -147,7 +190,7 @@ const looksLikeZip = function (input) {
     return !!bytes && bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b;
 };
 
-const unpackJson = function (input, isSprite, callback) {
+const unpackJson = function (input: Binary, isSprite: boolean, callback: Callback<Unpacked>) {
     const bytes = input instanceof ArrayBuffer ?
         new Uint8Array(input) :
         new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
@@ -167,7 +210,7 @@ const UNSTATED_JSON_BYTES = 256 * 1024 * 1024;
  * @param {object} entry A JSZip entry.
  * @returns {Promise<string>} The entry's text.
  */
-const readEntryTextViaJSZip = function (entry) {
+const readEntryTextViaJSZip = function (entry: Entry) {
     const stated = (entry._data && entry._data.uncompressedSize) || 0;
     // JSZip's UTF-8 decoder is a hand-written loop in the browser (there is no
     // Buffer to delegate to), and on a multi-megabyte project.json it costs far
@@ -177,7 +220,7 @@ const readEntryTextViaJSZip = function (entry) {
 };
 
 // Reads a stream into one buffer. (Response would do it, but loads all of Node's fetch implementation.)
-const readAll = async (stream, size) => {
+const readAll = async (stream: ReadableStream<Uint8Array>, size: number) => {
     const reader = stream.getReader();
     const limit = Math.max(size, UNSTATED_JSON_BYTES);
     let buffer = new Uint8Array(size || 65536);
@@ -208,7 +251,7 @@ const readAll = async (stream, size) => {
  * @param {Function} onProgress Called with the bytes unzipped so far.
  * @returns {Promise<string>} The entry's text.
  */
-const readEntryText = function (entry, onProgress) {
+const readEntryText = function (entry: Entry, onProgress: (loaded: number, total: number) => void) {
     const data = entry._data;
     const canGoNative = typeof DecompressionStream !== 'undefined' &&
         typeof Blob !== 'undefined' &&
@@ -222,13 +265,13 @@ const readEntryText = function (entry, onProgress) {
         return readEntryTextViaJSZip(entry);
     }
     const total = data.uncompressedSize || 0;
-    const compressedTotal = data.compressedSize || data.compressedContent.byteLength || 0;
+    const compressedTotal = data.compressedSize || data.compressedContent!.byteLength || 0;
     let compressedLoaded = 0;
     let lastProgress = -1;
     try {
         // Count compressed input instead of routing the much larger output
         // through another transform just to update the loading screen.
-        const counter = new TransformStream({
+        const counter = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
             transform (chunk, controller) {
                 compressedLoaded += chunk.byteLength;
                 const loaded = total && compressedTotal ?
@@ -241,7 +284,7 @@ const readEntryText = function (entry, onProgress) {
                 controller.enqueue(chunk);
             }
         });
-        const inflated = new Blob([data.compressedContent]).stream()
+        const inflated = new Blob([data.compressedContent!]).stream()
             .pipeThrough(counter)
             .pipeThrough(new DecompressionStream('deflate-raw'));
         // Decode in one go: stitching the string chunk by chunk costs about a second on a 175MB project.json.
@@ -261,7 +304,7 @@ const readEntryText = function (entry, onProgress) {
  * @param {Function} callback Called with (error, [json, zip]).
  * @returns {void}
  */
-const unzipProject = function (input, isSprite, callback, onProgress) {
+const unzipProject = function (input: Binary, isSprite: boolean, callback: Callback<Unpacked>, onProgress: Progress) {
     JSZip.loadAsync(input)
         .then(zip => {
             const entry = (!isSprite && zip.file(SCSF_JSON_RE)[0]) ||
@@ -288,18 +331,19 @@ const unzipProject = function (input, isSprite, callback, onProgress) {
  *     project is unzipped, parsed and validated, for the loading screen.
  * @returns {void}
  */
-module.exports = function (input, isSprite, callback, optOnProgress) {
+export = function (input: Input, isSprite: boolean, callback: Callback<[Project, Archive | null]>,
+    optOnProgress?: Progress) {
     const onProgress = optOnProgress || function () {};
     const canDecode = typeof TextDecoder !== 'undefined' &&
         (input instanceof ArrayBuffer || ArrayBuffer.isView(input));
     const unpackProject = canDecode ? (looksLikeZip(input) ? unzipProject : unpackJson) : unpack;
     // unpack (scratch-parser) ignores the extra argument; unzipProject uses it.
-    unpackProject(input, isSprite, (unpackError, unpackedProject) => {
+    unpackProject(input as Binary, isSprite, (unpackError, unpackedProject) => {
         if (unpackError) {
             callback(unpackError);
             return;
         }
-        const projectContent = tryConvertScsf(unpackedProject[0]);
+        const projectContent = tryConvertScsf(unpackedProject![0]);
         const size = typeof projectContent === 'string' ? projectContent.length : 0;
         onProgress('parsing', 0, size);
         // Let the browser paint the new loading stage before JSON.parse blocks
@@ -311,12 +355,12 @@ module.exports = function (input, isSprite, callback, optOnProgress) {
                     return;
                 }
                 onProgress('checking', 0, size);
-                validateWithFix(isSprite, parsedProject, (validationError, validatedProject) => {
+                validateWithFix(isSprite, parsedProject!, (validationError, validatedProject) => {
                     if (validationError) {
                         callback(validationError);
                         return;
                     }
-                    callback(null, [validatedProject, unpackedProject[1]]);
+                    callback(null, [validatedProject!, unpackedProject![1]]);
                 });
             });
         }, 0);

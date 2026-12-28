@@ -1,10 +1,36 @@
-const {FRACTCH_MAP_COMMENT_MAGIC, isMapComment, remapMapCommentText} = require('./reserved-comments');
+import reserved = require('./reserved-comments');
+
+type IdMap = Record<string, string>;
+interface Comment {
+    blockId?: string | null;
+    text: string;
+    extraText?: string;
+}
+interface Block {
+    parent?: string | null;
+    next?: string | null;
+    comment?: string;
+    inputs: Record<string, (number | string | unknown[] | null)[]>;
+}
+interface Target {
+    variables: object;
+    lists: object;
+    broadcasts: object;
+    blocks: Record<string, Block | unknown[]>;
+    comments: Record<string, Comment>;
+    frames?: Record<string, {blocks?: string[]}>;
+}
+interface CommentMap {
+    [name: string]: Record<string, {before?: unknown}>;
+}
+
+const {FRACTCH_MAP_COMMENT_MAGIC, isMapComment, remapMapCommentText} = reserved;
 
 // We don't generate new IDs using numbers at this time because their enumeration
 // order can affect script execution order as they always come first.
 // https://tc39.es/ecma262/#sec-ordinaryownpropertykeys
 const SOUP = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!#%()*+,-./:;=?@[]^_`{|}~';
-const generateId = i => {
+const generateId = (i: number) => {
     let str = '';
     while (i >= 0) {
         str = SOUP[i % SOUP.length] + str;
@@ -14,6 +40,10 @@ const generateId = i => {
 };
 
 class Pool {
+    generatedIds: Map<string, string>;
+    references: Map<string, number>;
+    skippedIds: Set<string>;
+
     constructor () {
         this.generatedIds = new Map();
         this.references = new Map();
@@ -22,10 +52,10 @@ class Pool {
         // We don't bother listing many here because most would take more than ten million items to be used
         this.skippedIds.add('of');
     }
-    skip (id) {
+    skip (id: string) {
         this.skippedIds.add(id);
     }
-    addReference (id) {
+    addReference (id: string) {
         const currentCount = this.references.get(id) || 0;
         this.references.set(id, currentCount + 1);
     }
@@ -48,9 +78,9 @@ class Pool {
             i++;
         }
     }
-    getNewId (originalId) {
+    getNewId (originalId: string) {
         if (this.generatedIds.has(originalId)) {
-            return this.generatedIds.get(originalId);
+            return this.generatedIds.get(originalId)!;
         }
         return originalId;
     }
@@ -58,9 +88,9 @@ class Pool {
 
 const COMMENT_TEXT_LIMIT = 8000;
 
-const fullCommentText = comment => comment.text + (typeof comment.extraText === 'string' ? comment.extraText : '');
+const fullCommentText = (comment: Comment) => comment.text + (typeof comment.extraText === 'string' ? comment.extraText : '');
 
-const setCommentText = (comment, text) => {
+const setCommentText = (comment: Comment, text: string) => {
     if (text.length > COMMENT_TEXT_LIMIT) {
         comment.text = text.substring(0, COMMENT_TEXT_LIMIT);
         comment.extraText = text.substring(COMMENT_TEXT_LIMIT);
@@ -70,10 +100,10 @@ const setCommentText = (comment, text) => {
     }
 };
 
-const mapCommentIds = comment => {
-    const ids = {blocks: [], comments: []};
+const mapCommentIds = (comment: Comment) => {
+    const ids: {blocks: string[]; comments: string[]} = {blocks: [], comments: []};
     if (!isMapComment(comment)) return ids;
-    let data;
+    let data: CommentMap;
     try {
         data = JSON.parse(fullCommentText(comment).slice(FRACTCH_MAP_COMMENT_MAGIC.length));
     } catch (e) {
@@ -94,7 +124,7 @@ const mapCommentIds = comment => {
     return ids;
 };
 
-const compress = projectData => {
+const compress = (projectData: {targets: Target[]}) => {
     // projectData is modified in-place
 
     // The optimization here is not optimal. This is intentional.
@@ -178,8 +208,8 @@ const compress = projectData => {
 
     pool.generateNewIds();
     for (const target of projectData.targets) {
-        const newBlocks = {};
-        const newComments = {};
+        const newBlocks: Target['blocks'] = {};
+        const newComments: Target['comments'] = {};
         for (const blockId of Object.keys(target.blocks)) {
             const block = target.blocks[blockId];
             newBlocks[pool.getNewId(blockId)] = block;
@@ -207,14 +237,14 @@ const compress = projectData => {
             }
         }
 
-        let mapIdTables = null;
+        let mapIdTables: [IdMap, IdMap] | null = null;
         const getMapIdTables = () => {
             if (!mapIdTables) {
-                const blockIds = {};
+                const blockIds: IdMap = {};
                 for (const blockId of Object.keys(target.blocks)) {
                     blockIds[blockId] = pool.getNewId(blockId);
                 }
-                const commentIds = {};
+                const commentIds: IdMap = {};
                 for (const commentId of Object.keys(target.comments)) {
                     commentIds[commentId] = pool.getNewId(commentId);
                 }
@@ -245,4 +275,4 @@ const compress = projectData => {
     }
 };
 
-module.exports = compress;
+export = compress;

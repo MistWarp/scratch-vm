@@ -1,3 +1,14 @@
+declare function require (name: 'text-encoding'): {
+    TextEncoder: typeof TextEncoder;
+    TextDecoder: typeof TextDecoder;
+};
+interface Costume {
+    asset: {data: Uint8Array<ArrayBuffer>};
+    dataFormat: string;
+    rotationCenterX: number;
+    rotationCenterY: number;
+}
+
 // We want to preserve the rotation center of exported SVGs when they are later imported.
 // Unfortunately, the SVG itself does not have sufficient information to accomplish this.
 // Instead we must add a small amount of extra information to the end of exported SVGs
@@ -7,8 +18,8 @@
 // open projects not made with TurboWarp and we want costumes exported from there to
 // have their center saved even if they haven't been edited.
 
-let _TextEncoder;
-let _TextDecoder;
+let _TextEncoder: typeof TextEncoder;
+let _TextDecoder: typeof TextDecoder;
 if (typeof TextEncoder === 'undefined') {
     _TextEncoder = require('text-encoding').TextEncoder;
     _TextDecoder = require('text-encoding').TextDecoder;
@@ -31,7 +42,7 @@ const regex = new RegExp(
  * @param {string} svgString SVG source
  * @returns {[number, number]|null} The detected rotation center of the SVG, if any.
  */
-const parseVectorMetadata = svgString => {
+const parseVectorMetadata = (svgString: string): [number, number] | null => {
     // TODO: see if this is slow on large strings
     const match = svgString.match(regex);
     if (!match) {
@@ -51,7 +62,7 @@ const parseVectorMetadata = svgString => {
  * @param {Costume} costume scratch-vm costume object
  * @returns {Uint8Array} Binary data to export
  */
-const exportCostume = costume => {
+const exportCostume = (costume: Costume) => {
     /** @type {Uint8Array} */
     const originalData = costume.asset.data;
 
@@ -72,7 +83,7 @@ const exportCostume = costume => {
     return new _TextEncoder().encode(decodedData);
 };
 
-module.exports = {
+export = {
     parseVectorMetadata,
     exportCostume
 };

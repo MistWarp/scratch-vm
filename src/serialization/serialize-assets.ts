@@ -1,3 +1,20 @@
+interface Asset<Data> {
+    assetId: string;
+    dataFormat: string;
+    data: Data;
+}
+interface Media<Data> {
+    asset?: Asset<Data> | null;
+    broken?: {asset?: Asset<Data> | null} | null;
+}
+interface AssetTarget<Data> {
+    sprite: {sounds: Media<Data>[]; costumes: Media<Data>[]};
+}
+interface AssetRuntime<Data> {
+    targets: AssetTarget<Data>[];
+    getTargetById (id: string): AssetTarget<Data>;
+}
+
 /**
  * Serialize all the assets of the given type ('sounds' or 'costumes')
  * in the provided runtime into an array of file descriptors.
@@ -8,7 +25,8 @@
  * @param {string=} optTargetId Optional target id to serialize assets for
  * @returns {Array<object>} An array of file descriptors for each asset
  */
-const serializeAssets = function (runtime, assetType, optTargetId) {
+const serializeAssets = function <Data> (runtime: AssetRuntime<Data>, assetType: 'sounds' | 'costumes',
+    optTargetId?: string) {
     const targets = optTargetId ? [runtime.getTargetById(optTargetId)] : runtime.targets;
     const assetDescs = [];
     for (let i = 0; i < targets.length; i++) {
@@ -38,7 +56,7 @@ const serializeAssets = function (runtime, assetType, optTargetId) {
  * @param {string=} optTargetId Optional targetid for serializing sounds of a single target
  * @returns {Array<object>} An array of file descriptors for each sound
  */
-const serializeSounds = function (runtime, optTargetId) {
+const serializeSounds = function <Data> (runtime: AssetRuntime<Data>, optTargetId?: string) {
     return serializeAssets(runtime, 'sounds', optTargetId);
 };
 
@@ -50,11 +68,11 @@ const serializeSounds = function (runtime, optTargetId) {
  * @param {string} optTargetId Optional targetid for serializing costumes of a single target
  * @returns {Array<object>} An array of file descriptors for each costume
  */
-const serializeCostumes = function (runtime, optTargetId) {
+const serializeCostumes = function <Data> (runtime: AssetRuntime<Data>, optTargetId?: string) {
     return serializeAssets(runtime, 'costumes', optTargetId);
 };
 
-module.exports = {
+export = {
     serializeSounds,
     serializeCostumes
 };

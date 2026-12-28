@@ -1,3 +1,11 @@
+interface SamplerRuntime {
+    resetAllCaches (): void;
+}
+interface Location {
+    spriteId: string;
+    blockId: string;
+}
+
 /* global SharedArrayBuffer */
 
 class Sampler {
@@ -9,7 +17,14 @@ class Sampler {
     static LEVEL_BASIC = 1;
     static LEVEL_COMMANDS = 2;
 
-    constructor (runtime) {
+    runtime: SamplerRuntime;
+    pc: Int32Array | null;
+    enableBasic: boolean;
+    enableCommands: boolean;
+    locations: Location[];
+    blockLocations: Map<string, Map<string, number>>;
+
+    constructor (runtime: SamplerRuntime) {
         this.runtime = runtime;
         this.pc = null;
         this.enableBasic = false;
@@ -22,7 +37,7 @@ class Sampler {
         return typeof SharedArrayBuffer === 'function';
     }
 
-    setEnabled (level) {
+    setEnabled (level: number) {
         if (level > 0 && !this.isAvailable()) {
             throw new Error('Sampler is not available');
         }
@@ -37,7 +52,7 @@ class Sampler {
         this.runtime.resetAllCaches();
     }
 
-    blockToLocation (spriteId, blockId) {
+    blockToLocation (spriteId: string, blockId: string) {
         let spriteLocations = this.blockLocations.get(spriteId);
         if (!spriteLocations) {
             spriteLocations = new Map();
@@ -56,7 +71,7 @@ class Sampler {
         return location;
     }
 
-    locationToBlock (location) {
+    locationToBlock (location: number) {
         if (location < 0) {
             throw new Error(`Tried to get block from a reserved location ID`);
         }
@@ -64,4 +79,4 @@ class Sampler {
     }
 }
 
-module.exports = Sampler;
+export = Sampler;

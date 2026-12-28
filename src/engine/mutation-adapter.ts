@@ -1,3 +1,18 @@
+interface Tag {
+    name: string;
+    attribs: Record<string, string>;
+    children?: Tag[];
+}
+interface Mutation {
+    tagName: string;
+    children: Mutation[];
+    blockInfo?: unknown;
+    blockinfo?: string;
+    [key: string]: unknown;
+}
+declare function require (name: 'htmlparser2'): {parseDOM (xml: string): Tag[]};
+declare function require (name: 'decode-html'): (value: string) => string;
+
 const html = require('htmlparser2');
 const decodeHtml = require('decode-html');
 
@@ -6,8 +21,8 @@ const decodeHtml = require('decode-html');
  * @param {object} dom DOM object for mutation tag.
  * @return {object} Object representing useful parts of this mutation.
  */
-const mutatorTagToObject = function (dom) {
-    const obj = Object.create(null);
+const mutatorTagToObject = function (dom: Tag): Mutation {
+    const obj: Mutation = Object.create(null);
     obj.tagName = dom.name;
     obj.children = [];
     for (const prop in dom.attribs) {
@@ -16,7 +31,7 @@ const mutatorTagToObject = function (dom) {
         // Note: the capitalization of block info in the following lines is important.
         // The lowercase is read in from xml which normalizes case. The VM uses camel case everywhere else.
         if (prop === 'blockinfo') {
-            obj.blockInfo = JSON.parse(obj.blockinfo);
+            obj.blockInfo = JSON.parse(obj.blockinfo!);
             delete obj.blockinfo;
         }
     }
@@ -37,7 +52,7 @@ const mutatorTagToObject = function (dom) {
  * @param {(object|string)} mutation Mutation XML string or DOM.
  * @return {object} Object representing the mutation.
  */
-const mutationAdpater = function (mutation) {
+const mutationAdpater = function (mutation: string | Tag) {
     let mutationParsed;
     // Check if the mutation is already parsed; if not, parse it.
     if (typeof mutation === 'object') {
@@ -48,4 +63,4 @@ const mutationAdpater = function (mutation) {
     return mutatorTagToObject(mutationParsed);
 };
 
-module.exports = mutationAdpater;
+export = mutationAdpater;

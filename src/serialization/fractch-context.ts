@@ -1,4 +1,83 @@
-const Variable = require('../engine/variable');
+import type Comment = require('../engine/comment');
+import type MonitorRecord = require('../engine/monitor-record');
+import reserved = require('./reserved-comments');
+
+interface Input {
+    block: string | null;
+    shadow?: string | null;
+}
+interface Block {
+    next?: string | null;
+    inputs: Record<string, Input>;
+    fields: Record<string, {id?: string}>;
+    obscuredHeadShadows?: (string | null)[];
+}
+type Blocks = Record<string, Block>;
+type Variables = Record<string, Variable>;
+interface Target {
+    id: string;
+    isOriginal: boolean;
+    isStage: boolean;
+    declRevision: number;
+    variables: Variables;
+    comments: Record<string, Comment>;
+    blocks: {_blocks: Blocks; revision: number};
+    getName (): string;
+    getCostumes (): {name: string}[];
+    getSounds (): {name: string}[];
+}
+interface Argument {
+    type: string;
+    menu?: string;
+}
+interface BlockInfo {
+    opcode: string;
+    blockType: string;
+    text?: string | string[];
+    branchCount?: number;
+    isTerminal?: boolean;
+    arguments?: Record<string, Argument>;
+}
+type MenuItem = string | number | boolean | null | {value: unknown};
+interface Menu {
+    items: MenuItem[] | string;
+    acceptReporters?: boolean;
+}
+interface Category {
+    id: string;
+    blocks: {info?: BlockInfo; json?: object}[];
+    menuInfo: Record<string, Menu | string | MenuItem[]>;
+}
+interface Signature {
+    blocks: {
+        opcode: string;
+        blockType: string;
+        text: string;
+        branchCount: number;
+        isTerminal: boolean;
+        arguments: {name: string; type: string; menu: string | null}[];
+    }[];
+    menus: Record<string, {acceptReporters: boolean; items: string[] | null}>;
+}
+interface Runtime {
+    _blockInfo: Category[];
+    targets: Target[];
+    getTargetForStage (): Target | null;
+    getTargetById (id: string): Target | null;
+    getMonitorState (): {values (): MonitorRecord[]};
+}
+interface Declarations {
+    variables: Record<string, [string, unknown, boolean?]>;
+    lists: Record<string, [string, unknown[] | null]>;
+    broadcasts: Record<string, string>;
+}
+declare function require (name: './sb3'): {
+    serializeVariables (variables: Variables): Declarations;
+    serializeBlocks (blocks: Blocks): [Record<string, object>, Set<string>];
+    serializeMonitors (state: {valueSeq (): MonitorRecord[]}, runtime: Runtime, extensions: Set<string>): object[];
+};
+
+import Variable = require('../engine/variable');
 const sb3 = require('./sb3');
 const {
     FRACTCH_MAP_COMMENT_MAGIC,
@@ -6,14 +85,14 @@ const {
     isMapComment,
     isReservedComment,
     remapMapCommentText
-} = require('./reserved-comments');
+} = reserved;
 
 const KEEP_LIST_MAX_ITEMS = 100;
 const KEEP_LIST_MAX_TEXT = 4096;
 
-const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+const hasOwn = (object: object, key: string) => Object.prototype.hasOwnProperty.call(object, key);
 
-const hashStrings = strings => {
+const hashStrings = (strings: string[]) => {
     let a = 0x811c9dc5;
     let b = 0x9747b28c;
     for (const string of strings) {
@@ -28,23 +107,24 @@ const hashStrings = strings => {
     return (a >>> 0).toString(16).padStart(8, '0') + (b >>> 0).toString(16).padStart(8, '0');
 };
 
-const hashString = string => hashStrings([string]);
+const hashString = (string: string) => hashStrings([string]);
 
-const stableStringify = value => {
+const stableStringify = (value: unknown): string => {
     if (value === null || typeof value !== 'object') {
         const json = JSON.stringify(value);
         return typeof json === 'undefined' ? 'null' : json;
     }
     if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
-    const keys = Object.keys(value).filter(key => typeof value[key] !== 'undefined' &&
-        typeof value[key] !== 'function')
+    const record = value as Record<string, unknown>;
+    const keys = Object.keys(value).filter(key => typeof record[key] !== 'undefined' &&
+        typeof record[key] !== 'function')
         .sort();
-    return `{${keys.map(key => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(',')}}`;
+    return `{${keys.map(key => `${JSON.stringify(key)}:${stableStringify(record[key])}`).join(',')}}`;
 };
 
-const argumentOrder = (text, args) => {
-    const order = [];
-    text.replace(/\[([^\]]+)\]/g, (match, name) => {
+const argumentOrder = (text: string, args: Record<string, Argument>) => {
+    const order: string[] = [];
+    text.replace(/\[([^\]]+)\]/g, (match, name: string) => {
         if (hasOwn(args, name) && !order.includes(name)) order.push(name);
         return match;
     });
@@ -54,8 +134,8 @@ const argumentOrder = (text, args) => {
     return order;
 };
 
-const getExtensionSignatures = runtime => {
-    const signatures = {};
+const getExtensionSignatures = (runtime: Runtime) => {
+    const signatures: Record<string, Signature> = {};
     for (const category of runtime._blockInfo || []) {
         const blocks = [];
         for (const block of category.blocks || []) {
@@ -76,12 +156,12 @@ const getExtensionSignatures = runtime => {
                 }))
             });
         }
-        const menus = {};
+        const menus: Signature['menus'] = {};
         for (const name of Object.keys(category.menuInfo || {})) {
             const menu = category.menuInfo[name];
             const items = menu && typeof menu === 'object' && !Array.isArray(menu) ? menu.items : menu;
             menus[name] = {
-                acceptReporters: Boolean(menu && menu.acceptReporters),
+                acceptReporters: Boolean(menu && (menu as Menu).acceptReporters),
                 items: Array.isArray(items) ?
                     items.map(item => String(item && typeof item === 'object' ? item.value : item)) :
                     null
@@ -92,18 +172,18 @@ const getExtensionSignatures = runtime => {
     return signatures;
 };
 
-const getExtensionSignatureHash = runtime => hashString(stableStringify(getExtensionSignatures(runtime)));
+const getExtensionSignatureHash = (runtime: Runtime) => hashString(stableStringify(getExtensionSignatures(runtime)));
 
-const getChangeKey = (runtime, target, signatureHash = getExtensionSignatureHash(runtime)) => {
+const getChangeKey = (runtime: Runtime, target: Target, signatureHash = getExtensionSignatureHash(runtime)) => {
     const stage = runtime.getTargetForStage();
-    const parts = [target.blocks.revision, target.declRevision];
+    const parts: (string | number)[] = [target.blocks.revision, target.declRevision];
     if (!target.isStage && stage) parts.push(stage.declRevision);
     parts.push(signatureHash);
     return parts.join(':');
 };
 
-const collectSubtree = (blocks, rootId, into) => {
-    const pending = [rootId];
+const collectSubtree = (blocks: Blocks, rootId: string, into: Blocks) => {
+    const pending: (string | null | undefined)[] = [rootId];
     while (pending.length) {
         const id = pending.pop();
         if (!id || hasOwn(into, id) || !hasOwn(blocks, id)) continue;
@@ -118,9 +198,9 @@ const collectSubtree = (blocks, rootId, into) => {
     return into;
 };
 
-const copyBlock = block => JSON.parse(JSON.stringify(block));
+const copyBlock = (block: Block): Block => JSON.parse(JSON.stringify(block));
 
-const serializeComment = comment => ({
+const serializeComment = (comment: Comment) => ({
     blockId: comment.blockId || null,
     x: comment.x,
     y: comment.y,
@@ -130,7 +210,7 @@ const serializeComment = comment => ({
     text: comment.text
 });
 
-const listText = items => {
+const listText = (items: unknown[]) => {
     let size = 0;
     for (const item of items) {
         size += String(item).length + 1;
@@ -139,9 +219,9 @@ const listText = items => {
     return true;
 };
 
-const serializeDeclarations = target => {
+const serializeDeclarations = (target: Target) => {
     const declarations = sb3.serializeVariables(target.variables);
-    const keptLists = {};
+    const keptLists: Record<string, {length: number}> = {};
     for (const id of Object.keys(declarations.lists)) {
         const items = declarations.lists[id][1];
         if (!Array.isArray(items) || items.length > KEEP_LIST_MAX_ITEMS || !listText(items)) {
@@ -154,17 +234,17 @@ const serializeDeclarations = target => {
     return {declarations, keptLists};
 };
 
-const serializeTargetForFractch = (runtime, target, signatureHash) => {
+const serializeTargetForFractch = (runtime: Runtime, target: Target, signatureHash: string) => {
     const live = target.blocks._blocks;
-    const obscuredShadows = {};
-    const obscuredIds = new Set();
+    const obscuredShadows: Record<string, ({id: string; blocks: Blocks} | null)[]> = {};
+    const obscuredIds = new Set<string>();
     for (const id in live) {
         const heads = live[id].obscuredHeadShadows;
         if (!heads || heads.length === 0) continue;
         obscuredShadows[id] = heads.map(shadowId => {
             if (!shadowId || !hasOwn(live, shadowId)) return null;
             const subtree = collectSubtree(live, shadowId, {});
-            const blocks = {};
+            const blocks: Blocks = {};
             for (const subId of Object.keys(subtree)) {
                 obscuredIds.add(subId);
                 blocks[subId] = copyBlock(subtree[subId]);
@@ -180,7 +260,7 @@ const serializeTargetForFractch = (runtime, target, signatureHash) => {
         }
     }
     const [blocks] = sb3.serializeBlocks(visible);
-    const primitiveIds = {};
+    const primitiveIds: Record<string, Record<string, Input>> = {};
     for (const id in visible) {
         const inputs = visible[id].inputs;
         for (const name in inputs) {
@@ -192,7 +272,7 @@ const serializeTargetForFractch = (runtime, target, signatureHash) => {
             primitiveIds[id][name] = {block: input.block, shadow: input.shadow};
         }
     }
-    const comments = {};
+    const comments: Record<string, ReturnType<typeof serializeComment>> = {};
     for (const id of Object.keys(target.comments)) comments[id] = serializeComment(target.comments[id]);
     const {declarations, keptLists} = serializeDeclarations(target);
     const ownMonitors = runtime.getMonitorState().values()
@@ -219,7 +299,7 @@ const serializeTargetForFractch = (runtime, target, signatureHash) => {
     };
 };
 
-const getFractchContext = (vm, targetId) => {
+const getFractchContext = (vm: {runtime: Runtime; _projectLoadGeneration?: number}, targetId?: string) => {
     const runtime = vm.runtime;
     const extensionSignatures = getExtensionSignatures(runtime);
     const extensionSignatureHash = hashString(stableStringify(extensionSignatures));
@@ -239,8 +319,8 @@ const getFractchContext = (vm, targetId) => {
     };
 };
 
-const referencedDeclarationIds = blocks => {
-    const ids = new Set();
+const referencedDeclarationIds = (blocks: Blocks) => {
+    const ids = new Set<string>();
     for (const id in blocks) {
         const fields = blocks[id].fields;
         for (const name of ['VARIABLE', 'LIST', 'BROADCAST_OPTION']) {
@@ -250,14 +330,14 @@ const referencedDeclarationIds = blocks => {
     return ids;
 };
 
-const declarationSummary = variable => ({
+const declarationSummary = (variable: Variable) => ({
     id: variable.id,
     name: variable.name,
     type: variable.type,
     isCloud: Boolean(variable.isCloud)
 });
 
-const getCodeStateHash = (runtime, target) => {
+const getCodeStateHash = (runtime: Runtime, target: Target) => {
     const live = target.blocks._blocks;
     const blocks = Object.keys(live).sort()
         .map(id => JSON.stringify(live[id]));
@@ -280,7 +360,7 @@ const getCodeStateHash = (runtime, target) => {
     return hashStrings(blocks);
 };
 
-module.exports = {
+export = {
     FRACTCH_MAP_COMMENT_MAGIC,
     RESERVED_COMMENT_MARKERS,
     isMapComment,

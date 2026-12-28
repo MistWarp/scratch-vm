@@ -1,3 +1,19 @@
+interface BlockInfo {
+    id: string;
+    opcode: string;
+    fields: Record<string, {value: unknown}>;
+    inputs: Record<string, {block: string | null; shadow?: string | null}>;
+    mutation?: Record<string, unknown> | null;
+}
+interface Container<Block, Cached> {
+    _cache: {_executeCached: Record<string, Cached | BlockInfo | undefined>};
+    getBlock (id: string): Block | undefined;
+    getOpcode (block: Block): string;
+    getFields (block: Block): BlockInfo['fields'];
+    getInputs (block: Block): BlockInfo['inputs'];
+    getMutation (block: Block): BlockInfo['mutation'];
+}
+
 /**
  * A private method shared with execute to build an object containing the block
  * information execute needs and that is reset when other cached Blocks info is
@@ -7,7 +23,8 @@
  * @param {function} CacheType constructor for cached block information
  * @return {object} execute cache object
  */
-exports.getCached = function (blocks, blockId, CacheType) {
+const getCached = function <Block, Cached extends object> (blocks: Container<Block, Cached>, blockId: string,
+    CacheType?: new (blocks: Container<Block, Cached>, info: BlockInfo) => Cached) {
     let cached = blocks._cache._executeCached[blockId];
     if (typeof cached !== 'undefined') {
         return cached;
@@ -37,3 +54,5 @@ exports.getCached = function (blocks, blockId, CacheType) {
     blocks._cache._executeCached[blockId] = cached;
     return cached;
 };
+
+export = {getCached};

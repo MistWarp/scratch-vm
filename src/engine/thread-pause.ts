@@ -1,16 +1,29 @@
+interface Timer {
+    startTime: number;
+}
+interface PausableThread {
+    status: number;
+    updateMonitor: boolean;
+    timer?: Timer | null;
+    compatibilityStackFrame?: {timer?: Timer | null} | null;
+    peekStackFrame (): {executionContext?: {timer?: Timer | null} | null} | null | undefined;
+}
+type Paused = Map<PausableThread, {status: number; time: number}>;
+declare function require (name: './thread'): {STATUS_PROMISE_WAIT: number; STATUS_DONE: number};
+
 const Thread = require('./thread');
 
-const shiftTimer = (timer, elapsed) => {
+const shiftTimer = (timer: Timer | null | undefined, elapsed: number) => {
     if (timer) timer.startTime += elapsed;
 };
 
-const holdThread = (pausedThreads, thread, now) => {
+const holdThread = (pausedThreads: Paused, thread: PausableThread, now: number) => {
     if (thread.updateMonitor || pausedThreads.has(thread)) return;
     pausedThreads.set(thread, {status: thread.status, time: now});
     thread.status = Thread.STATUS_PROMISE_WAIT;
 };
 
-const keepThreadsHeld = (pausedThreads, threads) => {
+const keepThreadsHeld = (pausedThreads: Paused, threads: PausableThread[]) => {
     for (let i = 0; i < threads.length; i++) {
         const thread = threads[i];
         const state = pausedThreads.get(thread);
@@ -20,7 +33,7 @@ const keepThreadsHeld = (pausedThreads, threads) => {
     }
 };
 
-const releaseThreads = (pausedThreads, threads, now) => {
+const releaseThreads = (pausedThreads: Paused, threads: PausableThread[], now: number) => {
     for (let i = 0; i < threads.length; i++) {
         const thread = threads[i];
         const state = pausedThreads.get(thread);
@@ -34,7 +47,7 @@ const releaseThreads = (pausedThreads, threads, now) => {
     }
 };
 
-const countHeldThreads = (pausedThreads, threads) => {
+const countHeldThreads = (pausedThreads: Paused, threads: PausableThread[]) => {
     let count = 0;
     for (let i = 0; i < threads.length; i++) {
         if (pausedThreads.has(threads[i])) count++;
@@ -42,7 +55,7 @@ const countHeldThreads = (pausedThreads, threads) => {
     return count;
 };
 
-module.exports = {
+export = {
     holdThread,
     keepThreadsHeld,
     releaseThreads,

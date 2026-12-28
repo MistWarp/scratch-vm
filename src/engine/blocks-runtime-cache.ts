@@ -1,3 +1,18 @@
+interface HatBlock {
+    opcode: string;
+}
+type Fields = Record<string, {value: string | number | boolean}>;
+interface ScriptList extends Array<RuntimeScriptCache> {
+    fieldIndex?: {field: string; byValue: Map<unknown, RuntimeScriptCache[]>};
+}
+interface Container {
+    _scripts: string[];
+    _cache: {scripts: Record<string, ScriptList>};
+    getBlock (id: string): HatBlock;
+    getFields (block: HatBlock): Fields;
+    getInputs (block: HatBlock): Record<string, {block: string}>;
+}
+
 /**
  * @fileoverview
  * The BlocksRuntimeCache caches data about the top block of scripts so that
@@ -9,9 +24,9 @@
 
 const MAX_UPPER_CASE_STRINGS = 4096;
 const MAX_UPPER_CASE_LENGTH = 64;
-const upperCaseStrings = new Map();
+const upperCaseStrings = new Map<string, string>();
 
-const upperCase = value => {
+const upperCase = (value: unknown) => {
     if (typeof value !== 'string') return String(value).toUpperCase();
     if (value.length > MAX_UPPER_CASE_LENGTH) return value.toUpperCase();
     let upper = upperCaseStrings.get(value);
@@ -35,7 +50,11 @@ const upperCase = value => {
  * @param {string} blockId - Id for whose block data is cached in this instance
  */
 class RuntimeScriptCache {
-    constructor (container, blockId) {
+    container: Container;
+    blockId: string;
+    fieldsOfInputs: Fields;
+
+    constructor (container: Container, blockId: string) {
         /**
          * Container with block data for blockId.
          * @type {Blocks}
@@ -75,7 +94,7 @@ class RuntimeScriptCache {
         }
         for (const key in this.fieldsOfInputs) {
             const field = this.fieldsOfInputs[key] = Object.assign({}, this.fieldsOfInputs[key]);
-            if (field.value.toUpperCase) {
+            if ((field.value as {toUpperCase?: unknown}).toUpperCase) {
                 field.value = upperCase(field.value);
             }
         }
@@ -91,7 +110,7 @@ const NO_SCRIPTS = Object.freeze([]);
  * @returns {Array.<RuntimeScriptCache>} - Array of RuntimeScriptCache cache
  *   objects
  */
-exports.getScripts = function (blocks, opcode) {
+const getScripts = function (blocks: Container, opcode: string) {
     let scripts = blocks._cache.scripts[opcode];
     if (!scripts) {
         scripts = blocks._cache.scripts[opcode] = [];
@@ -108,12 +127,12 @@ exports.getScripts = function (blocks, opcode) {
     return scripts;
 };
 
-exports.MIN_SCRIPTS_TO_INDEX = 4;
+const MIN_SCRIPTS_TO_INDEX = 4;
 
-exports.getScriptsWithField = function (scripts, field, value) {
+const getScriptsWithField = function (scripts: ScriptList, field: string, value: unknown) {
     let index = scripts.fieldIndex;
     if (!index || index.field !== field) {
-        const byValue = new Map();
+        const byValue = new Map<unknown, RuntimeScriptCache[]>();
         for (let i = 0; i < scripts.length; i++) {
             const hatField = scripts[i].fieldsOfInputs[field];
             if (!hatField) continue;
@@ -130,7 +149,7 @@ exports.getScriptsWithField = function (scripts, field, value) {
     return index.byValue.get(value) || NO_SCRIPTS;
 };
 
-exports.fieldsMatch = function (hatFields, matchFields) {
+const fieldsMatch = function (hatFields: Fields, matchFields: Record<string, unknown>) {
     for (const field in matchFields) {
         const hatField = hatFields[field];
         if (!hatField || hatField.value !== matchFields[field]) return false;
@@ -138,6 +157,11 @@ exports.fieldsMatch = function (hatFields, matchFields) {
     return true;
 };
 
-exports.upperCase = upperCase;
-
-exports._RuntimeScriptCache = RuntimeScriptCache;
+export = {
+    getScripts,
+    MIN_SCRIPTS_TO_INDEX,
+    getScriptsWithField,
+    fieldsMatch,
+    upperCase,
+    _RuntimeScriptCache: RuntimeScriptCache
+};
