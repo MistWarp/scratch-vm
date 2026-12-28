@@ -1,25 +1,32 @@
-const ArgumentType = require('../../extension-support/argument-type');
-const BlockType = require('../../extension-support/block-type');
+import type RenderedTarget = require('../../sprites/rendered-target');
+interface Runtime {
+    emitCompileError (target: RenderedTarget, error: Error): void;
+}
+import ArgumentType = require('../../extension-support/argument-type');
+import BlockType = require('../../extension-support/block-type');
 
-const input = defaultValue => ({
+const input = (defaultValue: string) => ({
     type: ArgumentType.STRING,
     defaultValue
 });
 
-const block = (opcode, blockType, text, defaults) => ({
+const block = (opcode: string, blockType: typeof BlockType.REPORTER | typeof BlockType.COMMAND |
+    typeof BlockType.BOOLEAN, text: string, defaults: string[]) => ({
     opcode,
     blockType,
     text,
     arguments: Object.fromEntries(defaults.map((value, index) => {
         const name = `ARG${index + 1}`;
-        return [name, input(value)];
+        return [name, input(value)] as const;
     })),
     allowDropAnywhere: blockType === BlockType.REPORTER,
     func: 'unsupported'
 });
 
 class PatchingBlocks {
-    constructor (runtime) {
+    runtime: Runtime | null;
+    warned: boolean;
+    constructor (runtime: Runtime | null) {
         this.runtime = runtime;
         this.warned = false;
     }
@@ -39,7 +46,7 @@ class PatchingBlocks {
         };
     }
 
-    unsupported (args, util) {
+    unsupported (args: {ARG1?: unknown}, util?: {target?: RenderedTarget}) {
         if (!this.warned) {
             this.warned = true;
             const error = new Error('Patching blocks require the compiler. Turn the compiler back on in settings.');
@@ -54,4 +61,4 @@ class PatchingBlocks {
     }
 }
 
-module.exports = PatchingBlocks;
+export = PatchingBlocks;
