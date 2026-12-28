@@ -37,6 +37,15 @@ interface ReusedValue {
     variable: VariableRef | null;
 }
 interface Inputs {
+    target?: IntermediateInput;
+    left?: IntermediateInput;
+    right?: IntermediateInput;
+    inputs?: Record<string, IntermediateInput>;
+    fragments?: IntermediateInput[];
+    arguments?: IntermediateInput[] | Record<string, IntermediateInput>;
+    substacks?: Record<string, IntermediateStack>;
+    opcode?: string;
+    variant?: string;
     variable?: VariableRef;
     list?: VariableRef;
     whenTrue?: IntermediateStack;
@@ -52,18 +61,8 @@ interface Inputs {
     compiler?: Descriptor;
     oldNode?: LegacyNode;
 }
-interface AnalysisState {
-    variables: Record<string, number>;
-    cleared: boolean;
-    clone (): AnalysisState;
-    clear (): boolean;
-    mutate (other: AnalysisState, stateMutator: (id: string) => number): boolean;
-    or (other: AnalysisState): boolean;
-    after (other: AnalysisState): boolean;
-    overwrite (other: AnalysisState): boolean;
-    setVariableType (variable: {id: string}, type: number): boolean;
-    getVariableType (variable: {id: string}): number;
-}
+import type Optimizer = require('./iroptimizer');
+type AnalysisState = InstanceType<typeof Optimizer.TypeState>;
 type Procedure = (...args: Scalar[]) => Scalar | void | Generator<unknown, Scalar | void, unknown>;
 type Factory = (target: Target, procedures: Record<string, Procedure>, checks: (() => boolean)[]) => Procedure;
 const numeric = <T>(value: T): number => +value;

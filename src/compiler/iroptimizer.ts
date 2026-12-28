@@ -1,18 +1,24 @@
-// @ts-check
-
-const {StackOpcode, InputOpcode, InputType} = require('./enums.js');
-const {foldStack} = require('./irfold');
-
-// These imports are used by jsdoc comments but eslint doesn't know that
-/* eslint-disable no-unused-vars */
-const {
-    IntermediateStack,
-    IntermediateInput,
-    IntermediateScript,
-    IntermediateRepresentation,
-    IntermediateStackBlock
-} = require('./intermediate');
-/* eslint-enable no-unused-vars */
+import enums = require('./enums.js');
+import folding = require('./irfold');
+import ir = require('./intermediate');
+const {StackOpcode, InputOpcode, InputType} = enums;
+const {foldStack} = folding;
+const {IntermediateStack, IntermediateInput} = ir;
+type Input = InstanceType<typeof ir.IntermediateInput>;
+type Stack = InstanceType<typeof ir.IntermediateStack>;
+type Block = InstanceType<typeof ir.IntermediateStackBlock>;
+type Script = InstanceType<typeof ir.IntermediateScript>;
+type Representation = InstanceType<typeof ir.IntermediateRepresentation>;
+type Variable = {id: string | null};
+const required = <T>(operand: T | undefined): T => {
+    if (operand === undefined) throw new TypeError('Missing compiler operand');
+    return operand;
+};
+const variableTypes = () => {
+    const variables: Record<string, number> = {};
+    Reflect.setPrototypeOf(variables, null);
+    return variables;
+};
 
 // Opcode prefixes of Scratch's own blocks; any other block belongs to an extension, whose code can read, write or call
 // anything, so nothing is assumed across it.
@@ -20,12 +26,15 @@ const CORE_PREFIXES = new Set([
     'argument', 'assets', 'colour', 'control', 'data', 'event', 'looks', 'math', 'motion', 'operator', 'procedures',
     'sensing', 'sound'
 ]);
-const isExtensionOpcode = opcode => !CORE_PREFIXES.has(opcode.substring(0, opcode.indexOf('_')));
+const isExtensionOpcode = (opcode: string) => !CORE_PREFIXES.has(opcode.substring(0, opcode.indexOf('_')));
 
 class TypeState {
+    variables: Record<string, number>;
+    cleared: boolean;
+
     constructor () {
         /** @type {Object.<string, InputType | 0>}*/
-        this.variables = Object.create(null);
+        this.variables = variableTypes();
 
         this.cleared = false;
     }
@@ -42,7 +51,7 @@ class TypeState {
                 break;
             }
         }
-        this.variables = Object.create(null);
+        this.variables = variableTypes();
         return modified;
     }
 
@@ -65,7 +74,7 @@ class TypeState {
      * @returns {boolean}
      * @private
      */
-    mutate (other, stateMutator) {
+    mutate (other: TypeState, stateMutator: (id: string) => number) {
         const cleared = this.cleared || other.cleared;
         let modified = cleared !== this.cleared;
         this.cleared = cleared;
@@ -93,7 +102,7 @@ class TypeState {
      * @param {TypeState} other
      * @returns {boolean}
      */
-    or (other) {
+    or (other: TypeState) {
         return this.mutate(other, varId => {
             const thisType = this.variables[varId] ?? InputType.ANY;
             const otherType = other.variables[varId] ?? InputType.ANY;
@@ -105,7 +114,7 @@ class TypeState {
      * @param {TypeState} other
      * @returns {boolean}
      */
-    after (other) {
+    after (other: TypeState) {
         return this.mutate(other, varId => {
             const otherType = other.variables[varId];
             if (otherType) return otherType;
@@ -118,7 +127,7 @@ class TypeState {
      * @param {TypeState} other
      * @returns {boolean}
      */
-    overwrite (other) {
+    overwrite (other: TypeState) {
         return this.mutate(other, varId => other.variables[varId] ?? InputType.ANY);
     }
 
@@ -127,9 +136,9 @@ class TypeState {
      * @param {InputType} type The type to set this variable to
      * @returns {boolean}
      */
-    setVariableType (variable, type) {
-        if (this.variables[variable.id] === type) return false;
-        this.variables[variable.id] = type;
+    setVariableType (variable: Variable, type: number) {
+        if (this.variables[String(variable.id)] === type) return false;
+        this.variables[String(variable.id)] = type;
         return true;
     }
 
@@ -138,17 +147,23 @@ class TypeState {
      * @param {*} variable A variable codegen object.
      * @returns {InputType}
      */
-    getVariableType (variable) {
-        return this.variables[variable.id] ?? InputType.ANY;
+    getVariableType (variable: Variable) {
+        return this.variables[String(variable.id)] ?? InputType.ANY;
     }
 }
 
 class IROptimizer {
+    ir: Representation;
+    ignoreYields: boolean;
+    exitState: TypeState | null;
+    analyzedBreaks: number;
+    analyzedOpaqueExits: number;
+
 
     /**
      * @param {IntermediateRepresentation} ir
      */
-    constructor (ir) {
+    constructor (ir: Representation) {
         /** @type {IntermediateRepresentation} */
         this.ir = ir;
         /** @type {boolean} Used for testing */
@@ -165,12 +180,12 @@ class IROptimizer {
      * @param {TypeState} state
      * @returns {InputType}
      */
-    getInputType (inputBlock, state) {
+    getInputType (inputBlock: Input, state: TypeState) {
         const inputs = inputBlock.inputs;
 
         switch (inputBlock.opcode) {
         case InputOpcode.VAR_GET:
-            return state.getVariableType(inputs.variable);
+            return state.getVariableType(required(inputs.variable));
 
         case InputOpcode.ADDON_CALL:
             break;
@@ -181,7 +196,7 @@ class IROptimizer {
 
         case InputOpcode.CAST_NUMBER: {
             // toNotNaN(+x), or +toBoolean(x) for booleans and "true"/"false"
-            const innerType = inputs.target.type;
+            const innerType = required(inputs.target).type;
             let resultType = innerType & InputType.NUMBER;
             if (innerType & (InputType.NUMBER_NAN | InputType.STRING_NAN | InputType.BOOLEAN_INTERPRETABLE)) {
                 resultType |= InputType.NUMBER_ZERO;
@@ -196,7 +211,7 @@ class IROptimizer {
 
         case InputOpcode.CAST_NUMBER_OR_NAN: {
             // +x
-            const innerType = inputs.target.type;
+            const innerType = required(inputs.target).type;
             let resultType = innerType & InputType.NUMBER_OR_NAN;
             if (innerType & (InputType.STRING_NAN | InputType.STRING_BOOLEAN)) resultType |= InputType.NUMBER_NAN;
             if (innerType & InputType.BOOLEAN) resultType |= InputType.NUMBER_ZERO | InputType.NUMBER_POS_INT;
@@ -206,7 +221,7 @@ class IROptimizer {
 
         case InputOpcode.CAST_STRING: {
             // "" + x
-            const innerType = inputs.target.type;
+            const innerType = required(inputs.target).type;
             let resultType = innerType & InputType.STRING;
             if (innerType & InputType.NUMBER) resultType |= InputType.STRING_NUM;
             if (innerType & InputType.NUMBER_NAN) resultType |= InputType.STRING_NAN;
@@ -215,8 +230,8 @@ class IROptimizer {
         }
 
         case InputOpcode.OP_ADD: {
-            const leftType = inputs.left.type;
-            const rightType = inputs.right.type;
+            const leftType = required(inputs.left).type;
+            const rightType = required(inputs.right).type;
 
             let resultType = 0;
 
@@ -278,8 +293,8 @@ class IROptimizer {
         }
 
         case InputOpcode.OP_SUBTRACT: {
-            const leftType = inputs.left.type;
-            const rightType = inputs.right.type;
+            const leftType = required(inputs.left).type;
+            const rightType = required(inputs.right).type;
 
             let resultType = 0;
 
@@ -341,8 +356,8 @@ class IROptimizer {
         }
 
         case InputOpcode.OP_MULTIPLY: {
-            const leftType = inputs.left.type;
-            const rightType = inputs.right.type;
+            const leftType = required(inputs.left).type;
+            const rightType = required(inputs.right).type;
 
             let resultType = 0;
 
@@ -426,8 +441,8 @@ class IROptimizer {
         }
 
         case InputOpcode.OP_DIVIDE: {
-            const leftType = inputs.left.type;
-            const rightType = inputs.right.type;
+            const leftType = required(inputs.left).type;
+            const rightType = required(inputs.right).type;
 
             let resultType = 0;
 
@@ -525,14 +540,14 @@ class IROptimizer {
      * @returns {boolean}
      * @private
      */
-    analyzeInputBlock (inputBlock, state) {
+    analyzeInputBlock (inputBlock: Input, state: TypeState): boolean {
         const inputs = inputBlock.inputs;
 
-        let modified;
+        let modified: boolean;
         if (inputBlock.opcode === InputOpcode.OP_AND || inputBlock.opcode === InputOpcode.OP_OR) {
-            modified = this.analyzeInputBlock(inputs.left, state);
+            modified = this.analyzeInputBlock(required(inputs.left), state);
             const rightState = state.clone();
-            modified = this.analyzeInputBlock(inputs.right, rightState) || modified;
+            modified = this.analyzeInputBlock(required(inputs.right), rightState) || modified;
             modified = state.or(rightState) || modified;
         } else {
             modified = this.analyzeInputs(inputs, state);
@@ -549,18 +564,18 @@ class IROptimizer {
             break;
         case InputOpcode.EXTENSION:
             modified = this.analyzeInputs(inputs.inputs, state) || modified;
-            if (!inputs.compiler.pure) modified = state.clear() || modified;
+            if (!required(inputs.compiler).pure) modified = state.clear() || modified;
             break;
         case InputOpcode.COMPATIBILITY_LAYER:
             modified = this.analyzeInputs(inputs.inputs, state) || modified;
-            if (isExtensionOpcode(inputs.opcode)) modified = state.clear() || modified;
+            if (isExtensionOpcode(required(inputs.opcode))) modified = state.clear() || modified;
             break;
         case InputOpcode.RAW_SOURCE:
             modified = this.analyzeInputs(inputs.fragments, state) || modified;
             modified = state.clear() || modified;
             break;
         case InputOpcode.PROCEDURE_CALL: {
-            const script = this.ir.procedures[inputs.variant];
+            const script = this.ir.procedures[required(inputs.variant)];
             if (script && script.stack === null) break;
             modified = this.analyzeInputs(inputs.arguments, state) || modified;
 
@@ -579,11 +594,11 @@ class IROptimizer {
     }
 
     /**
-     * @param {Object<any, any>} inputs
      * @param {TypeState} state
      * @returns {boolean} modified
      */
-    analyzeInputs (inputs, state) {
+    analyzeInputs<T extends Input['inputs'] | Input[] | Record<string, Input>> (inputs: T | undefined, state: TypeState) {
+        if (!inputs) return false;
         let modified = false;
         for (const inputName in inputs) {
             const input = inputs[inputName];
@@ -594,7 +609,7 @@ class IROptimizer {
         return modified;
     }
 
-    addPossibleBreakContinueOrReturn (state) {
+    addPossibleBreakContinueOrReturn (state: TypeState) {
         this.analyzedBreaks++;
         this.analyzedOpaqueExits++;
         this.addPossibleExitState(state);
@@ -603,7 +618,7 @@ class IROptimizer {
     /**
      * @param {TypeState} state
      */
-    addPossibleExitState (state) {
+    addPossibleExitState (state: TypeState) {
         if (this.exitState === null) {
             this.exitState = state.clone();
             return;
@@ -618,7 +633,7 @@ class IROptimizer {
      * @returns {boolean}
      * @private
      */
-    analyzeStackBlock (stackBlock, state) {
+    analyzeStackBlock (stackBlock: Block, state: TypeState): boolean {
         const inputs = stackBlock.inputs;
         let modified = false;
 
@@ -629,19 +644,20 @@ class IROptimizer {
         switch (stackBlock.opcode) {
         case StackOpcode.VAR_SET:
             modified = this.analyzeInputs(inputs, state) || modified;
-            modified = state.setVariableType(inputs.variable, inputs.value.type) || modified;
+            if (!(inputs.value instanceof IntermediateInput)) throw new TypeError('Expected variable value');
+            modified = state.setVariableType(required(inputs.variable), inputs.value.type) || modified;
             break;
         case StackOpcode.CONTROL_WHILE:
         case StackOpcode.CONTROL_FOR: {
             const breaks = this.analyzedBreaks;
-            modified = this.analyzeLoopedStack(inputs.do, state, stackBlock, true) || modified;
+            modified = this.analyzeLoopedStack(required(inputs.do), state, stackBlock, true) || modified;
             if (breaks !== this.analyzedBreaks) modified = state.clear() || modified;
             break;
         }
         case StackOpcode.CONTROL_REPEAT: {
             modified = this.analyzeInputs(inputs, state) || modified;
             const breaks = this.analyzedBreaks;
-            modified = this.analyzeLoopedStack(inputs.do, state, stackBlock, false) || modified;
+            modified = this.analyzeLoopedStack(required(inputs.do), state, stackBlock, false) || modified;
             if (breaks !== this.analyzedBreaks) modified = state.clear() || modified;
             break;
         }
@@ -653,13 +669,13 @@ class IROptimizer {
         case StackOpcode.CONTROL_DEFAULT:
             modified = this.analyzeInputs(inputs, state) || modified;
             modified = state.clear() || modified;
-            modified = this.analyzeStack(inputs.do, state.clone()) || modified;
+            modified = this.analyzeStack(required(inputs.do), state.clone()) || modified;
             break;
         case StackOpcode.CONTROL_IF_ELSE: {
             modified = this.analyzeInputs(inputs, state) || modified;
             const trueState = state.clone();
-            modified = this.analyzeStack(inputs.whenTrue, trueState) || modified;
-            modified = this.analyzeStack(inputs.whenFalse, state) || modified;
+            modified = this.analyzeStack(required(inputs.whenTrue), trueState) || modified;
+            modified = this.analyzeStack(required(inputs.whenFalse), state) || modified;
             modified = state.or(trueState) || modified;
             break;
         }
@@ -675,7 +691,7 @@ class IROptimizer {
             break;
         }
         case StackOpcode.PROCEDURE_CALL: {
-            const script = this.ir.procedures[inputs.variant];
+            const script = this.ir.procedures[required(inputs.variant)];
             if (script && script.stack === null) break;
             modified = this.analyzeInputs(inputs.arguments, state) || modified;
 
@@ -691,7 +707,7 @@ class IROptimizer {
         case StackOpcode.COMPATIBILITY_LAYER: {
             modified = this.analyzeInputs(inputs, state) || modified;
             this.analyzeInputs(inputs.inputs, state);
-            const extension = isExtensionOpcode(inputs.opcode) && !stackBlock.ignoreState;
+            const extension = isExtensionOpcode(required(inputs.opcode)) && !stackBlock.ignoreState;
             // An extension can change anything before running a branch, and run it any number of times.
             if (extension) modified = state.clear() || modified;
             for (const substackName in inputs.substacks) {
@@ -724,7 +740,7 @@ class IROptimizer {
             break;
         case StackOpcode.EXTENSION:
             modified = this.analyzeInputs(inputs.inputs, state) || modified;
-            if (!inputs.compiler.pure) {
+            if (!required(inputs.compiler).pure) {
                 modified = state.clear() || modified;
                 this.addPossibleBreakContinueOrReturn(state);
             }
@@ -752,7 +768,7 @@ class IROptimizer {
      * @returns {boolean}
      * @private
      */
-    analyzeStack (stack, state) {
+    analyzeStack (stack: Stack | null, state: TypeState): boolean {
         if (!stack) return false;
         let modified = false;
         for (const stackBlock of stack.blocks) {
@@ -779,7 +795,7 @@ class IROptimizer {
      * @returns {boolean}
      * @private
      */
-    analyzeLoopedStack (stack, state, block, willReevaluateInputs) {
+    analyzeLoopedStack (stack: Stack | null, state: TypeState, block: Block, willReevaluateInputs: boolean): boolean {
         let modified = false;
 
         if (block.yields && !this.ignoreYields) {
@@ -788,7 +804,7 @@ class IROptimizer {
                 modified = this.analyzeInputs(block.inputs, state) || modified;
             }
             if (block.opcode === StackOpcode.CONTROL_FOR) {
-                state.setVariableType(block.inputs.variable, InputType.NUMBER_POS_INT);
+                state.setVariableType(required(block.inputs.variable), InputType.NUMBER_POS_INT);
             }
             block.entryState = state.clone();
             block.exitState = state.clone();
@@ -796,7 +812,7 @@ class IROptimizer {
         }
 
         const conditionState = state.clone();
-        let keepLooping;
+        let keepLooping: boolean;
         do {
             state.overwrite(conditionState);
             if (willReevaluateInputs) {
@@ -805,7 +821,7 @@ class IROptimizer {
 
             const bodyState = state.clone();
             if (block.opcode === StackOpcode.CONTROL_FOR) {
-                bodyState.setVariableType(block.inputs.variable, InputType.NUMBER_POS_INT);
+                bodyState.setVariableType(required(block.inputs.variable), InputType.NUMBER_POS_INT);
             }
             const opaqueExits = this.analyzedOpaqueExits;
             modified = this.analyzeStack(stack, bodyState) || modified;
@@ -823,7 +839,7 @@ class IROptimizer {
      * @returns {IntermediateInput}
      * @private
      */
-    optimizeInput (input, state) {
+    optimizeInput (input: Input, state: TypeState): Input {
         for (const inputKey in input.inputs) {
             const inputInput = input.inputs[inputKey];
             if (inputInput instanceof IntermediateInput) {
@@ -833,41 +849,41 @@ class IROptimizer {
 
         switch (input.opcode) {
         case InputOpcode.CAST_BOOLEAN: {
-            const targetType = input.inputs.target.type;
+            const targetType = required(input.inputs.target).type;
             if ((targetType & InputType.BOOLEAN) === targetType) {
-                return input.inputs.target;
+                return required(input.inputs.target);
             }
             return input;
         }
 
         case InputOpcode.CAST_NUMBER: {
-            const targetType = input.inputs.target.type;
+            const targetType = required(input.inputs.target).type;
             if ((targetType & InputType.NUMBER) === targetType) {
-                return input.inputs.target;
+                return required(input.inputs.target);
             }
             return input;
         }
 
         case InputOpcode.CAST_NUMBER_INDEX: {
-            const targetType = input.inputs.target.type;
+            const targetType = required(input.inputs.target).type;
             if ((targetType & InputType.NUMBER_INDEX) === targetType) {
-                return input.inputs.target;
+                return required(input.inputs.target);
             }
             return input;
         }
 
         case InputOpcode.CAST_NUMBER_OR_NAN: {
-            const targetType = input.inputs.target.type;
+            const targetType = required(input.inputs.target).type;
             if ((targetType & InputType.NUMBER_OR_NAN) === targetType) {
-                return input.inputs.target;
+                return required(input.inputs.target);
             }
             return input;
         }
 
         case InputOpcode.CAST_STRING: {
-            const targetType = input.inputs.target.type;
+            const targetType = required(input.inputs.target).type;
             if ((targetType & InputType.STRING) === targetType) {
-                return input.inputs.target;
+                return required(input.inputs.target);
             }
             return input;
         }
@@ -881,7 +897,7 @@ class IROptimizer {
      * @param {TypeState} state The state of the project before this stack is run.
      * @private
      */
-    optimizeStack (stack, state) {
+    optimizeStack (stack: Stack | null, state: TypeState): void {
         if (!stack) return;
         for (const stackBlock of stack.blocks) {
             if (stackBlock.entryState) state = stackBlock.entryState;
@@ -904,7 +920,7 @@ class IROptimizer {
      * @param {Set<string>} alreadyOptimized
      * @private
      */
-    optimizeScript (script, alreadyOptimized) {
+    optimizeScript (script: Script, alreadyOptimized: Set<string>): void {
         if (script.isProcedure) {
             if (alreadyOptimized.has(script.procedureVariant)) {
                 return;
@@ -933,12 +949,12 @@ class IROptimizer {
     }
 
     optimize () {
-        this.optimizeScript(this.ir.entry, new Set());
+        this.optimizeScript(this.ir.entry, new Set<string>());
     }
 }
 
 
-module.exports = {
+export = {
     IROptimizer,
     TypeState
 };

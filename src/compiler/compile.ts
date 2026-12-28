@@ -10,11 +10,11 @@ interface Thread {
     stackClick: boolean;
 }
 declare function require (path: './irgen'): {IRGenerator: new (thread: Thread) => {generate (): Representation}};
-declare function require (path: './iroptimizer'): {IROptimizer: new (ir: Representation) => {optimize (): void}};
 declare function require (path: './jsgen'): new (script: Script, ir: Representation, target: Target) => {compile (): Factory};
 
 const {IRGenerator} = require('./irgen');
-const {IROptimizer} = require('./iroptimizer');
+import optimizer = require('./iroptimizer');
+const {IROptimizer} = optimizer;
 const JSGenerator = require('./jsgen');
 import reuseValues = require('./irreuse');
 
