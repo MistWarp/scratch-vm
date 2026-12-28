@@ -1,7 +1,17 @@
+import type BlockUtility = require('../../engine/block-utility');
+import RuntimeEvents = require('../../engine/runtime-events');
+declare function require (name: 'format-message'): (descriptor: {
+    id: string; default: string; description?: string;
+}) => string;
+interface Runtime {
+    currentStepTime: number;
+    on (event: typeof RuntimeEvents.KEY_PRESSED, listener: (key: string) => void): void;
+    on (event: typeof RuntimeEvents.PROJECT_STOP_ALL, listener: () => void): void;
+}
 const formatMessage = require('format-message');
-const ArgumentType = require('../../extension-support/argument-type');
-const BlockType = require('../../extension-support/block-type');
-const Cast = require('../../util/cast');
+import ArgumentType = require('../../extension-support/argument-type');
+import BlockType = require('../../extension-support/block-type');
+import Cast = require('../../util/cast');
 
 /**
  * Icon svg to be displayed at the left edge of each extension block, encoded as a data URI.
@@ -51,7 +61,7 @@ const KEY_ID_DOWN = 'DOWN';
  * Names used by keyboard io for keys used in scratch.
  * @enum {string}
  */
-const SCRATCH_KEY_NAME = {
+const SCRATCH_KEY_NAME: Record<string, string> = {
     [KEY_ID_SPACE]: 'space',
     [KEY_ID_LEFT]: 'left arrow',
     [KEY_ID_UP]: 'up arrow',
@@ -64,7 +74,12 @@ const SCRATCH_KEY_NAME = {
  * @constructor
  */
 class Scratch3MakeyMakeyBlocks {
-    constructor (runtime) {
+    runtime: Runtime;
+    frameToggle: boolean;
+    sequences: Record<string, {array: string[]; completed: boolean}>;
+    keyPressBuffer: string[];
+
+    constructor (runtime: Runtime) {
         /**
          * The runtime instantiating this block package.
          * @type {Runtime}
@@ -84,10 +99,10 @@ class Scratch3MakeyMakeyBlocks {
         }, this.runtime.currentStepTime);
 
         this.keyPressed = this.keyPressed.bind(this);
-        this.runtime.on('KEY_PRESSED', this.keyPressed);
+        this.runtime.on(RuntimeEvents.KEY_PRESSED, this.keyPressed);
 
         this._clearkeyPressBuffer = this._clearkeyPressBuffer.bind(this);
-        this.runtime.on('PROJECT_STOP_ALL', this._clearkeyPressBuffer);
+        this.runtime.on(RuntimeEvents.PROJECT_STOP_ALL, this._clearkeyPressBuffer);
 
         /*
          * An object containing a set of sequence objects.
@@ -114,7 +129,7 @@ class Scratch3MakeyMakeyBlocks {
     * displayed menu items of the "when keys pressed in order" block.
     * @type {object}
     */
-    get KEY_TEXT_SHORT () {
+    get KEY_TEXT_SHORT (): Record<string, string> {
         return {
             [KEY_ID_SPACE]: formatMessage({
                 id: 'makeymakey.spaceKey',
@@ -271,7 +286,7 @@ class Scratch3MakeyMakeyBlocks {
      * @param {array} sequencesArray an array of strings of KEY_IDs.
      * @returns {array} an array of objects with text and value properties.
      */
-    buildSequenceMenu (sequencesArray) {
+    buildSequenceMenu (sequencesArray: string[]) {
         return sequencesArray.map(
             str => this.getMenuItemForSequenceString(str)
         );
@@ -282,7 +297,7 @@ class Scratch3MakeyMakeyBlocks {
      * @param {string} sequenceString a string of KEY_IDs.
      * @return {object} an object with text and value properties.
      */
-    getMenuItemForSequenceString (sequenceString) {
+    getMenuItemForSequenceString (sequenceString: string) {
         let sequenceArray = sequenceString.split(' ');
         sequenceArray = sequenceArray.map(str => this.KEY_TEXT_SHORT[str]);
         return {
@@ -299,12 +314,12 @@ class Scratch3MakeyMakeyBlocks {
      * @property {number} KEY - a key code.
      * @param {object} util - utility object provided by the runtime.
      */
-    whenMakeyKeyPressed (args, util) {
+    whenMakeyKeyPressed (args: {KEY: BlockUtility.Input}, util: Pick<BlockUtility, 'ioQuery'>) {
         let key = args.KEY;
         // Convert the key arg, if it is a KEY_ID, to the key name used by
         // the Keyboard io module.
-        if (SCRATCH_KEY_NAME[args.KEY]) {
-            key = SCRATCH_KEY_NAME[args.KEY];
+        if (SCRATCH_KEY_NAME[String(args.KEY)]) {
+            key = SCRATCH_KEY_NAME[String(args.KEY)];
         }
         const isDown = util.ioQuery('keyboard', 'getKeyIsDown', [key]);
         return (isDown && this.frameToggle);
@@ -315,7 +330,7 @@ class Scratch3MakeyMakeyBlocks {
      * buffer and check if any of the key sequences have been completed.
      * @param {string} key A scratch key name.
      */
-    keyPressed (key) {
+    keyPressed (key: string) {
         // Store only the first word of the Scratch key name, so that e.g. when
         // "left arrow" is pressed, we store "LEFT", which matches KEY_ID_LEFT
         key = key.split(' ')[0];
@@ -366,7 +381,7 @@ class Scratch3MakeyMakeyBlocks {
      * @param {string} sequenceString a string of space-separated KEY_IDs.
      * @param {array} sequenceArray an array of KEY_IDs.
      */
-    addSequence (sequenceString, sequenceArray) {
+    addSequence (sequenceString: string, sequenceArray: string[]) {
         // If we already have this sequence string, return.
         if (Object.prototype.hasOwnProperty.call(this.sequences, sequenceString)) {
             return;
@@ -382,7 +397,7 @@ class Scratch3MakeyMakeyBlocks {
      * @param {object} args The block arguments.
      * @property {number} SEQUENCE A string of KEY_IDs.
      */
-    whenCodePressed (args) {
+    whenCodePressed (args: {SEQUENCE: BlockUtility.Input}) {
         const sequenceString = Cast.toString(args.SEQUENCE).toUpperCase();
         const sequenceArray = sequenceString.split(' ');
         if (sequenceArray.length < 2) {
@@ -393,4 +408,4 @@ class Scratch3MakeyMakeyBlocks {
         return this.sequences[sequenceString].completed;
     }
 }
-module.exports = Scratch3MakeyMakeyBlocks;
+export = Scratch3MakeyMakeyBlocks;
