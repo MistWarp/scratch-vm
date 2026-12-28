@@ -1,3 +1,4 @@
+const isUnknownArray: (value: unknown) => value is unknown[] = Array.isArray;
 import log = require('./log');
 
 const UNSAFE_RE = /[<>&'"]/;
@@ -14,7 +15,7 @@ const xmlEscape = function (unsafe: string | readonly string[]) {
     if (typeof unsafe !== 'string') {
         // This happens when we have hacked blocks from 2.0
         // See #1030
-        if (!Array.isArray(unsafe)) log.error('Unexpected input received in xmlEscape');
+        if (!isUnknownArray(unsafe)) log.error('Unexpected input received in xmlEscape');
         unsafe = String(unsafe);
     }
     // Most strings (block ids, opcodes, field names) contain nothing to escape.

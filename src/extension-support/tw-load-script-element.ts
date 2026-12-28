@@ -5,9 +5,10 @@ const loadScriptElement = (url: string) => new Promise<void>((resolve, reject) =
 
     const handleWindowError = (event: ErrorEvent) => {
         if (document.currentScript !== script) return;
-        if (event.error instanceof Error) {
-            reject(new Error(`${urlForLogs(url)} encountered runtime error: ${event.error}`, {
-                cause: event.error
+        const error: unknown = event.error;
+        if (error instanceof Error) {
+            reject(new Error(`${urlForLogs(url)} encountered runtime error: ${error}`, {
+                cause: error
             }));
         } else {
             reject(new Error(`${urlForLogs(url)} encountered runtime error: ${event.message}`));

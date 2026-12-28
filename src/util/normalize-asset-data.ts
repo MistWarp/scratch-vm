@@ -1,3 +1,8 @@
+const isUnknownArray: (value: unknown) => value is unknown[] = Array.isArray;
+const isByteArray = (value: unknown): value is number[] =>
+    isUnknownArray(value) && value.every((byte: unknown) =>
+        typeof byte === 'number' && Number.isInteger(byte) && byte >= 0 && byte <= 255);
+
 /**
  * Convert binary data from extensions and other realms to types JSZip accepts.
  * Preserve view boundaries, including DataViews and typed-array subarrays.
@@ -14,13 +19,12 @@ const normalizeAssetData = (data: unknown, fileName: string): Uint8Array | Blob 
     if (type === '[object ArrayBuffer]' || type === '[object SharedArrayBuffer]') {
         return new Uint8Array(data as ArrayBufferLike);
     }
-    if (typeof data === 'string' || Array.isArray(data) || type === '[object Blob]' || type === '[object File]') {
+    if (typeof data === 'string' || isUnknownArray(data) || type === '[object Blob]' || type === '[object File]') {
         return data as Blob | string | unknown[];
     }
-    const buffer = data as {type?: unknown; data?: unknown};
-    if (type === '[object Object]' && buffer.type === 'Buffer' && Array.isArray(buffer.data) &&
-        buffer.data.every((byte: unknown) => typeof byte === 'number' && Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
-        return new Uint8Array(buffer.data);
+    if (type === '[object Object]' && data && typeof data === 'object' &&
+        'type' in data && data.type === 'Buffer' && 'data' in data && isByteArray(data.data)) {
+        return new Uint8Array(data.data);
     }
     // Never silently omit an asset from a saved project.
     throw new TypeError(`Cannot save asset '${fileName}': unsupported asset data ${type}`);
