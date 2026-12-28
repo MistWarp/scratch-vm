@@ -1,3 +1,78 @@
+import type Profiler = require('../engine/profiler');
+import type Sprite = require('../sprites/sprite');
+type Load<Args extends unknown[], T> = (...args: Args) => Promise<T>;
+type Next<Args extends unknown[], T> = (args: Args) => Promise<T>;
+type Middleware<Args extends unknown[], T> = (args: Args, next: Next<Args, T>) => Promise<T>;
+type Asset = {assetId: string; dataFormat: string};
+interface Storage {
+    webHelper: {load (...args: unknown[]): Promise<unknown>};
+    AssetType: Record<'Project' | 'ImageVector' | 'ImageBitmap' | 'Sound', object>;
+    addWebSource (types: object[], url: (asset: Asset) => string): void;
+}
+interface VM {
+    runtime: {
+        profiler: Profiler | null;
+        enableProfiling (): void;
+        _steppingInterval?: number;
+        on (name: string, handler: () => void): void;
+    };
+    on (name: string, handler: () => void): void;
+    setCompilerOptions (options: {enabled: boolean}): void;
+    setTurboMode (enabled: boolean): void;
+    attachStorage (storage: Storage): void;
+    attachRenderer (renderer: object): void;
+    attachAudioEngine (engine: object): void;
+    attachV2BitmapAdapter (adapter: object): void;
+    postIOData (device: 'mouse' | 'keyboard', data: {isDown?: boolean; keyCode?: number; x?: number; y?: number;
+        canvasWidth?: number; canvasHeight?: number}): void;
+    loadProject (data: ArrayBuffer): Promise<void>;
+    start (): void;
+    greenFlag (): void;
+    stopAll (): void;
+}
+declare function require (name: 'scratch-storage'): new () => Storage;
+declare function require (name: '..'): new () => VM;
+declare function require (name: '../engine/runtime'): {PROJECT_LOADED: string};
+declare function require (name: 'scratch-render'): new (canvas: HTMLCanvasElement) => object;
+declare function require (name: 'scratch-audio'): new () => object;
+declare function require (name: '@turbowarp/scratch-svg-renderer'): {BitmapAdapter: new () => object};
+type ScratchContext = {vm?: VM; renderer?: object};
+declare global {
+    interface Window {
+        Scratch?: ScratchContext;
+        ScratchVMEvalEnd: number;
+        ScratchVMLoadStart: number;
+        ScratchVMLoadEnd: number;
+        ScratchVMDownloadEnd: number;
+        ScratchVMLoadDataEnd: number;
+    }
+    interface Performance {
+        memory?: {usedJSHeapSize: number};
+    }
+}
+type Row = {name: string; selfTime: number; totalTime: number; executions: number};
+type Recording = {fixture: {projectId: number | string; warmUpTime: number; recordingTime: number};
+    frames: (Row | null)[]; opcodes: Record<string, Row>};
+const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+const rows = (value: unknown): value is unknown[] => Array.isArray(value);
+const stat = (value: unknown): value is Row => record(value) && typeof value.name === 'string' &&
+    typeof value.selfTime === 'number' && typeof value.totalTime === 'number' && typeof value.executions === 'number';
+const recording = (value: unknown): value is Recording => record(value) && record(value.fixture) &&
+    (typeof value.fixture.projectId === 'number' || typeof value.fixture.projectId === 'string') &&
+    typeof value.fixture.warmUpTime === 'number' && typeof value.fixture.recordingTime === 'number' &&
+    rows(value.frames) && value.frames.every(item => item === null || stat(item)) &&
+    record(value.opcodes) && Object.values(value.opcodes).every(stat);
+const required = <T>(value: T | null | undefined): T => {
+    if (value == null) throw new TypeError('Missing benchmark state');
+    return value;
+};
+const element = (name: string, parent: Document | Element = document) => {
+    const node = parent.getElementsByClassName(name)[0];
+    if (!(node instanceof HTMLElement)) throw new TypeError('Missing benchmark element');
+    return node;
+};
+type TableOptions = {table: HTMLTableSectionElement; profiler: Profiler; frames: Frames};
+
 // Track loading time with timestamps and if possible the performance api.
 if (window.performance) {
     // Mark with the performance API when benchmark.js and its dependecies start
@@ -7,20 +82,23 @@ if (window.performance) {
     performance.mark('Scratch.EvalStart');
 }
 
-class LoadingMiddleware {
+class LoadingMiddleware<Args extends unknown[], T> {
+    middleware: Middleware<Args, T>[];
+    host: object | null;
+    original: Load<Args, T> | null;
     constructor () {
         this.middleware = [];
         this.host = null;
         this.original = null;
     }
 
-    install (host, original) {
+    install (host: object, original: Load<Args, T>) {
         this.host = host;
         this.original = original;
         const {middleware} = this;
-        return function (...args) {
+        return function (...args: Args) {
             let i = 0;
-            const next = function (_args) {
+            const next = function (_args: Args): Promise<T> {
                 if (i >= middleware.length) {
                     return original.call(host, ..._args);
                 }
@@ -30,17 +108,17 @@ class LoadingMiddleware {
         };
     }
 
-    push (middleware) {
+    push (middleware: Middleware<Args, T>) {
         this.middleware.push(middleware);
     }
 }
 
-const importLoadCostume = require('../import/load-costume');
-const costumeMiddleware = new LoadingMiddleware();
+import importLoadCostume = require('../import/load-costume');
+const costumeMiddleware = new LoadingMiddleware<Parameters<typeof importLoadCostume.loadCostume>, Sprite.Costume>();
 importLoadCostume.loadCostume = costumeMiddleware.install(importLoadCostume, importLoadCostume.loadCostume);
 
-const importLoadSound = require('../import/load-sound');
-const soundMiddleware = new LoadingMiddleware();
+import importLoadSound = require('../import/load-sound');
+const soundMiddleware = new LoadingMiddleware<Parameters<typeof importLoadSound.loadSound>, Sprite.Sound>();
 importLoadSound.loadSound = soundMiddleware.install(importLoadSound, importLoadSound.loadSound);
 
 const ScratchStorage = require('scratch-storage');
@@ -51,37 +129,37 @@ const ScratchRender = require('scratch-render');
 const AudioEngine = require('scratch-audio');
 const ScratchSVGRenderer = require('@turbowarp/scratch-svg-renderer');
 
-const Scratch = window.Scratch = window.Scratch || {};
+const Scratch: ScratchContext = window.Scratch = window.Scratch || {};
 
 const ASSET_SERVER = 'https://cdn.assets.scratch.mit.edu/';
 const PROJECT_SERVER = 'https://cdn.projects.scratch.mit.edu/';
 
 const SLOW = .1;
 
-const projectInput = document.querySelector('#project-id');
+const projectInput = required(document.querySelector<HTMLInputElement>('#project-id'));
 if (location.hash) {
     projectInput.value = location.hash.substring(1);
 }
 
 const enableCompiler = new URLSearchParams(location.search).get('compiler') === 'true';
-const compilerInput = document.querySelector('#enable-compiler');
+const compilerInput = required(document.querySelector<HTMLInputElement>('#enable-compiler'));
 compilerInput.checked = enableCompiler;
 
-document.querySelector('.run')
+required(document.querySelector('.run'))
     .addEventListener('click', () => {
         const params = new URLSearchParams(location.search);
-        params.set('compiler', compilerInput.checked);
+        params.set('compiler', String(compilerInput.checked));
         location.href = `${location.pathname}?${params}#${projectInput.value}`;
     }, false);
 
-const setShareLink = function (json) {
-    document.querySelector('.share')
+const setShareLink = function (json: Recording) {
+    required(document.querySelector<HTMLAnchorElement>('.share'))
         .href = `#view/${btoa(JSON.stringify(json))}`;
-    document.querySelectorAll('.share')[1]
+    document.querySelectorAll<HTMLAnchorElement>('.share')[1]
         .href = `suite.html`;
 };
 
-const getProjectMetadata = async projectId => {
+const getProjectMetadata = async (projectId: string) => {
     const response = await fetch(`https://trampoline.turbowarp.org/api/projects/${projectId}`);
     if (response.status === 404) {
         throw new Error('The project is unshared or does not exist');
@@ -89,11 +167,12 @@ const getProjectMetadata = async projectId => {
     if (!response.ok) {
         throw new Error(`HTTP error ${response.status} fetching project metadata`);
     }
-    const json = await response.json();
+    const json: unknown = await response.json();
+    if (!record(json)) throw new TypeError('Invalid project metadata');
     return json;
 };
 
-const getProjectData = async projectId => {
+const getProjectData = async (projectId: string) => {
     const metadata = await getProjectMetadata(projectId);
     const token = metadata.project_token;
     const response = await fetch(`https://projects.scratch.mit.edu/${projectId}?token=${token}`);
@@ -106,10 +185,10 @@ const getProjectData = async projectId => {
 
 const loadProject = function () {
     let id = location.hash.substring(1).split(',')[0];
-    if (id.length < 1 || !isFinite(id)) {
+    if (id.length < 1 || !isFinite(Number(id))) {
         id = projectInput.value;
     }
-    getProjectData(id).then(data => Scratch.vm.loadProject(data));
+    getProjectData(id).then(data => required(Scratch.vm).loadProject(data));
     return id;
 };
 
@@ -117,7 +196,7 @@ const loadProject = function () {
  * @param {Asset} asset - calculate a URL for this asset.
  * @returns {string} a URL to download a project file.
  */
-const getProjectUrl = function (asset) {
+const getProjectUrl = function (asset: Asset) {
     const assetIdParts = asset.assetId.split('.');
     const assetUrlParts = [PROJECT_SERVER, 'internalapi/project/', assetIdParts[0], '/get/'];
     if (assetIdParts[1]) {
@@ -130,7 +209,7 @@ const getProjectUrl = function (asset) {
  * @param {Asset} asset - calculate a URL for this asset.
  * @returns {string} a URL to download a project asset (PNG, WAV, etc.)
  */
-const getAssetUrl = function (asset) {
+const getAssetUrl = function (asset: Asset) {
     const assetUrlParts = [
         ASSET_SERVER,
         'internalapi/asset/',
@@ -143,7 +222,15 @@ const getAssetUrl = function (asset) {
 };
 
 class LoadingProgress {
-    constructor (callback) {
+    dataLoaded: number;
+    contentTotal: number;
+    contentComplete: number;
+    hydrateTotal: number;
+    hydrateComplete: number;
+    memoryCurrent: number;
+    memoryPeak: number;
+    callback: (progress: LoadingProgress) => void;
+    constructor (callback: (progress: LoadingProgress) => void) {
         this.dataLoaded = 0;
         this.contentTotal = 0;
         this.contentComplete = 0;
@@ -161,7 +248,7 @@ class LoadingProgress {
         }
     }
 
-    attachHydrateMiddleware (middleware) {
+    attachHydrateMiddleware<Args extends unknown[], T> (middleware: LoadingMiddleware<Args, T>) {
         const _this = this;
         middleware.push((args, next) => {
             _this.hydrateTotal += 1;
@@ -177,14 +264,14 @@ class LoadingProgress {
         });
     }
 
-    on (storage, vm) {
+    on (storage: Storage, vm: VM) {
         const _this = this;
 
         this.attachHydrateMiddleware(costumeMiddleware);
         this.attachHydrateMiddleware(soundMiddleware);
 
         const _load = storage.webHelper.load;
-        storage.webHelper.load = function (...args) {
+        storage.webHelper.load = function (...args: unknown[]) {
             if (_this.dataLoaded === 0 && window.performance) {
                 // Mark in browser inspectors how long it takes to load the
                 // projects initial data file.
@@ -255,8 +342,12 @@ class LoadingProgress {
     }
 }
 
-class StatTable {
-    constructor ({table, keys, viewOf, isSlow}) {
+abstract class StatTable {
+    table: HTMLTableSectionElement;
+    abstract keys (): string[];
+    abstract viewOf (key: string): StatView;
+    abstract isSlow (key: string, frame: StatView): boolean;
+    constructor ({table, keys, viewOf, isSlow}: Pick<StatTable, 'table'> & Partial<StatTable>) {
         this.table = table;
         if (keys) {
             this.keys = keys;
@@ -284,20 +375,24 @@ class StatTable {
 }
 
 class StatView {
-    constructor (name) {
+    name: string;
+    selfTime: number;
+    totalTime: number;
+    executions: number;
+    constructor (name: string) {
         this.name = name;
         this.executions = 0;
         this.selfTime = 0;
         this.totalTime = 0;
     }
 
-    update (selfTime, totalTime, count) {
+    update (selfTime: number, totalTime: number, count: number) {
         this.executions += count;
         this.selfTime += selfTime;
         this.totalTime += totalTime;
     }
 
-    render ({table, isSlow}) {
+    render ({table, isSlow}: {table: Element; isSlow: (frame: StatView) => boolean}) {
         const row = document.createElement('tr');
         let cell = document.createElement('td');
         cell.innerText = this.name;
@@ -331,7 +426,7 @@ class StatView {
 
         cell = document.createElement('td');
         cell.style.textAlign = 'right';
-        cell.innerText = this.executions;
+        cell.innerText = String(this.executions);
         row.appendChild(cell);
 
         table.appendChild(row);
@@ -339,7 +434,12 @@ class StatView {
 }
 
 class RunningStats {
-    constructor (profiler) {
+    stepThreadsInnerId: number;
+    blockFunctionId: number;
+    stpeThreadsId: number;
+    recordedTime: number;
+    executed: {steps: number; blocks: number};
+    constructor (profiler: Profiler) {
         this.stepThreadsInnerId = profiler.idByName('Sequencer.stepThreads#inner');
         this.blockFunctionId = profiler.idByName('blockFunction');
         this.stpeThreadsId = profiler.idByName('Sequencer.stepThreads');
@@ -351,7 +451,7 @@ class RunningStats {
         };
     }
 
-    update (id, arg, selfTime, totalTime, count) {
+    update (id: number, arg: unknown, selfTime: number, totalTime: number, count: number) {
         if (id === this.stpeThreadsId) {
             this.recordedTime += totalTime;
         } else if (id === this.stepThreadsInnerId) {
@@ -365,13 +465,19 @@ class RunningStats {
 const WORK_TIME = 0.75;
 
 class RunningStatsView {
-    constructor ({runningStats, maxRecordedTime, dom}) {
+    recordedTimeDom: HTMLElement;
+    stepsLoopedDom: HTMLElement;
+    blocksExecutedDom: HTMLElement;
+    maxRecordedTime: number;
+    maxWorkedTime: number;
+    runningStats: RunningStats;
+    constructor ({runningStats, maxRecordedTime, dom}: {runningStats: RunningStats; maxRecordedTime: number; dom: Element}) {
         this.recordedTimeDom =
-            dom.getElementsByClassName('profile-count-amount-recorded')[0];
+            element('profile-count-amount-recorded', dom);
         this.stepsLoopedDom =
-            dom.getElementsByClassName('profile-count-steps-looped')[0];
+            element('profile-count-steps-looped', dom);
         this.blocksExecutedDom =
-            dom.getElementsByClassName('profile-count-blocks-executed')[0];
+            element('profile-count-blocks-executed', dom);
 
         this.maxRecordedTime = maxRecordedTime;
         this.maxWorkedTime = maxRecordedTime * WORK_TIME;
@@ -388,22 +494,24 @@ class RunningStatsView {
         const {executed} = runningStats;
         const fractionWorked = runningStats.recordedTime / this.maxWorkedTime;
         recordedTimeDom.innerText = `${(fractionWorked * 100).toFixed(1)} %`;
-        stepsLoopedDom.innerText = executed.steps;
-        blocksExecutedDom.innerText = executed.blocks;
+        stepsLoopedDom.innerText = String(executed.steps);
+        blocksExecutedDom.innerText = String(executed.blocks);
     }
 }
 
 class Frames {
-    constructor (profiler) {
+    profiler: Profiler;
+    frames: StatView[];
+    constructor (profiler: Profiler) {
         this.profiler = profiler;
 
         this.frames = [];
     }
 
-    update (id, arg, selfTime, totalTime, count) {
+    update (id: number, arg: unknown, selfTime: number, totalTime: number, count: number) {
         if (id < 0) return;
         if (!this.frames[id]) {
-            this.frames[id] = new StatView(this.profiler.nameById(id));
+            this.frames[id] = new StatView(required(this.profiler.nameById(id)));
         }
         this.frames[id].update(selfTime, totalTime, count);
     }
@@ -420,7 +528,9 @@ const frameOrder = [
 ];
 
 class FramesTable extends StatTable {
-    constructor (options) {
+    profiler: Profiler;
+    frames: Frames;
+    constructor (options: TableOptions) {
         super(options);
 
         this.profiler = options.profiler;
@@ -429,12 +539,12 @@ class FramesTable extends StatTable {
 
     keys () {
         const keys = Object.keys(this.frames.frames)
-            .map(id => this.profiler.nameById(Number(id)));
+            .map(id => required(this.profiler.nameById(Number(id))));
         keys.sort((a, b) => frameOrder.indexOf(a) - frameOrder.indexOf(b));
         return keys;
     }
 
-    viewOf (key) {
+    viewOf (key: string) {
         return this.frames.frames[this.profiler.idByName(key)];
     }
 
@@ -444,24 +554,29 @@ class FramesTable extends StatTable {
 }
 
 class Opcodes {
-    constructor (profiler) {
+    blockFunctionId: number;
+    opcodes: Record<string, StatView>;
+    constructor (profiler: Profiler) {
         this.blockFunctionId = profiler.idByName('blockFunction');
 
         this.opcodes = {};
     }
 
-    update (id, arg, selfTime, totalTime, count) {
+    update (id: number, arg: unknown, selfTime: number, totalTime: number, count: number) {
         if (id === this.blockFunctionId) {
-            if (!this.opcodes[arg]) {
-                this.opcodes[arg] = new StatView(arg);
+            if (!this.opcodes[String(arg)]) {
+                this.opcodes[String(arg)] = new StatView(String(arg));
             }
-            this.opcodes[arg].update(selfTime, totalTime, count);
+            this.opcodes[String(arg)].update(selfTime, totalTime, count);
         }
     }
 }
 
 class OpcodeTable extends StatTable {
-    constructor (options) {
+    profiler: Profiler;
+    frames: Frames;
+    opcodes: Opcodes;
+    constructor (options: TableOptions & {opcodes: Opcodes}) {
         super(options);
 
         this.profiler = options.profiler;
@@ -475,11 +590,11 @@ class OpcodeTable extends StatTable {
         return keys;
     }
 
-    viewOf (key) {
+    viewOf (key: string) {
         return this.opcodes.opcodes[key];
     }
 
-    isSlow (key) {
+    isSlow (key: string) {
         const blockFunctionTotalTime = this.frames.frames[this.profiler.idByName('blockFunction')].totalTime;
         const rowTotalTime = this.opcodes.opcodes[key].totalTime;
         const percentOfRun = rowTotalTime / blockFunctionTotalTime;
@@ -488,13 +603,25 @@ class OpcodeTable extends StatTable {
 }
 
 class ProfilerRun {
-    constructor ({vm, maxRecordedTime, warmUpTime}) {
+    vm: VM;
+    maxRecordedTime: number;
+    warmUpTime: number;
+    profiler: Profiler;
+    runningStats: RunningStats;
+    runningStatsView: RunningStatsView;
+    frames: Frames;
+    frameTable: FramesTable;
+    opcodes: Opcodes;
+    opcodeTable: OpcodeTable;
+    projectId?: string;
+    constructor ({vm, maxRecordedTime = 6000, warmUpTime = 4000}:
+        {vm: VM; maxRecordedTime?: number; warmUpTime?: number}) {
         this.vm = vm;
         this.maxRecordedTime = maxRecordedTime;
         this.warmUpTime = warmUpTime;
 
         vm.runtime.enableProfiling();
-        const profiler = this.profiler = vm.runtime.profiler;
+        const profiler = this.profiler = required(vm.runtime.profiler);
         vm.runtime.profiler = null;
 
         const runningStats = this.runningStats = new RunningStats(profiler);
@@ -528,6 +655,7 @@ class ProfilerRun {
 
         const stepId = profiler.idByName('Runtime._step');
         profiler.onFrame = ({id, arg, selfTime, totalTime, count}) => {
+            if (typeof id !== 'number') return;
             if (id === stepId) {
                 runningStatsView.render();
             }
@@ -574,7 +702,7 @@ class ProfilerRun {
 
                 setShareLink({
                     fixture: {
-                        projectId: this.projectId,
+                        projectId: required(this.projectId),
                         warmUpTime: this.warmUpTime,
                         recordingTime: this.maxRecordedTime
                     },
@@ -585,23 +713,24 @@ class ProfilerRun {
         });
     }
 
-    render (json) {
+    render (json: Recording) {
         const {fixture} = json;
-        document.querySelector('[type=text]').value = [
+        required(document.querySelector<HTMLInputElement>('[type=text]')).value = [
             fixture.projectId,
             fixture.warmUpTime,
             fixture.recordingTime
         ].join(',');
 
-        this.frames.frames = json.frames.map(
-            frame => Object.assign(new StatView(), frame, {
-                name: this.profiler.nameById(this.profiler.idByName(frame.name))
-            })
-        );
+        this.frames.frames = [];
+        json.frames.forEach((frame, index) => {
+            if (!frame) return;
+            const name = required(this.profiler.nameById(this.profiler.idByName(frame.name)));
+            this.frames.frames[index] = Object.assign(new StatView(name), frame, {name});
+        });
 
         this.opcodes.opcodes = {};
         Object.entries(json.opcodes).forEach(([opcode, data]) => {
-            this.opcodes.opcodes[opcode] = Object.assign(new StatView(), data);
+            this.opcodes.opcodes[opcode] = Object.assign(new StatView(data.name), data);
         });
 
         this.frameTable.render();
@@ -631,10 +760,10 @@ const runBenchmark = function () {
     vm.attachStorage(storage);
 
     new LoadingProgress(progress => {
-        const setElement = (name, value) => {
-            document.getElementsByClassName(name)[0].innerText = value;
+        const setElement = (name: string, value: string | number) => {
+            element(name).innerText = String(value);
         };
-        const sinceLoadStart = key => (
+        const sinceLoadStart = (key: 'ScratchVMLoadDataEnd' | 'ScratchVMDownloadEnd' | 'ScratchVMLoadEnd') => (
             `(${(window[key] || Date.now()) - window.ScratchVMLoadStart}ms)`
         );
 
@@ -678,7 +807,7 @@ const runBenchmark = function () {
     }).run();
 
     // Instantiate the renderer and connect it to the VM.
-    const canvas = document.getElementById('scratch-stage');
+    const canvas = required(document.querySelector<HTMLCanvasElement>('#scratch-stage'));
     const renderer = new ScratchRender(canvas);
     Scratch.renderer = renderer;
     vm.attachRenderer(renderer);
@@ -695,7 +824,7 @@ const runBenchmark = function () {
             canvasWidth: rect.width,
             canvasHeight: rect.height
         };
-        Scratch.vm.postIOData('mouse', coordinates);
+        required(Scratch.vm).postIOData('mouse', coordinates);
     });
     canvas.addEventListener('mousedown', e => {
         const rect = canvas.getBoundingClientRect();
@@ -706,7 +835,7 @@ const runBenchmark = function () {
             canvasWidth: rect.width,
             canvasHeight: rect.height
         };
-        Scratch.vm.postIOData('mouse', data);
+        required(Scratch.vm).postIOData('mouse', data);
         e.preventDefault();
     });
     canvas.addEventListener('mouseup', e => {
@@ -718,7 +847,7 @@ const runBenchmark = function () {
             canvasWidth: rect.width,
             canvasHeight: rect.height
         };
-        Scratch.vm.postIOData('mouse', data);
+        required(Scratch.vm).postIOData('mouse', data);
         e.preventDefault();
     });
 
@@ -728,7 +857,7 @@ const runBenchmark = function () {
         if (e.target !== document && e.target !== document.body) {
             return;
         }
-        Scratch.vm.postIOData('keyboard', {
+        required(Scratch.vm).postIOData('keyboard', {
             keyCode: e.keyCode,
             isDown: true
         });
@@ -737,7 +866,7 @@ const runBenchmark = function () {
     document.addEventListener('keyup', e => {
         // Always capture up events,
         // even those that have switched to other targets.
-        Scratch.vm.postIOData('keyboard', {
+        required(Scratch.vm).postIOData('keyboard', {
             keyCode: e.keyCode,
             isDown: false
         });
@@ -755,7 +884,7 @@ const runBenchmark = function () {
  * Render previously run benchmark data.
  * @param {object} json data from a previous benchmark run.
  */
-const renderBenchmarkData = function (json) {
+const renderBenchmarkData = function (json: Recording) {
     const vm = new VirtualMachine();
     new ProfilerRun({vm}).render(json);
     setShareLink(json);
@@ -766,7 +895,8 @@ const onload = function () {
         document.body.className = 'render';
         const data = location.hash.substring(6);
         const frozen = atob(data);
-        const json = JSON.parse(frozen);
+        const json: unknown = JSON.parse(frozen);
+        if (!recording(json)) throw new TypeError('Invalid benchmark data');
         renderBenchmarkData(json);
     } else {
         runBenchmark();
