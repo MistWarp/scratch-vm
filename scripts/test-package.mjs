@@ -27,6 +27,13 @@ try {
         if (!key.includes('*')) require.resolve('scratch-vm' + key.slice(1));
     }
     fs.writeFileSync(path.join(cwd, 'check.ts'), [
+        "import Sprite = require('scratch-vm/sprite');",
+        "import RenderedTarget = require('scratch-vm/rendered-target');",
+        "declare const runtime: RenderedTarget.Runtime;",
+        "const sprite = new Sprite(null, runtime);",
+        "const target: RenderedTarget = sprite.createClone();",
+        "target.postSpriteInfo({x: 0, visible: false});",
+        "const duplicate: Promise<RenderedTarget> = target.duplicate();",
         "import adapter = require('scratch-vm/adapter');",
         "import AssetManager = require('scratch-vm/asset-manager');",
         "const blocks = adapter({xml: {outerHTML: '<xml/>'}});",
@@ -60,6 +67,8 @@ try {
         "type Typed<T> = 0 extends (1 & T) ? false : true;",
         "type ParsedOpcode = Assert<Typed<typeof blocks[number]['opcode']>>;",
         "type AssetId = Assert<Typed<ReturnType<AssetManager['serializeAssets']>[number]['assetId']>>;",
+        "type Position = Assert<Typed<typeof target.x>>;",
+        "type SpriteClone = Assert<Typed<ReturnType<Sprite['createClone']>>>;",
         "type Receiver = Assert<Parameters<typeof WorkerDispatch._onMessage>['length'] extends 1 ? true : false>;",
         "type Monitor = Assert<Typed<ReturnType<MonitorState['get']>>>;",
         "type Context = Assert<Typed<ReturnType<typeof getFractchContext>['targets'][number]>>;",

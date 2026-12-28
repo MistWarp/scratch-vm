@@ -1,8 +1,11 @@
+import type RenderedTarget = require('../sprites/rendered-target');
+type Runtime = Pick<RenderedTarget.Runtime, 'targets' | 'renderer'>;
+
 /**
  * Prepare the targets of a runtime for interpolation.
  * @param {Runtime} runtime The Runtime with targets to prepare for interpolation.
  */
-const setupInitialState = runtime => {
+const setupInitialState = (runtime: Runtime) => {
     const renderer = runtime.renderer;
 
     for (const target of runtime.targets) {
@@ -36,7 +39,7 @@ const setupInitialState = runtime => {
  * @param {Runtime} runtime The Runtime with targets to interpolate.
  * @param {number} time Relative time in the frame in [0-1].
  */
-const interpolate = (runtime, time) => {
+const interpolate = (runtime: Runtime, time: number) => {
     const renderer = runtime.renderer;
     if (!renderer) {
         return;
@@ -63,6 +66,7 @@ const interpolate = (runtime, time) => {
         const absoluteXDistance = Math.abs(xDistance);
         const absoluteYDistance = Math.abs(yDistance);
         if (absoluteXDistance > 0.1 || absoluteYDistance > 0.1) {
+            if (drawableID === null) continue;
             const drawable = renderer._allDrawables[drawableID];
             // Large movements are likely intended to be instantaneous.
             // getAABB is less accurate than getBounds, but it's much faster
@@ -134,7 +138,7 @@ const interpolate = (runtime, time) => {
     }
 };
 
-module.exports = {
+export = {
     setupInitialState,
     interpolate
 };

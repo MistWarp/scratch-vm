@@ -1,13 +1,89 @@
-const MathUtil = require('../util/math-util');
-const StringUtil = require('../util/string-util');
-const Cast = require('../util/cast');
-const Clone = require('../util/clone');
-const Target = require('../engine/target');
-const StageLayering = require('../engine/stage-layering');
-const RuntimeEvents = require('../engine/runtime-events');
-const {isMapComment, remapMapCommentText} = require('../serialization/reserved-comments');
+import type Sprite = require('./sprite');
+import type Variable = require('../engine/variable');
+import type Comment = require('../engine/comment');
+import type Frame = require('../engine/frame');
 
-const copyEffects = effects => (
+const hasInfo = <K extends keyof SpriteInfo>(info: SpriteInfo, key: K): info is SpriteInfo & Required<Pick<SpriteInfo, K>> =>
+    Object.prototype.hasOwnProperty.call(info, key);
+type Drawable = number | null;
+type Bounds = {left: number; right: number; top: number; bottom: number};
+type Effects = Record<string, number>;
+type SpriteInfo = Partial<Pick<RenderedTarget, 'x' | 'y' | 'direction' | 'draggable' | 'visible' | 'rotationStyle' | 'size'>> &
+    {force?: boolean};
+interface Renderer {
+    _allDrawables: {getAABB (): {width: number; height: number}}[];
+    createDrawable (group: string): number;
+    destroyDrawable (id: number, group: string): void;
+    destroySkin (id: number): void;
+    getFencedPositionOfDrawable (id: Drawable, pos: number[]): number[];
+    updateDrawablePosition (id: Drawable, pos: number[]): void;
+    updateDrawableDirectionScale (id: Drawable, direction: number, scale: number[]): void;
+    updateDrawableVisible (id: Drawable, visible: boolean): void;
+    updateDrawableSkinId (id: Drawable, skin: number | undefined): void;
+    updateDrawableEffect (id: Drawable, name: string, value: number): void;
+    getCurrentSkinSize (id: Drawable): number[];
+    getBounds (id: Drawable): Bounds;
+    getBoundsForBubble (id: Drawable): Bounds;
+    drawableTouching (id: Drawable, x: number, y: number): boolean;
+    isTouchingDrawables (id: Drawable, targets: Drawable[]): boolean;
+    isTouchingColor (id: Drawable, rgb: number[], mask?: number[]): boolean;
+    getDrawableOrder (id: Drawable): number;
+    setDrawableOrder (id: Drawable, order: number, group: string, relative?: boolean): number;
+}
+declare namespace RenderedTarget {
+    interface Runtime {
+        renderer?: Renderer | null;
+        audioEngine?: {createBank (): Sprite.Bank} | null;
+        targets: RenderedTarget[];
+        executableTargets: RenderedTarget[];
+        stageWidth: number;
+        stageHeight: number;
+        runtimeOptions: {fencing: boolean};
+        ioDevices: {mouse?: {getClientX (): number; getClientY (): number}};
+        getSpriteTargetByName (name: string): RenderedTarget | undefined;
+        requestRedraw (): void;
+        requestTargetsUpdate (target: RenderedTarget): void;
+        setExecutablePosition (target: RenderedTarget, position: number): void;
+        moveExecutable (target: RenderedTarget, layers: number): void;
+        removeExecutable (target: RenderedTarget): void;
+        clonesAvailable (): boolean;
+        changeCloneCounter (delta: number): void;
+        fireTargetWasCreated (target: RenderedTarget, source?: RenderedTarget): void;
+        fireTargetWasRemoved (target: RenderedTarget): void;
+        startHats (opcode: string, fields: null, target: RenderedTarget): void;
+        stopForTarget (target: RenderedTarget): void;
+        listenerCount (event: string): number;
+        emit (event: string, target: RenderedTarget): boolean;
+    }
+}
+interface TargetState {
+    runtime: RenderedTarget.Runtime;
+    id: string;
+    blocks: Sprite.BlockStore;
+    variables: Record<string, Variable>;
+    comments: Record<string, Comment>;
+    frames: Record<string, Frame>;
+    _edgeActivatedHatValues: Record<string, unknown>;
+    duplicateVariables (blocks?: Sprite.BlockStore): Record<string, Variable>;
+    createComment (id: string, block: string | null, text: string, x: number, y: number, width: number,
+        height: number, minimized: boolean): void;
+    createFrame (id: string, title: string, x: number, y: number, width: number, height: number,
+        collapsed: boolean, blocks: string[]): void;
+}
+declare function require (name: '../engine/target'): new (runtime: RenderedTarget.Runtime,
+    blocks: Sprite.BlockStore) => TargetState;
+
+import MathUtil = require('../util/math-util');
+import StringUtil = require('../util/string-util');
+import Cast = require('../util/cast');
+import Clone = require('../util/clone');
+const Target = require('../engine/target');
+import StageLayering = require('../engine/stage-layering');
+import RuntimeEvents = require('../engine/runtime-events');
+import reserved = require('../serialization/reserved-comments');
+const {isMapComment, remapMapCommentText} = reserved;
+
+const copyEffects = (effects: Effects): Effects => (
     Clone.isPlainNumber(effects.color) &&
     Clone.isPlainNumber(effects.fisheye) &&
     Clone.isPlainNumber(effects.whirl) &&
@@ -17,19 +93,43 @@ const copyEffects = effects => (
     Clone.isPlainNumber(effects.ghost) &&
     Clone.isRecordOf(effects, 7) ?
         {...effects} :
-        Clone.simple(effects)
+        Clone.simple(effects) as Effects
 );
 
 /**
  * Rendered target: instance of a sprite (clone), or the stage.
  */
 class RenderedTarget extends Target {
+    sprite: Sprite;
+    renderer: Renderer | null | undefined;
+    drawableID: Drawable;
+    dragging: boolean;
+    effects: Effects;
+    isOriginal: boolean;
+    isStage: boolean;
+    x: number;
+    y: number;
+    direction: number;
+    draggable: boolean;
+    visible: boolean;
+    size: number;
+    currentCostume: number;
+    rotationStyle: string;
+    volume: number;
+    tempo: number;
+    videoTransparency: number;
+    videoState: string;
+    textToSpeechLanguage: string | null;
+    onTargetMoved: ((target: RenderedTarget, x: number, y: number, force?: boolean | null) => void) | null;
+    onTargetVisualChange: ((target: RenderedTarget) => void) | null;
+    interpolationData: {x: number; y: number; direction: number; scale: number[]; costume: number; ghost: number} | null;
+
     /**
      * @param {!Sprite} sprite Reference to the parent sprite.
      * @param {Runtime} runtime Reference to the runtime.
      * @constructor
      */
-    constructor (sprite, runtime) {
+    constructor (sprite: Sprite, runtime: RenderedTarget.Runtime) {
         super(runtime, sprite.blocks);
 
         /**
@@ -190,7 +290,7 @@ class RenderedTarget extends Target {
      * Create a drawable with the this.renderer.
      * @param {boolean} layerGroup The layer group this drawable should be added to
      */
-    initDrawable (layerGroup) {
+    initDrawable (layerGroup: string) {
         if (this.renderer) {
             this.drawableID = this.renderer.createDrawable(layerGroup);
             this.sprite.invalidateTouchingCandidates();
@@ -210,7 +310,7 @@ class RenderedTarget extends Target {
         /* eslint-enable no-console */
         const bank = this.sprite.soundBank;
         const audioPlayerProxy = {
-            playSound: soundId => bank.play(this, soundId)
+            playSound: (soundId: string) => bank!.play(this, soundId)
         };
 
         Object.defineProperty(this, 'audioPlayer', {
@@ -277,7 +377,7 @@ class RenderedTarget extends Target {
      * @param {!number} y New Y coordinate, in Scratch coordinates.
      * @param {?boolean} force Force setting X/Y, in case of dragging
      */
-    setXY (x, y, force) { // used by compiler
+    setXY (x: number, y: number, force?: boolean | null) { // used by compiler
         if (this.isStage) return;
         if (this.dragging && !force) return;
         const oldX = this.x;
@@ -328,7 +428,7 @@ class RenderedTarget extends Target {
      * Set the direction.
      * @param {!number} direction New direction.
      */
-    setDirection (direction) { // used by compiler
+    setDirection (direction: number) { // used by compiler
         if (this.isStage) {
             return;
         }
@@ -352,7 +452,7 @@ class RenderedTarget extends Target {
      * Set draggability; i.e., whether it's able to be dragged in the player
      * @param {!boolean} draggable True if should be draggable.
      */
-    setDraggable (draggable) {
+    setDraggable (draggable: boolean) {
         if (this.isStage) return;
         if (this.draggable === !!draggable) return;
         this.draggable = !!draggable;
@@ -363,7 +463,7 @@ class RenderedTarget extends Target {
      * Set visibility; i.e., whether it's shown or hidden.
      * @param {!boolean} visible True if should be shown.
      */
-    setVisible (visible) { // used by compiler
+    setVisible (visible: boolean) { // used by compiler
         if (this.isStage) {
             return;
         }
@@ -382,7 +482,7 @@ class RenderedTarget extends Target {
      * Set size, as a percentage of the costume size.
      * @param {!number} size Size of rendered target, as % of costume size.
      */
-    setSize (size) { // used by compiler
+    setSize (size: number) { // used by compiler
         if (this.isStage) {
             return;
         }
@@ -418,7 +518,7 @@ class RenderedTarget extends Target {
      * @param {!string} effectName Name of effect (see `RenderedTarget.prototype.effects`).
      * @param {!number} value Numerical magnitude of effect.
      */
-    setEffect (effectName, value) { // used by compiler
+    setEffect (effectName: string, value: number) { // used by compiler
         if (!Object.prototype.hasOwnProperty.call(this.effects, effectName)) return;
         if (this.effects[effectName] === value) return;
         this.effects[effectName] = value;
@@ -455,7 +555,7 @@ class RenderedTarget extends Target {
      * Set the current costume.
      * @param {number} index New index of costume.
      */
-    setCostume (index) {
+    setCostume (index: number) {
         // Keep the costume index within possible values.
         index = Math.round(index);
         if (index === Infinity || index === -Infinity || !index) {
@@ -482,7 +582,7 @@ class RenderedTarget extends Target {
      * @param {!object} costumeObject Object representing the costume.
      * @param {?int} index Index at which to add costume
      */
-    addCostume (costumeObject, index) {
+    addCostume (costumeObject: Sprite.Costume, index?: number) {
         if (typeof index === 'number' && !isNaN(index)) {
             this.sprite.addCostumeAt(costumeObject, index);
         } else {
@@ -495,7 +595,7 @@ class RenderedTarget extends Target {
      * @param {int} costumeIndex - the index of the costume to be renamed.
      * @param {string} newName - the desired new name of the costume (will be modified if already in use).
      */
-    renameCostume (costumeIndex, newName) {
+    renameCostume (costumeIndex: number, newName: string) {
         const usedNames = this.sprite.costumes
             .filter((costume, index) => costumeIndex !== index)
             .map(costume => costume.name);
@@ -525,7 +625,7 @@ class RenderedTarget extends Target {
      * if the index was out of bounds of the costumes list or
      * this target only has one costume.
      */
-    deleteCostume (index) {
+    deleteCostume (index: number) {
         const deletedCostume = this.sprite.deleteCostume(index);
         if (deletedCostume) {
             this.runtime.requestTargetsUpdate(this);
@@ -538,7 +638,7 @@ class RenderedTarget extends Target {
      * @param {!object} soundObject Object representing the sound.
      * @param {?int} index Index at which to add costume
      */
-    addSound (soundObject, index) {
+    addSound (soundObject: Sprite.Sound, index?: number) {
         const usedNames = this.sprite.sounds.map(sound => sound.name);
         soundObject.name = StringUtil.unusedName(soundObject.name, usedNames);
         if (typeof index === 'number' && !isNaN(index)) {
@@ -553,7 +653,7 @@ class RenderedTarget extends Target {
      * @param {int} soundIndex - the index of the sound to be renamed.
      * @param {string} newName - the desired new name of the sound (will be modified if already in use).
      */
-    renameSound (soundIndex, newName) {
+    renameSound (soundIndex: number, newName: string) {
         const usedNames = this.sprite.sounds
             .filter((sound, index) => soundIndex !== index)
             .map(sound => sound.name);
@@ -568,7 +668,7 @@ class RenderedTarget extends Target {
      * @param {number} index Sound index to be deleted
      * @return {object} The deleted sound object, or null if no sound was deleted.
      */
-    deleteSound (index) {
+    deleteSound (index: number) {
         const deletedSound = this.sprite.deleteSound(index);
         if (deletedSound) {
             this.runtime.requestTargetsUpdate(this);
@@ -580,7 +680,7 @@ class RenderedTarget extends Target {
      * Update the rotation style.
      * @param {!string} rotationStyle New rotation style.
      */
-    setRotationStyle (rotationStyle) { // used by compiler
+    setRotationStyle (rotationStyle: string) { // used by compiler
         if (rotationStyle === RenderedTarget.ROTATION_STYLE_NONE) {
             this.rotationStyle = RenderedTarget.ROTATION_STYLE_NONE;
         } else if (rotationStyle === RenderedTarget.ROTATION_STYLE_ALL_AROUND) {
@@ -604,7 +704,7 @@ class RenderedTarget extends Target {
      * @param {?string} costumeName Name of a costume.
      * @return {number} Index of the named costume, or -1 if not present.
      */
-    getCostumeIndexByName (costumeName) {
+    getCostumeIndexByName (costumeName: string) {
         return this.sprite.getCostumeIndexByName(costumeName);
     }
 
@@ -630,7 +730,7 @@ class RenderedTarget extends Target {
      * @param {!number} newIndex New index for that costume.
      * @returns {boolean} If a change occurred (i.e. if the indices do not match)
      */
-    reorderCostume (costumeIndex, newIndex) {
+    reorderCostume (costumeIndex: number, newIndex: number) {
         newIndex = MathUtil.clamp(newIndex, 0, this.sprite.costumes.length - 1);
         costumeIndex = MathUtil.clamp(costumeIndex, 0, this.sprite.costumes.length - 1);
 
@@ -653,7 +753,7 @@ class RenderedTarget extends Target {
      * @param {!number} newIndex New index for that sound.
      * @returns {boolean} If a change occurred (i.e. if the indices do not match)
      */
-    reorderSound (soundIndex, newIndex) {
+    reorderSound (soundIndex: number, newIndex: number) {
         newIndex = MathUtil.clamp(newIndex, 0, this.sprite.sounds.length - 1);
         soundIndex = MathUtil.clamp(soundIndex, 0, this.sprite.sounds.length - 1);
 
@@ -724,7 +824,7 @@ class RenderedTarget extends Target {
      */
     getBounds () {
         if (this.renderer) {
-            return this.runtime.renderer.getBounds(this.drawableID);
+            return this.runtime.renderer!.getBounds(this.drawableID);
         }
         return null;
     }
@@ -736,7 +836,7 @@ class RenderedTarget extends Target {
      */
     getBoundsForBubble () {
         if (this.renderer) {
-            return this.runtime.renderer.getBoundsForBubble(this.drawableID);
+            return this.runtime.renderer!.getBoundsForBubble(this.drawableID);
         }
         return null;
     }
@@ -746,7 +846,7 @@ class RenderedTarget extends Target {
      * @param {string} requestedObject an id for mouse or edge, or a sprite name.
      * @return {boolean} True if the sprite is touching the object.
      */
-    isTouchingObject (requestedObject) { // used by compiler
+    isTouchingObject (requestedObject: string) { // used by compiler
         if (requestedObject === '_mouse_') {
             if (!this.runtime.ioDevices.mouse) return false;
             const mouseX = this.runtime.ioDevices.mouse.getClientX();
@@ -764,7 +864,7 @@ class RenderedTarget extends Target {
      * @param {number} y Y coordinate of test point.
      * @return {boolean} True iff the rendered target is touching the point.
      */
-    isTouchingPoint (x, y) {
+    isTouchingPoint (x: number, y: number) {
         if (this.renderer) {
             return this.renderer.drawableTouching(this.drawableID, x, y);
         }
@@ -780,6 +880,7 @@ class RenderedTarget extends Target {
             const stageWidth = this.runtime.stageWidth;
             const stageHeight = this.runtime.stageHeight;
             const bounds = this.getBounds();
+            if (!bounds) return false;
             if (bounds.left < -stageWidth / 2 ||
                 bounds.right > stageWidth / 2 ||
                 bounds.top > stageHeight / 2 ||
@@ -795,7 +896,7 @@ class RenderedTarget extends Target {
      * @param {string} spriteName Name of the sprite.
      * @return {boolean} True iff touching a clone of the sprite.
      */
-    isTouchingSprite (spriteName) {
+    isTouchingSprite (spriteName: string) {
         spriteName = Cast.toString(spriteName);
         const firstClone = this.runtime.getSpriteTargetByName(spriteName);
         if (!firstClone || !this.renderer) {
@@ -810,7 +911,7 @@ class RenderedTarget extends Target {
      * @param {Array.<number>} rgb [r,g,b], values between 0-255.
      * @return {Promise.<boolean>} True iff the rendered target is touching the color.
      */
-    isTouchingColor (rgb) { // used by compiler
+    isTouchingColor (rgb: number[]) { // used by compiler
         if (this.renderer) {
             return this.renderer.isTouchingColor(this.drawableID, rgb);
         }
@@ -823,7 +924,7 @@ class RenderedTarget extends Target {
      * @param {object} maskRgb {Array.<number>} [r,g,b], values between 0-255.
      * @return {Promise.<boolean>} True iff the color is touching the color.
      */
-    colorIsTouchingColor (targetRgb, maskRgb) { // used by compiler
+    colorIsTouchingColor (targetRgb: number[], maskRgb: number[]) { // used by compiler
         if (this.renderer) {
             return this.renderer.isTouchingColor(
                 this.drawableID,
@@ -871,7 +972,7 @@ class RenderedTarget extends Target {
      * Move forward a number of layers.
      * @param {number} nLayers How many layers to go forward.
      */
-    goForwardLayers (nLayers) { // used by compiler
+    goForwardLayers (nLayers: number) { // used by compiler
         if (this.renderer) {
             this.renderer.setDrawableOrder(this.drawableID, nLayers, StageLayering.SPRITE_LAYER, true);
         }
@@ -883,7 +984,7 @@ class RenderedTarget extends Target {
      * Move backward a number of layers.
      * @param {number} nLayers How many layers to go backward.
      */
-    goBackwardLayers (nLayers) { // used by compiler
+    goBackwardLayers (nLayers: number) { // used by compiler
         if (this.renderer) {
             this.renderer.setDrawableOrder(this.drawableID, -nLayers, StageLayering.SPRITE_LAYER, true);
         }
@@ -895,7 +996,7 @@ class RenderedTarget extends Target {
      * Move behind some other rendered target.
      * @param {!RenderedTarget} other Other rendered target to move behind.
      */
-    goBehindOther (other) {
+    goBehindOther (other: RenderedTarget) {
         if (this.renderer) {
             const otherLayer = this.renderer.setDrawableOrder(
                 other.drawableID, 0, StageLayering.SPRITE_LAYER, true);
@@ -913,7 +1014,7 @@ class RenderedTarget extends Target {
      * @param {object=} optFence Optional fence with left, right, top bottom.
      * @return {Array.<number>} Fenced X and Y coordinates.
      */
-    keepInFence (newX, newY, optFence) {
+    keepInFence (newX: number, newY: number, optFence?: Bounds) {
         let fence = optFence;
         if (!fence) {
             fence = {
@@ -974,7 +1075,7 @@ class RenderedTarget extends Target {
         newClone.rotationStyle = this.rotationStyle;
         newClone.effects = copyEffects(this.effects);
         newClone.variables = this.duplicateVariables();
-        newClone._edgeActivatedHatValues = Clone.simple(this._edgeActivatedHatValues);
+        newClone._edgeActivatedHatValues = Clone.simple(this._edgeActivatedHatValues) as Record<string, unknown>;
         newClone.initDrawable(StageLayering.SPRITE_LAYER);
         newClone.updateAllDrawableProperties();
         return newClone;
@@ -985,7 +1086,7 @@ class RenderedTarget extends Target {
      * @return {RenderedTarget} New clone.
      */
     duplicate () {
-        const blockIds = {};
+        const blockIds: Record<string, string> = {};
         return this.sprite.duplicate(blockIds).then(newSprite => {
             const newTarget = newSprite.createClone();
             // Copy all properties.
@@ -998,7 +1099,8 @@ class RenderedTarget extends Target {
             newTarget.size = this.size;
             newTarget.currentCostume = this.currentCostume;
             newTarget.rotationStyle = this.rotationStyle;
-            newTarget.effects = JSON.parse(JSON.stringify(this.effects));
+            const effects: unknown = JSON.parse(JSON.stringify(this.effects));
+            newTarget.effects = effects as Effects;
             newTarget.variables = this.duplicateVariables(newTarget.blocks);
             for (const id of Object.keys(this.comments)) {
                 const comment = this.comments[id];
@@ -1038,26 +1140,26 @@ class RenderedTarget extends Target {
      * Post/edit sprite info.
      * @param {object} data An object with sprite info data to set.
      */
-    postSpriteInfo (data) {
-        const force = Object.prototype.hasOwnProperty.call(data, 'force') ? data.force : null;
-        const isXChanged = Object.prototype.hasOwnProperty.call(data, 'x');
-        const isYChanged = Object.prototype.hasOwnProperty.call(data, 'y');
+    postSpriteInfo (data: SpriteInfo) {
+        const force = hasInfo(data, 'force') ? data.force : null;
+        const isXChanged = hasInfo(data, 'x');
+        const isYChanged = hasInfo(data, 'y');
         if (isXChanged || isYChanged) {
             this.setXY(isXChanged ? data.x : this.x, isYChanged ? data.y : this.y, force);
         }
-        if (Object.prototype.hasOwnProperty.call(data, 'direction')) {
+        if (hasInfo(data, 'direction')) {
             this.setDirection(data.direction);
         }
-        if (Object.prototype.hasOwnProperty.call(data, 'draggable')) {
+        if (hasInfo(data, 'draggable')) {
             this.setDraggable(data.draggable);
         }
-        if (Object.prototype.hasOwnProperty.call(data, 'rotationStyle')) {
+        if (hasInfo(data, 'rotationStyle')) {
             this.setRotationStyle(data.rotationStyle);
         }
-        if (Object.prototype.hasOwnProperty.call(data, 'visible')) {
+        if (hasInfo(data, 'visible')) {
             this.setVisible(data.visible);
         }
-        if (Object.prototype.hasOwnProperty.call(data, 'size')) {
+        if (hasInfo(data, 'size')) {
             this.setSize(data.size);
         }
     }
@@ -1136,4 +1238,4 @@ class RenderedTarget extends Target {
     }
 }
 
-module.exports = RenderedTarget;
+export = RenderedTarget;

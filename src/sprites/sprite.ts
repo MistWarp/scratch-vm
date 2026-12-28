@@ -1,13 +1,66 @@
-const RenderedTarget = require('./rendered-target');
+declare namespace Sprite {
+    interface Media {
+        name: string;
+        assetId?: string;
+        dataFormat?: string;
+        md5?: string;
+        asset?: {assetId: string; dataFormat: string; data: Uint8Array};
+    }
+    interface Costume extends Media {
+        skinId?: number;
+        size?: number[];
+        bitmapResolution?: number;
+        rotationCenterX?: number;
+        rotationCenterY?: number;
+    }
+    interface Sound extends Media {
+        soundId?: string;
+        rate?: number;
+        sampleCount?: number;
+        format?: string;
+    }
+    interface Bank {
+        play (target: RenderedTarget, id: string): Promise<unknown>;
+        removeSoundPlayer? (id: string): void;
+        dispose (): void;
+    }
+    type Block = Parameters<typeof newBlockIds>[0][number] & {opcode: string};
+    interface BlockStore {
+        _blocks: Record<string, Block>;
+        createBlock (block: Block): void;
+        updateAssetName (from: string, to: string, type: 'sound' | 'costume' | 'backdrop'): void;
+    }
+}
+type Runtime = RenderedTarget.Runtime;
+declare function require (name: '../engine/blocks'): new (runtime: Runtime) => Sprite.BlockStore;
+declare function require (name: '../import/load-sound'): {
+    loadSoundFromAsset (sound: Sprite.Sound, asset: Sprite.Sound['asset'], runtime: Runtime,
+        bank: Sprite.Bank | null): Promise<unknown>;
+};
+declare function require (name: '../import/load-costume'): {
+    loadCostumeFromAsset (costume: Sprite.Costume, runtime: Runtime): Promise<unknown>;
+};
+
+import RenderedTarget = require('./rendered-target');
 const Blocks = require('../engine/blocks');
 const {loadSoundFromAsset} = require('../import/load-sound');
 const {loadCostumeFromAsset} = require('../import/load-costume');
-const newBlockIds = require('../util/new-block-ids');
-const ArrayUtil = require('../util/array-util');
-const StringUtil = require('../util/string-util');
-const StageLayering = require('../engine/stage-layering');
+import newBlockIds = require('../util/new-block-ids');
+import ArrayUtil = require('../util/array-util');
+import StringUtil = require('../util/string-util');
+import StageLayering = require('../engine/stage-layering');
 
 class Sprite {
+    runtime: Runtime;
+    blocks: Sprite.BlockStore;
+    name: string;
+    costumes_: Sprite.Costume[];
+    sounds: Sprite.Sound[];
+    clones: RenderedTarget[];
+    _touchingCandidates: (number | null)[] | null;
+    _costumeIndexByName: Map<string, number> | null;
+    soundBank: Sprite.Bank | null;
+
     /**
      * Sprite to be used on the Scratch stage.
      * All clones of a sprite have shared blocks, shared costumes, shared variables,
@@ -16,7 +69,7 @@ class Sprite {
      * @param {Runtime} runtime Reference to the runtime.
      * @constructor
      */
-    constructor (blocks, runtime) {
+    constructor (blocks: Sprite.BlockStore | null, runtime: Runtime) {
         this.runtime = runtime;
         if (!blocks) {
             // Shared set of blocks for all clones.
@@ -75,7 +128,7 @@ class Sprite {
      * Add an array of costumes, taking care to avoid duplicate names.
      * @param {!Array<object>} costumes Array of objects representing costumes.
      */
-    set costumes (costumes) {
+    set costumes (costumes: Sprite.Costume[]) {
         this.costumes_ = [];
         for (const costume of costumes) {
             this.addCostumeAt(costume, this.costumes_.length);
@@ -97,7 +150,7 @@ class Sprite {
      * @param {!object} costumeObject Object representing the costume.
      * @param {!int} index Index at which to add costume
      */
-    addCostumeAt (costumeObject, index) {
+    addCostumeAt (costumeObject: Sprite.Costume, index: number) {
         if (!costumeObject.name) {
             costumeObject.name = '';
         }
@@ -112,7 +165,7 @@ class Sprite {
      * @param {number} index Costume index to be deleted
      * @returns {object|null} The deleted costume, if any
      */
-    deleteCostumeAt (index) {
+    deleteCostumeAt (index: number) {
         const deleted = this.costumes.splice(index, 1)[0];
         this.invalidateCostumeIndexByName();
         return deleted;
@@ -123,9 +176,9 @@ class Sprite {
      * @param {?string} costumeName Name of a costume.
      * @return {number} Index of the named costume, or -1 if not present.
      */
-    getCostumeIndexByName (costumeName) {
+    getCostumeIndexByName (costumeName: string) {
         if (this._costumeIndexByName === null) {
-            this._costumeIndexByName = new Map();
+            this._costumeIndexByName = new Map<string, number>();
             for (let i = 0; i < this.costumes_.length; i++) {
                 const name = this.costumes_[i].name;
                 if (!this._costumeIndexByName.has(name)) {
@@ -146,7 +199,7 @@ class Sprite {
      * @param {number} index Costume index to be deleted
      * @returns {object|null} The deleted costume, if any
      */
-    deleteCostume (index) {
+    deleteCostume (index: number) {
         const originalCostumeCount = this.costumes_.length;
         if (
             originalCostumeCount === 1 ||
@@ -177,7 +230,7 @@ class Sprite {
      * @param {number} index Sound index to be deleted
      * @returns {object|null} The deleted sound, if any
      */
-    deleteSoundAt (index) {
+    deleteSoundAt (index: number) {
         return this.sounds.splice(index, 1)[0];
     }
 
@@ -186,7 +239,7 @@ class Sprite {
      * @param {number} index Sound index to be deleted
      * @returns {object|null} The deleted sound, if any
      */
-    deleteSound (index) {
+    deleteSound (index: number) {
         if (index < 0 || index >= this.sounds.length) return null;
         const deletedSound = this.deleteSoundAt(index);
         // Older versions of scratch-audio don't have removeSoundPlayer
@@ -229,7 +282,7 @@ class Sprite {
         this._touchingCandidates = null;
     }
 
-    createClone (optLayerGroup) {
+    createClone (optLayerGroup?: string) {
         const newClone = new RenderedTarget(this, this.runtime);
         newClone.isOriginal = this.clones.length === 0;
         this.clones.push(newClone);
@@ -251,7 +304,7 @@ class Sprite {
      * In particular, the clone's dispose() method is not called.
      * @param {!RenderedTarget} clone - the clone to be removed.
      */
-    removeClone (clone) {
+    removeClone (clone: RenderedTarget) {
         this.runtime.fireTargetWasRemoved(clone);
         const cloneIndex = this.clones.indexOf(clone);
         if (cloneIndex >= 0) {
@@ -266,11 +319,12 @@ class Sprite {
         }
     }
 
-    duplicate (blockIds = {}) {
+    duplicate (blockIds: Record<string, string> = {}): Promise<Sprite> {
         const newSprite = new Sprite(null, this.runtime);
         const blocksContainer = this.blocks._blocks;
         const originalBlocks = Object.keys(blocksContainer).map(key => blocksContainer[key]);
-        const copiedBlocks = JSON.parse(JSON.stringify(originalBlocks));
+        const copy: unknown = JSON.parse(JSON.stringify(originalBlocks));
+        const copiedBlocks = copy as Sprite.Block[];
         Object.assign(blockIds, newBlockIds(copiedBlocks));
         copiedBlocks.forEach(block => {
             newSprite.blocks.createBlock(block);
@@ -280,7 +334,7 @@ class Sprite {
         const allNames = this.runtime.targets.map(t => t.sprite.name);
         newSprite.name = StringUtil.unusedName(this.name, allNames);
 
-        const assetPromises = [];
+        const assetPromises: Promise<unknown>[] = [];
 
         newSprite.costumes = this.costumes_.map(costume => {
             const newCostume = Object.assign({}, costume);
@@ -317,4 +371,4 @@ class Sprite {
     }
 }
 
-module.exports = Sprite;
+export = Sprite;
