@@ -7,7 +7,8 @@ type Bounds = {left: number; right: number; top: number; bottom: number};
 type Effects = Record<string, number>;
 type SpriteInfo = Partial<Pick<RenderedTarget, 'x' | 'y' | 'direction' | 'draggable' | 'visible' | 'rotationStyle' | 'size'>> &
     {force?: boolean};
-interface Renderer {
+type CostumeRuntime = Parameters<typeof import('../import/load-costume').loadCostumeFromAsset>[1];
+interface Renderer extends NonNullable<CostumeRuntime['renderer']> {
     _allDrawables: {getAABB (): {width: number; height: number}}[];
     createDrawable (group: string): number;
     destroyDrawable (id: number, group: string): void;
@@ -28,7 +29,7 @@ interface Renderer {
     setDrawableOrder (id: Drawable, order: number, group: string, relative?: boolean): number;
 }
 declare namespace RenderedTarget {
-    interface Runtime extends Target.Runtime {
+    interface Runtime extends Target.Runtime, CostumeRuntime {
         renderer?: Renderer | null;
         audioEngine?: Sprite.AudioEngine | null;
         isPackaged?: boolean;

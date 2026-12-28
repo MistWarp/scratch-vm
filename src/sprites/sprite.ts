@@ -9,6 +9,15 @@ declare namespace Sprite {
         asset?: {assetId: string; dataFormat: string; data: Uint8Array} | null;
     }
     interface Costume extends Media {
+        asset?: (NonNullable<Media['asset']> & {
+            assetType: {name: string; runtimeFormat: string; contentType: string};
+            decodeText (): string;
+            encodeTextData? (data: string, format: string, generate: boolean): void;
+            encodeDataURI (): string;
+        }) | null;
+        textLayerAsset?: Costume['asset'];
+        textLayerMD5?: string;
+        broken?: Partial<Omit<Costume, 'broken'>>;
         skinId?: number;
         size?: number[];
         bitmapResolution?: number;
@@ -54,15 +63,13 @@ declare namespace Sprite {
 }
 type Runtime = RenderedTarget.Runtime;
 declare function require (name: '../engine/blocks'): new (runtime: Runtime) => Sprite.BlockStore;
-declare function require (name: '../import/load-costume'): {
-    loadCostumeFromAsset (costume: Sprite.Costume, runtime: Runtime): Promise<unknown>;
-};
 
 import RenderedTarget = require('./rendered-target');
 const Blocks = require('../engine/blocks');
 import soundLoader = require('../import/load-sound');
 const {loadSoundFromAsset} = soundLoader;
-const {loadCostumeFromAsset} = require('../import/load-costume');
+import costumeLoader = require('../import/load-costume');
+const {loadCostumeFromAsset} = costumeLoader;
 import newBlockIds = require('../util/new-block-ids');
 import ArrayUtil = require('../util/array-util');
 import StringUtil = require('../util/string-util');

@@ -4,24 +4,23 @@ type Asset = AssetManager['assets'][number]['asset'];
 type AssetType = Asset['assetType'];
 type Input = string | number | boolean;
 type Util = {target: Target};
-interface Runtime {
+type CostumeRuntime = Parameters<typeof costumeLoader.loadCostumeFromAsset>[1];
+interface Runtime extends CostumeRuntime {
     audioEngine?: Sprite.AudioEngine | null;
     isPackaged?: boolean;
     assetManager: AssetManager;
-    storage: {
+    storage: NonNullable<CostumeRuntime['storage']> & {
         AssetType: {ImageVector: AssetType; ImageBitmap: AssetType; Sound: AssetType};
         createAsset (type: AssetType, format: string, data: Uint8Array, id: string, generate: false): Asset;
     };
     extensionManager?: {securityManager?: {canFetch (url: string): boolean | Promise<boolean>}};
 }
-declare function require (path: '../import/load-costume'): {
-    loadCostumeFromAsset (costume: Sprite.Costume, runtime: Runtime): Promise<unknown>;
-};
 
 import Cast = require('../util/cast');
 import Base64Util = require('../util/base64-util');
 import staticFetch = require('../util/tw-static-fetch');
-const {loadCostumeFromAsset} = require('../import/load-costume');
+import costumeLoader = require('../import/load-costume');
+const {loadCostumeFromAsset} = costumeLoader;
 import soundLoader = require('../import/load-sound');
 const {loadSoundFromAsset} = soundLoader;
 import AssetManager = require('../engine/mw-asset-manager');

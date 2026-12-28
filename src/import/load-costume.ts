@@ -1,11 +1,51 @@
-const StringUtil = require('../util/string-util');
-const log = require('../util/log');
-const AsyncLimiter = require('../util/async-limiter');
+import type Sprite = require('../sprites/sprite');
+import type ProjectAssetLoad = require('../serialization/project-asset-load');
+type Costume = Sprite.Costume;
+type Asset = NonNullable<Costume['asset']>;
+type Kind = Asset['assetType'];
+type Decoded = HTMLImageElement | ImageBitmap;
+type Bitmap = (Decoded | HTMLCanvasElement) & {reusable?: boolean};
+type Cache = Pick<ProjectAssetLoad<Asset, AudioBuffer, Decoded>, 'cacheImage'>;
+type Center = [number, number];
+interface Runtime {
+    isPackaged?: boolean;
+    storage?: {
+        DataFormat: {SVG: string; PNG: string};
+        AssetType: {ImageVector: Kind; ImageBitmap: Kind};
+        defaultAssetId: {ImageVector: string; ImageBitmap: string};
+        get (id: string): Asset;
+        load (kind: Kind, id: string, format: string): Promise<Asset | null>;
+        createAsset (kind: Kind, format: string, data: Uint8Array, id: null, generate: true): Asset;
+    } | null;
+    renderer?: {
+        createSVGSkin (svg: string, center?: Center): number;
+        createBitmapSkin (data: Bitmap, resolution?: number, center?: Center): number;
+        getSkinSize (id: number): number[];
+        getSkinRotationCenter (id: number): Center;
+    } | null;
+    v2BitmapAdapter?: {
+        resize (image: Bitmap, width: number, height: number): HTMLCanvasElement;
+        convertDataURIToBinary (uri: string): Uint8Array;
+    } | null;
+}
+declare function require (name: '@turbowarp/scratch-svg-renderer'): {
+    loadSvgString (text: string, fromVersion2: boolean): SVGSVGElement;
+    serializeSvgToString (svg: SVGSVGElement): string;
+};
+const required = <T>(value: T | null | undefined): T => {
+    if (value == null) throw new TypeError('Missing costume resource');
+    return value;
+};
+import StringUtil = require('../util/string-util');
+import log = require('../util/log');
+import AsyncLimiter = require('../util/async-limiter');
 const {loadSvgString, serializeSvgToString} = require('@turbowarp/scratch-svg-renderer');
-const {parseVectorMetadata} = require('../serialization/tw-costume-import-export');
+import costumeIO = require('../serialization/tw-costume-import-export');
+const {parseVectorMetadata} = costumeIO;
 
-const loadVector_ = function (costume, runtime, rotationCenter, optVersion) {
-    return new Promise(resolve => {
+const loadVector_ = function (costume: Costume, runtime: Runtime, rotationCenter?: Center, optVersion?: number | null) {
+    return new Promise<Costume>(resolve => {
+        if (!costume.asset) throw new TypeError('Missing SVG asset');
         let svgString = costume.asset.decodeText();
 
         // TW: We allow SVGs to specify their rotation center using a special comment.
@@ -27,7 +67,8 @@ const loadVector_ = function (costume, runtime, rotationCenter, optVersion) {
             // If the string changed, put back into storage
             if (svgString !== fixedSvgString) {
                 svgString = fixedSvgString;
-                const storage = runtime.storage;
+                const storage = required(runtime.storage);
+                if (!costume.asset.encodeTextData) throw new TypeError('Missing SVG encoder');
                 costume.asset.encodeTextData(fixedSvgString, storage.DataFormat.SVG, true);
                 costume.assetId = costume.asset.assetId;
                 costume.md5 = `${costume.assetId}.${costume.dataFormat}`;
@@ -36,11 +77,11 @@ const loadVector_ = function (costume, runtime, rotationCenter, optVersion) {
 
         // createSVGSkin does the right thing if rotationCenter isn't provided, so it's okay if it's
         // undefined here
-        costume.skinId = runtime.renderer.createSVGSkin(svgString, rotationCenter);
-        costume.size = runtime.renderer.getSkinSize(costume.skinId);
+        costume.skinId = required(runtime.renderer).createSVGSkin(svgString, rotationCenter);
+        costume.size = required(runtime.renderer).getSkinSize(costume.skinId);
         // Now we should have a rotationCenter even if we didn't before
         if (!rotationCenter) {
-            rotationCenter = runtime.renderer.getSkinRotationCenter(costume.skinId);
+            rotationCenter = required(runtime.renderer).getSkinRotationCenter(costume.skinId);
             costume.rotationCenterX = rotationCenter[0];
             costume.rotationCenterY = rotationCenter[1];
             costume.bitmapResolution = 1;
@@ -61,6 +102,8 @@ const canvasPool = (function () {
      * collection.
      */
     class CanvasPool {
+        pool: HTMLCanvasElement[];
+        clearSoon: Promise<void> | null;
         constructor () {
             this.pool = [];
             this.clearSoon = null;
@@ -72,7 +115,7 @@ const canvasPool = (function () {
          */
         clear () {
             if (!this.clearSoon) {
-                this.clearSoon = new Promise(resolve => setTimeout(resolve, 1000))
+                this.clearSoon = new Promise<void>(resolve => setTimeout(resolve, 1000))
                     .then(() => {
                         this.pool.length = 0;
                         this.clearSoon = null;
@@ -92,7 +135,7 @@ const canvasPool = (function () {
          * Release the canvas to be reused.
          * @param {HTMLCanvasElement} canvas A canvas element.
          */
-        release (canvas) {
+        release (canvas: HTMLCanvasElement) {
             this.clear();
             this.pool.push(canvas);
         }
@@ -105,7 +148,7 @@ const canvasPool = (function () {
  * @param {string} src URL of image
  * @returns {Promise<HTMLImageElement>}
  */
-const readAsImageElement = src => new Promise((resolve, reject) => {
+const readAsImageElement = (src: string) => new Promise<HTMLImageElement>((resolve, reject) => {
     const image = new Image();
     image.onload = function () {
         resolve(image);
@@ -124,16 +167,18 @@ const readAsImageElement = src => new Promise((resolve, reject) => {
  * @param {Asset} asset scratch-storage asset
  * @returns {Promise<HTMLImageElement|ImageBitmap>}
  */
-const _persistentReadImage = async asset => {
+const _persistentReadImage = async (asset: Asset) => {
     // Sometimes, when a lot of images are loaded at once, especially in Chrome, reading an image
     // can throw an error even on valid images. To mitigate this, we'll retry image reading a few
     // time with delays.
-    let firstError;
+    let firstError: unknown;
     for (let i = 0; i < 3; i++) {
         try {
             if (typeof createImageBitmap === 'function') {
+                const buffer = asset.data.buffer;
+                const bytes = buffer instanceof ArrayBuffer ? buffer : new Uint8Array(buffer).slice();
                 const imageBitmap = await createImageBitmap(
-                    new Blob([asset.data.buffer], {type: asset.assetType.contentType})
+                    new Blob([bytes], {type: asset.assetType.contentType})
                 );
                 // If we do too many createImageBitmap at the same time, some browsers (Chrome) will
                 // sometimes resolve with undefined. We limit concurrency so this shouldn't ever
@@ -150,7 +195,7 @@ const _persistentReadImage = async asset => {
                 firstError = e;
             }
             log.warn(e);
-            await new Promise(resolve => setTimeout(resolve, (i * 500) + (Math.random() * 100)));
+            await new Promise<void>(resolve => setTimeout(resolve, (i * 500) + (Math.random() * 100)));
         }
     }
     throw firstError;
@@ -174,7 +219,7 @@ const readImage = new AsyncLimiter(_persistentReadImage, MAX_CONCURRENT_IMAGE_DE
  *     or reject on error.
  *     assetMatchesBase is true if the asset matches the base layer; false if it required adjustment
  */
-const fetchBitmapCanvas_ = function (costume, runtime, rotationCenter, assetLoad) {
+const fetchBitmapCanvas_ = function (costume: Costume, runtime: Runtime, rotationCenter?: Center | null, assetLoad?: Cache) {
     if (!costume || !costume.asset) { // TODO: We can probably remove this check...
         // TODO: reject with an Error (breaking API change!)
         // eslint-disable-next-line prefer-promise-reject-errors
@@ -202,13 +247,13 @@ const fetchBitmapCanvas_ = function (costume, runtime, rotationCenter, assetLoad
 
             const scale = costume.bitmapResolution === 1 ? 2 : 1;
 
-            let imageOrCanvas;
-            let canvas;
+            let imageOrCanvas: Bitmap;
+            let canvas: HTMLCanvasElement | undefined;
             if (textImageElement) {
                 canvas = canvasPool.create();
                 canvas.width = baseImageElement.width;
                 canvas.height = baseImageElement.height;
-                const ctx = canvas.getContext('2d');
+                const ctx = required(canvas.getContext('2d'));
                 ctx.drawImage(baseImageElement, 0, 0);
                 ctx.drawImage(textImageElement, 0, 0);
                 imageOrCanvas = canvas;
@@ -217,7 +262,7 @@ const fetchBitmapCanvas_ = function (costume, runtime, rotationCenter, assetLoad
             }
             if (scale !== 1) {
                 // resize() returns a new canvas.
-                imageOrCanvas = runtime.v2BitmapAdapter.resize(
+                imageOrCanvas = required(runtime.v2BitmapAdapter).resize(
                     imageOrCanvas,
                     imageOrCanvas.width * scale,
                     imageOrCanvas.height * scale
@@ -259,24 +304,24 @@ const fetchBitmapCanvas_ = function (costume, runtime, rotationCenter, assetLoad
         });
 };
 
-const toDataURL = imageOrCanvas => {
+const toDataURL = (imageOrCanvas: Bitmap) => {
     if (imageOrCanvas instanceof HTMLCanvasElement) {
         return imageOrCanvas.toDataURL();
     }
     const canvas = canvasPool.create();
     canvas.width = imageOrCanvas.width;
     canvas.height = imageOrCanvas.height;
-    const ctx = canvas.getContext('2d');
+    const ctx = required(canvas.getContext('2d'));
     ctx.drawImage(imageOrCanvas, 0, 0);
     const url = canvas.toDataURL();
     canvasPool.release(canvas);
     return url;
 };
 
-const loadBitmap_ = function (costume, runtime, _rotationCenter, assetLoad) {
+const loadBitmap_ = function (costume: Costume, runtime: Runtime, _rotationCenter?: Center | null, assetLoad?: Cache) {
     return fetchBitmapCanvas_(costume, runtime, _rotationCenter, assetLoad)
         .then(fetched => {
-            const updateCostumeAsset = function (dataURI) {
+            const updateCostumeAsset = function (dataURI: string) {
                 if (!runtime.v2BitmapAdapter) {
                     // TODO: This might be a bad practice since the returned
                     // promise isn't acted on. If this is something we should be
@@ -289,7 +334,7 @@ const loadBitmap_ = function (costume, runtime, _rotationCenter, assetLoad) {
                     return Promise.reject('No V2 Bitmap adapter present.');
                 }
 
-                const storage = runtime.storage;
+                const storage = required(runtime.storage);
                 costume.asset = storage.createAsset(
                     storage.AssetType.ImageBitmap,
                     storage.DataFormat.PNG,
@@ -311,7 +356,7 @@ const loadBitmap_ = function (costume, runtime, _rotationCenter, assetLoad) {
         .then(({image, rotationCenter}) => {
             // createBitmapSkin does the right thing if costume.rotationCenter is undefined.
             // That will be the case if you upload a bitmap asset or create one by taking a photo.
-            let center;
+            let center: Center | undefined;
             if (rotationCenter) {
                 // fetchBitmapCanvas will ensure that the costume's bitmap resolution is 2 and its rotation center is
                 // scaled to match, so it's okay to always divide by 2.
@@ -323,12 +368,12 @@ const loadBitmap_ = function (costume, runtime, _rotationCenter, assetLoad) {
 
             // TODO: costume.bitmapResolution will always be 2 at this point because of fetchBitmapCanvas_, so we don't
             // need to pass it in here.
-            costume.skinId = runtime.renderer.createBitmapSkin(image, costume.bitmapResolution, center);
-            const renderSize = runtime.renderer.getSkinSize(costume.skinId);
+            costume.skinId = required(runtime.renderer).createBitmapSkin(image, costume.bitmapResolution, center);
+            const renderSize = required(runtime.renderer).getSkinSize(costume.skinId);
             costume.size = [renderSize[0] * 2, renderSize[1] * 2]; // Actual size, since all bitmaps are resolution 2
 
             if (!rotationCenter) {
-                rotationCenter = runtime.renderer.getSkinRotationCenter(costume.skinId);
+                rotationCenter = required(runtime.renderer).getSkinRotationCenter(costume.skinId);
                 // Actual rotation center, since all bitmaps are resolution 2
                 costume.rotationCenterX = rotationCenter[0] * 2;
                 costume.rotationCenterY = rotationCenter[1] * 2;
@@ -346,7 +391,7 @@ const loadBitmap_ = function (costume, runtime, _rotationCenter, assetLoad) {
 // Handle all manner of costume errors with a Gray Question Mark (default costume)
 // and preserve as much of the original costume data as possible
 // Returns a promise of a costume
-const handleCostumeLoadError = function (costume, runtime, assetLoad) {
+const handleCostumeLoadError = function (costume: Costume, runtime: Runtime, assetLoad?: Cache) {
     // Keep track of the old asset information until we're done loading the default costume
     const oldAsset = costume.asset; // could be null
     const oldAssetId = costume.assetId;
@@ -355,14 +400,15 @@ const handleCostumeLoadError = function (costume, runtime, assetLoad) {
     const oldBitmapResolution = costume.bitmapResolution;
     const oldDataFormat = costume.dataFormat;
 
-    const AssetType = runtime.storage.AssetType;
+    const storage = required(runtime.storage);
+    const AssetType = storage.AssetType;
     const isVector = costume.dataFormat === AssetType.ImageVector.runtimeFormat;
 
     // Use default asset if original fails to load
     costume.assetId = isVector ?
-        runtime.storage.defaultAssetId.ImageVector :
-        runtime.storage.defaultAssetId.ImageBitmap;
-    costume.asset = runtime.storage.get(costume.assetId);
+        storage.defaultAssetId.ImageVector :
+        storage.defaultAssetId.ImageBitmap;
+    costume.asset = storage.get(costume.assetId);
     costume.md5 = `${costume.assetId}.${costume.asset.dataFormat}`;
 
     const defaultCostumePromise = (isVector) ?
@@ -399,15 +445,16 @@ const handleCostumeLoadError = function (costume, runtime, assetLoad) {
  * @param {ProjectAssetLoad} [assetLoad] - project-scoped image decode cache
  * @returns {?Promise} - a promise which will resolve after skinId is set, or null on error.
  */
-const loadCostumeFromAsset = function (costume, runtime, optVersion, assetLoad) {
+const loadCostumeFromAsset = function (costume: Costume, runtime: Runtime, optVersion?: number | null, assetLoad?: Cache) {
+    if (!costume.asset) throw new TypeError('Missing costume asset');
     costume.assetId = costume.asset.assetId;
     const renderer = runtime.renderer;
     if (!renderer) {
         log.warn('No rendering module present; cannot load costume: ', costume.name);
         return Promise.resolve(costume);
     }
-    const AssetType = runtime.storage.AssetType;
-    let rotationCenter;
+    const AssetType = required(runtime.storage).AssetType;
+    let rotationCenter: Center | undefined;
     // Use provided rotation center and resolution if they are defined. Bitmap resolution
     // should only ever be 1 or 2.
     if (typeof costume.rotationCenterX === 'number' && !isNaN(costume.rotationCenterX) &&
@@ -416,14 +463,14 @@ const loadCostumeFromAsset = function (costume, runtime, optVersion, assetLoad) 
     }
     if (costume.asset.assetType.runtimeFormat === AssetType.ImageVector.runtimeFormat) {
         return loadVector_(costume, runtime, rotationCenter, optVersion)
-            .catch(error => {
+            .catch((error: unknown) => {
                 log.warn(`Error loading vector image: ${error}`);
                 return handleCostumeLoadError(costume, runtime, assetLoad);
 
             });
     }
     return loadBitmap_(costume, runtime, rotationCenter, assetLoad)
-        .catch(error => {
+        .catch((error: unknown) => {
             log.warn(`Error loading bitmap image: ${error}`);
             return handleCostumeLoadError(costume, runtime, assetLoad);
         });
@@ -446,10 +493,11 @@ const loadCostumeFromAsset = function (costume, runtime, optVersion, assetLoad) 
  * @param {ProjectAssetLoad} [assetLoad] - project-scoped image decode cache
  * @returns {?Promise} - a promise which will resolve after skinId is set, or null on error.
  */
-const loadCostume = function (md5ext, costume, runtime, optVersion, assetPromise, assetLoad) {
+const loadCostume = function (md5ext: string, costume: Costume, runtime: Runtime, optVersion?: number | null,
+    assetPromise?: Promise<Asset | null> | null, assetLoad?: Cache) {
     const idParts = StringUtil.splitFirst(md5ext, '.');
     const md5 = idParts[0];
-    const ext = idParts[1].toLowerCase();
+    const ext = required(idParts[1]).toLowerCase();
     costume.dataFormat = ext;
 
     if (costume.asset) {
@@ -473,7 +521,7 @@ const loadCostume = function (md5ext, costume, runtime, optVersion, assetPromise
 
     const costumePromise = assetPromise || runtime.storage.load(assetType, md5, ext);
 
-    let textLayerPromise;
+    let textLayerPromise: Promise<Asset | null>;
     if (costume.textLayerMD5) {
         textLayerPromise = runtime.storage.load(AssetType.ImageBitmap, costume.textLayerMD5, 'png');
     } else {
@@ -495,7 +543,7 @@ const loadCostume = function (md5ext, costume, runtime, optVersion, assetPromise
             }
             return loadCostumeFromAsset(costume, runtime, optVersion, assetLoad);
         })
-        .catch(error => {
+        .catch((error: unknown) => {
             // Handle case where storage.load rejects with errors
             // instead of resolving null
             log.warn('Error loading costume: ', error);
@@ -503,7 +551,7 @@ const loadCostume = function (md5ext, costume, runtime, optVersion, assetPromise
         });
 };
 
-module.exports = {
+export = {
     loadCostume,
     loadCostumeFromAsset
 };
