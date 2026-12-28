@@ -684,6 +684,7 @@ class Boost {
     _rateLimiter: RateLimiter;
     _pingDeviceId: number | null;
     _colorSamples: number[];
+    _led?: number;
     _sensors: {color: string; previousColor: string; tiltX: number; tiltY: number};
 
 
@@ -1008,7 +1009,7 @@ class Boost {
             portID,
             mode
         ].concat(numberToInt32Array(delta)).concat([
-            enableNotifications
+            Number(enableNotifications)
         ]);
         command.unshift(command.length + 1); // Prepend payload with length byte;
 
@@ -1190,7 +1191,7 @@ class Boost {
         }
 
         // Set input format for tilt or distance sensor
-        let mode = null;
+        let mode: number;
         let delta = 1;
 
         switch (type) {
