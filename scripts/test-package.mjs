@@ -118,7 +118,7 @@ try {
         "    oldNode: {emit: () => 'legacy'}",
         "});",
         "const callback = new IR.IntermediateInput(enums.InputOpcode.EXTENSION, enums.InputType.STRING, {",
-        "    compiler: {type: 'string', compFunc: (args, {cast}) => cast.string(args.ARG)}",
+        "    compiler: {type: 'string', compFunc: (args, {cast}) => cast.toString(args.ARG)}",
         "});",
         "declare const script: InstanceType<typeof IR.IntermediateScript>;",
         "const state = script.cachedAnalysisEndState!;",
