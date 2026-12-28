@@ -1,13 +1,22 @@
-const ArgumentType = require('../../extension-support/argument-type');
-const BlockType = require('../../extension-support/block-type');
-const Cast = require('../../util/cast');
+import type BlockUtility = require('../../engine/block-utility');
+type Input = BlockUtility.Input;
+declare function require (name: 'format-message'): (descriptor: {
+    id: string; default: string; description?: string
+}) => string;
+type Runtime = ConstructorParameters<typeof BLE>[0] & {
+    on (event: 'PROJECT_STOP_ALL', listener: () => void): void;
+    registerPeripheralExtension (id: string, peripheral: WeDo2): void;
+};
+import ArgumentType = require('../../extension-support/argument-type');
+import BlockType = require('../../extension-support/block-type');
+import Cast = require('../../util/cast');
 const formatMessage = require('format-message');
-const color = require('../../util/color');
-const BLE = require('../../io/ble');
-const Base64Util = require('../../util/base64-util');
-const MathUtil = require('../../util/math-util');
-const RateLimiter = require('../../util/rateLimiter.js');
-const log = require('../../util/log');
+import color = require('../../util/color');
+import BLE = require('../../io/ble');
+import Base64Util = require('../../util/base64-util');
+import MathUtil = require('../../util/math-util');
+import RateLimiter = require('../../util/rateLimiter.js');
+import log = require('../../util/log');
 
 /**
  * Icon svg to be displayed at the left edge of each extension block, encoded as a data URI.
@@ -129,12 +138,21 @@ const WeDo2Unit = {
  * Manage power, direction, and timers for one WeDo 2.0 motor.
  */
 class WeDo2Motor {
+    _parent: WeDo2;
+    _index: number;
+    _direction: number;
+    _power: number;
+    _isOn: boolean;
+    _pendingTimeoutId: ReturnType<typeof setTimeout> | null;
+    _pendingTimeoutStartTime: number | null;
+    _pendingTimeoutDelay: number | null;
+
     /**
      * Construct a WeDo 2.0 Motor instance.
      * @param {WeDo2} parent - the WeDo 2.0 peripheral which owns this motor.
      * @param {int} index - the zero-based index of this motor on its parent peripheral.
      */
-    constructor (parent, index) {
+    constructor (parent: WeDo2, index: number) {
         /**
          * The WeDo 2.0 peripheral which owns this motor.
          * @type {WeDo2}
@@ -214,7 +232,7 @@ class WeDo2Motor {
     /**
      * @param {int} value - this motor's new direction: 1 for "this way" or -1 for "that way"
      */
-    set direction (value) {
+    set direction (value: number) {
         if (value < 0) {
             this._direction = -1;
         } else {
@@ -232,7 +250,7 @@ class WeDo2Motor {
     /**
      * @param {int} value - this motor's new power level, in the range [0,100].
      */
-    set power (value) {
+    set power (value: number) {
         const p = Math.max(0, Math.min(value, 100));
         // Lego Wedo 2.0 hub only turns motors at power range [30 - 100], so
         // map value from [0 - 100] to [30 - 100].
@@ -285,7 +303,7 @@ class WeDo2Motor {
      * Turn this motor on for a specific duration.
      * @param {number} milliseconds - run the motor for this long.
      */
-    turnOnFor (milliseconds) {
+    turnOnFor (milliseconds: number) {
         if (this._power === 0) return;
 
         milliseconds = Math.max(0, milliseconds);
@@ -348,7 +366,7 @@ class WeDo2Motor {
      * @param {int} delay - wait this many milliseconds before calling the callback.
      * @private
      */
-    _setNewTimeout (callback, delay) {
+    _setNewTimeout (callback: () => void, delay: number) {
         this._clearTimeout();
         const timeoutID = setTimeout(() => {
             if (this._pendingTimeoutId === timeoutID) {
@@ -368,8 +386,17 @@ class WeDo2Motor {
  * Manage communication with a WeDo 2.0 peripheral over a Bluetooth Low Energy client socket.
  */
 class WeDo2 {
+    _runtime: Runtime;
+    _extensionId: string;
+    _ports: (number | 'none')[];
+    _motors: (WeDo2Motor | null)[];
+    _ble: BLE | null;
+    _rateLimiter: RateLimiter;
+    _batteryLevelIntervalId: number | null;
+    _sensors: {distance: number; tiltX: number; tiltY: number};
 
-    constructor (runtime, extensionId) {
+
+    constructor (runtime: Runtime, extensionId: string) {
 
         /**
          * The Scratch 3.0 runtime used to trigger the green flag button.
@@ -464,7 +491,7 @@ class WeDo2 {
      * @param {int} index - the zero-based index of the desired motor.
      * @return {WeDo2Motor} - the WeDo2Motor instance, if any, at that index.
      */
-    motor (index) {
+    motor (index: number) {
         return this._motors[index];
     }
 
@@ -487,7 +514,7 @@ class WeDo2 {
      * @param {int} inputRGB - a 24-bit RGB color in 0xRRGGBB format.
      * @return {Promise} - a promise of the completion of the set led send operation.
      */
-    setLED (inputRGB) {
+    setLED (inputRGB: number) {
         const rgb = [
             (inputRGB >> 16) & 0x000000FF,
             (inputRGB >> 8) & 0x000000FF,
@@ -540,7 +567,7 @@ class WeDo2 {
      * @param {int} milliseconds - the duration of the note, in milliseconds.
      * @return {Promise} - a promise of the completion of the play tone send operation.
      */
-    playTone (tone, milliseconds) {
+    playTone (tone: number, milliseconds: number) {
         const cmd = this.generateOutputCommand(
             WeDo2ConnectID.PIEZO,
             WeDo2Command.PLAY_TONE,
@@ -598,7 +625,7 @@ class WeDo2 {
      * Called by the runtime when user wants to connect to a certain WeDo 2.0 peripheral.
      * @param {number} id - the id of the peripheral to connect to.
      */
-    connect (id) {
+    connect (id: string | number) {
         if (this._ble) {
             this._ble.connectPeripheral(id);
         }
@@ -652,13 +679,14 @@ class WeDo2 {
      * @param {boolean} [useLimiter=true] - if true, use the rate limiter
      * @return {Promise} - a promise result of the write operation
      */
-    send (uuid, message, useLimiter = true) {
+    send (uuid: string, message: number[], useLimiter = true) {
         if (!this.isConnected()) return Promise.resolve();
 
         if (useLimiter) {
             if (!this._rateLimiter.okayToSend()) return Promise.resolve();
         }
 
+        if (!this._ble) throw new TypeError('Missing BLE connection');
         return this._ble.write(
             BLEService.IO_SERVICE,
             uuid,
@@ -678,7 +706,7 @@ class WeDo2 {
      * @param  {array}  values    - the list of values to write to the command.
      * @return {array}            - a generated output command.
      */
-    generateOutputCommand (connectID, commandID, values = null) {
+    generateOutputCommand (connectID: number, commandID: number, values: number[] | null = null) {
         let command = [connectID, commandID];
         if (values) {
             command = command.concat(
@@ -706,7 +734,8 @@ class WeDo2 {
      * @param  {boolean} enableNotifications - whether to enable notifications.
      * @return {array}                       - a generated input command.
      */
-    generateInputCommand (connectID, type, mode, delta, units, enableNotifications) {
+    generateInputCommand (connectID: number, type: number, mode: number, delta: number,
+        units: number, enableNotifications: boolean) {
         const command = [
             1, // Command ID = 1 = "Sensor Format"
             2, // Command Type = 2 = "Write"
@@ -731,6 +760,7 @@ class WeDo2 {
     _onConnect () {
         this.setLEDMode();
         this.setLED(0x0000FF);
+        if (!this._ble) throw new TypeError('Missing BLE connection');
         this._ble.startNotifications(
             BLEService.DEVICE_SERVICE,
             BLECharacteristic.ATTACHED_IO,
@@ -744,7 +774,7 @@ class WeDo2 {
      * @param {object} base64 - the incoming BLE data.
      * @private
      */
-    _onMessage (base64) {
+    _onMessage (base64: string) {
         const data = Base64Util.base64ToUint8Array(base64);
         // log.info(data);
 
@@ -789,6 +819,7 @@ class WeDo2 {
      * close the socket.
      */
     _checkBatteryLevel () {
+        if (!this._ble) throw new TypeError('Missing BLE connection');
         this._ble.read(
             BLEService.DEVICE_SERVICE,
             BLECharacteristic.LOW_VOLTAGE_ALERT,
@@ -804,7 +835,7 @@ class WeDo2 {
      * @param {number} type - the type ID of the sensor or motor
      * @private
      */
-    _registerSensorOrMotor (connectID, type) {
+    _registerSensorOrMotor (connectID: number, type: number) {
         // Record which port is connected to what type of device
         this._ports[connectID - 1] = type;
 
@@ -824,6 +855,7 @@ class WeDo2 {
             );
 
             this.send(BLECharacteristic.INPUT_COMMAND, cmd);
+            if (!this._ble) throw new TypeError('Missing BLE connection');
             this._ble.startNotifications(
                 BLEService.IO_SERVICE,
                 BLECharacteristic.INPUT_VALUES,
@@ -837,7 +869,7 @@ class WeDo2 {
      * @param {number} connectID - the port to clear.
      * @private
      */
-    _clearPort (connectID) {
+    _clearPort (connectID: number) {
         const type = this._ports[connectID - 1];
         if (type === WeDo2Device.TILT) {
             this._sensors.tiltX = this._sensors.tiltY = 0;
@@ -890,6 +922,9 @@ const WeDo2TiltDirection = {
  * Scratch 3.0 blocks to interact with a LEGO WeDo 2.0 peripheral.
  */
 class Scratch3WeDo2Blocks {
+    runtime: Runtime;
+    _peripheral: WeDo2;
+
 
     /**
      * @return {string} - the ID of this extension.
@@ -909,7 +944,7 @@ class Scratch3WeDo2Blocks {
      * Construct a set of WeDo 2.0 blocks.
      * @param {Runtime} runtime - the Scratch 3.0 runtime.
      */
-    constructor (runtime) {
+    constructor (runtime: Runtime) {
         /**
          * The Scratch 3.0 runtime.
          * @type {Runtime}
@@ -1300,11 +1335,11 @@ class Scratch3WeDo2Blocks {
      * @property {int} DURATION - the amount of time to run the motors.
      * @return {Promise} - a promise which will resolve at the end of the duration.
      */
-    motorOnFor (args) {
+    motorOnFor (args: {MOTOR_ID: Input; DURATION: Input}) {
         // TODO: cast args.MOTOR_ID?
         let durationMS = Cast.toNumber(args.DURATION) * 1000;
         durationMS = MathUtil.clamp(durationMS, 0, 15000);
-        return new Promise(resolve => {
+        return new Promise<void>(resolve => {
             this._forEachMotor(args.MOTOR_ID, motorIndex => {
                 const motor = this._peripheral.motor(motorIndex);
                 if (motor) {
@@ -1323,7 +1358,7 @@ class Scratch3WeDo2Blocks {
      * @property {MotorID} MOTOR_ID - the motor(s) to activate.
      * @return {Promise} - a Promise that resolves after some delay.
      */
-    motorOn (args) {
+    motorOn (args: {MOTOR_ID: Input}) {
         // TODO: cast args.MOTOR_ID?
         this._forEachMotor(args.MOTOR_ID, motorIndex => {
             const motor = this._peripheral.motor(motorIndex);
@@ -1332,7 +1367,7 @@ class Scratch3WeDo2Blocks {
             }
         });
 
-        return new Promise(resolve => {
+        return new Promise<void>(resolve => {
             window.setTimeout(() => {
                 resolve();
             }, BLESendInterval);
@@ -1345,7 +1380,7 @@ class Scratch3WeDo2Blocks {
      * @property {MotorID} MOTOR_ID - the motor(s) to deactivate.
      * @return {Promise} - a Promise that resolves after some delay.
      */
-    motorOff (args) {
+    motorOff (args: {MOTOR_ID: Input}) {
         // TODO: cast args.MOTOR_ID?
         this._forEachMotor(args.MOTOR_ID, motorIndex => {
             const motor = this._peripheral.motor(motorIndex);
@@ -1354,7 +1389,7 @@ class Scratch3WeDo2Blocks {
             }
         });
 
-        return new Promise(resolve => {
+        return new Promise<void>(resolve => {
             window.setTimeout(() => {
                 resolve();
             }, BLESendInterval);
@@ -1368,7 +1403,7 @@ class Scratch3WeDo2Blocks {
      * @property {int} POWER - the new power level for the motor(s).
      * @return {Promise} - a Promise that resolves after some delay.
      */
-    startMotorPower (args) {
+    startMotorPower (args: {MOTOR_ID: Input; POWER: Input}) {
         // TODO: cast args.MOTOR_ID?
         this._forEachMotor(args.MOTOR_ID, motorIndex => {
             const motor = this._peripheral.motor(motorIndex);
@@ -1378,7 +1413,7 @@ class Scratch3WeDo2Blocks {
             }
         });
 
-        return new Promise(resolve => {
+        return new Promise<void>(resolve => {
             window.setTimeout(() => {
                 resolve();
             }, BLESendInterval);
@@ -1393,7 +1428,7 @@ class Scratch3WeDo2Blocks {
      * @property {MotorDirection} MOTOR_DIRECTION - the new direction for the motor(s).
      * @return {Promise} - a Promise that resolves after some delay.
      */
-    setMotorDirection (args) {
+    setMotorDirection (args: {MOTOR_ID: Input; MOTOR_DIRECTION: Input; DIRECTION?: Input}) {
         // TODO: cast args.MOTOR_ID?
         this._forEachMotor(args.MOTOR_ID, motorIndex => {
             const motor = this._peripheral.motor(motorIndex);
@@ -1415,7 +1450,7 @@ class Scratch3WeDo2Blocks {
                 // keep the motor on if it's running, and update the pending timeout if needed
                 if (motor.isOn) {
                     if (motor.pendingTimeoutDelay) {
-                        motor.turnOnFor(motor.pendingTimeoutStartTime + motor.pendingTimeoutDelay - Date.now());
+                        motor.turnOnFor((motor.pendingTimeoutStartTime ?? 0) + motor.pendingTimeoutDelay - Date.now());
                     } else {
                         motor.turnOn();
                     }
@@ -1423,7 +1458,7 @@ class Scratch3WeDo2Blocks {
             }
         });
 
-        return new Promise(resolve => {
+        return new Promise<void>(resolve => {
             window.setTimeout(() => {
                 resolve();
             }, BLESendInterval);
@@ -1436,7 +1471,7 @@ class Scratch3WeDo2Blocks {
      * @property {number} HUE - the hue to set, in the range [0,100].
      * @return {Promise} - a Promise that resolves after some delay.
      */
-    setLightHue (args) {
+    setLightHue (args: {HUE: Input}) {
         // Convert from [0,100] to [0,360]
         let inputHue = Cast.toNumber(args.HUE);
         inputHue = MathUtil.wrapClamp(inputHue, 0, 100);
@@ -1448,7 +1483,7 @@ class Scratch3WeDo2Blocks {
 
         this._peripheral.setLED(rgbDecimal);
 
-        return new Promise(resolve => {
+        return new Promise<void>(resolve => {
             window.setTimeout(() => {
                 resolve();
             }, BLESendInterval);
@@ -1462,12 +1497,12 @@ class Scratch3WeDo2Blocks {
      * @property {number} DURATION - the duration of the note, in seconds.
      * @return {Promise} - a promise which will resolve at the end of the duration.
      */
-    playNoteFor (args) {
+    playNoteFor (args: {NOTE: Input; DURATION: Input}) {
         let durationMS = Cast.toNumber(args.DURATION) * 1000;
         durationMS = MathUtil.clamp(durationMS, 0, 3000);
         const note = MathUtil.clamp(Cast.toNumber(args.NOTE), 25, 125); // valid WeDo 2.0 sounds
         if (durationMS === 0) return; // WeDo 2.0 plays duration '0' forever
-        return new Promise(resolve => {
+        return new Promise<void>(resolve => {
             const tone = this._noteToTone(note);
             this._peripheral.playTone(tone, durationMS);
 
@@ -1483,7 +1518,7 @@ class Scratch3WeDo2Blocks {
      * @property {number} REFERENCE - the value to compare against.
      * @return {boolean} - the result of the comparison, or false on error.
      */
-    whenDistance (args) {
+    whenDistance (args: {OP: Input; REFERENCE: Input}) {
         switch (args.OP) {
         case '<':
             return this._peripheral.distance < Cast.toNumber(args.REFERENCE);
@@ -1501,7 +1536,7 @@ class Scratch3WeDo2Blocks {
      * @property {TiltDirection} TILT_DIRECTION_ANY - the tilt direction to test (up, down, left, right, or any).
      * @return {boolean} - true if the tilt sensor is tilted past a threshold in the specified direction.
      */
-    whenTilted (args) {
+    whenTilted (args: {TILT_DIRECTION_ANY: Input}) {
         return this._isTilted(args.TILT_DIRECTION_ANY);
     }
 
@@ -1518,7 +1553,7 @@ class Scratch3WeDo2Blocks {
      * @property {TiltDirection} TILT_DIRECTION_ANY - the tilt direction to test (up, down, left, right, or any).
      * @return {boolean} - true if the tilt sensor is tilted past a threshold in the specified direction.
      */
-    isTilted (args) {
+    isTilted (args: {TILT_DIRECTION_ANY: Input}) {
         return this._isTilted(args.TILT_DIRECTION_ANY);
     }
 
@@ -1528,7 +1563,7 @@ class Scratch3WeDo2Blocks {
      * @return {number} - the tilt sensor's angle in the specified direction.
      * Note that getTiltAngle(up) = -getTiltAngle(down) and getTiltAngle(left) = -getTiltAngle(right).
      */
-    getTiltAngle (args) {
+    getTiltAngle (args: {TILT_DIRECTION: Input}) {
         return this._getTiltAngle(args.TILT_DIRECTION);
     }
 
@@ -1538,15 +1573,15 @@ class Scratch3WeDo2Blocks {
      * @return {boolean} - true if the tilt sensor is tilted past a threshold in the specified direction.
      * @private
      */
-    _isTilted (direction) {
+    _isTilted (direction: Input) {
         switch (direction) {
         case WeDo2TiltDirection.ANY:
-            return this._getTiltAngle(WeDo2TiltDirection.UP) >= Scratch3WeDo2Blocks.TILT_THRESHOLD ||
-                this._getTiltAngle(WeDo2TiltDirection.DOWN) >= Scratch3WeDo2Blocks.TILT_THRESHOLD ||
-                this._getTiltAngle(WeDo2TiltDirection.LEFT) >= Scratch3WeDo2Blocks.TILT_THRESHOLD ||
-                this._getTiltAngle(WeDo2TiltDirection.RIGHT) >= Scratch3WeDo2Blocks.TILT_THRESHOLD;
+            return (this._getTiltAngle(WeDo2TiltDirection.UP) ?? NaN) >= Scratch3WeDo2Blocks.TILT_THRESHOLD ||
+                (this._getTiltAngle(WeDo2TiltDirection.DOWN) ?? NaN) >= Scratch3WeDo2Blocks.TILT_THRESHOLD ||
+                (this._getTiltAngle(WeDo2TiltDirection.LEFT) ?? NaN) >= Scratch3WeDo2Blocks.TILT_THRESHOLD ||
+                (this._getTiltAngle(WeDo2TiltDirection.RIGHT) ?? NaN) >= Scratch3WeDo2Blocks.TILT_THRESHOLD;
         default:
-            return this._getTiltAngle(direction) >= Scratch3WeDo2Blocks.TILT_THRESHOLD;
+            return (this._getTiltAngle(direction) ?? NaN) >= Scratch3WeDo2Blocks.TILT_THRESHOLD;
         }
     }
 
@@ -1556,7 +1591,7 @@ class Scratch3WeDo2Blocks {
      * Note that getTiltAngle(up) = -getTiltAngle(down) and getTiltAngle(left) = -getTiltAngle(right).
      * @private
      */
-    _getTiltAngle (direction) {
+    _getTiltAngle (direction: Input) {
         switch (direction) {
         case WeDo2TiltDirection.UP:
             return this._peripheral.tiltY > 45 ? 256 - this._peripheral.tiltY : -this._peripheral.tiltY;
@@ -1577,8 +1612,8 @@ class Scratch3WeDo2Blocks {
      * @param {Function} callback - the function to call with the numeric motor index for each motor.
      * @private
      */
-    _forEachMotor (motorID, callback) {
-        let motors;
+    _forEachMotor (motorID: Input, callback: (index: number) => void) {
+        let motors: number[];
         switch (motorID) {
         case WeDo2MotorLabel.A:
             motors = [0];
@@ -1605,10 +1640,10 @@ class Scratch3WeDo2Blocks {
      * @return {number} - the frequency, in Hz, corresponding to that MIDI note value.
      * @private
      */
-    _noteToTone (midiNote) {
+    _noteToTone (midiNote: number) {
         // Note that MIDI note 69 is A4, 440 Hz
         return 440 * Math.pow(2, (midiNote - 69) / 12);
     }
 }
 
-module.exports = Scratch3WeDo2Blocks;
+export = Scratch3WeDo2Blocks;
