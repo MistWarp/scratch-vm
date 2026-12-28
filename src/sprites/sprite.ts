@@ -22,6 +22,9 @@ declare namespace Sprite {
         format?: string;
     }
     interface Bank {
+        soundPlayers: Record<string, {dispose (): void}>;
+        playerTargets: Map<string, RenderedTarget>;
+        soundEffects: Map<string, {dispose (): void}>;
         playSound (target: RenderedTarget, id: string | undefined): Promise<unknown>;
         setEffects (target: RenderedTarget): void;
         stop (target: RenderedTarget, id: string | undefined): void;

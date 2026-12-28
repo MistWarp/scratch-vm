@@ -1,12 +1,34 @@
-const Cast = require('../util/cast');
-const Base64Util = require('../util/base64-util');
-const staticFetch = require('../util/tw-static-fetch');
+import type Target = require('../sprites/rendered-target');
+import type Sprite = require('../sprites/sprite');
+type Asset = AssetManager['assets'][number]['asset'];
+type AssetType = Asset['assetType'];
+type Input = string | number | boolean;
+type Util = {target: Target};
+interface Runtime {
+    assetManager: AssetManager;
+    storage: {
+        AssetType: {ImageVector: AssetType; ImageBitmap: AssetType; Sound: AssetType};
+        createAsset (type: AssetType, format: string, data: Uint8Array, id: string, generate: false): Asset;
+    };
+    extensionManager?: {securityManager?: {canFetch (url: string): boolean | Promise<boolean>}};
+}
+declare function require (path: '../import/load-costume'): {
+    loadCostumeFromAsset (costume: Sprite.Costume, runtime: Runtime): Promise<unknown>;
+};
+declare function require (path: '../import/load-sound'): {
+    loadSoundFromAsset (sound: Sprite.Sound, asset: Asset, runtime: Runtime, bank: Sprite.Bank | null): Promise<unknown>;
+};
+
+import Cast = require('../util/cast');
+import Base64Util = require('../util/base64-util');
+import staticFetch = require('../util/tw-static-fetch');
 const {loadCostumeFromAsset} = require('../import/load-costume');
 const {loadSoundFromAsset} = require('../import/load-sound');
-const {getContentType, getFolder} = require('../engine/mw-asset-manager');
-const log = require('../util/log');
+import AssetManager = require('../engine/mw-asset-manager');
+const {getContentType, getFolder} = AssetManager;
+import log = require('../util/log');
 
-const EXTENSIONS_BY_CONTENT_TYPE = {
+const EXTENSIONS_BY_CONTENT_TYPE: Record<string, string> = {
     'image/png': 'png',
     'image/jpeg': 'jpg',
     'image/gif': 'gif',
@@ -25,11 +47,11 @@ const EXTENSIONS_BY_CONTENT_TYPE = {
     'text/html': 'html'
 };
 
-const encodeText = text => {
+const encodeText = (text: string) => {
     const encoded = new Uint8Array(text.length * 3);
     let length = 0;
     for (let i = 0; i < text.length; i++) {
-        const code = text.codePointAt(i);
+        const code = text.codePointAt(i)!;
         if (code < 0x80) {
             encoded[length++] = code;
         } else if (code < 0x800) {
@@ -44,7 +66,7 @@ const encodeText = text => {
     return encoded.slice(0, length);
 };
 
-const extensionFromPath = path => {
+const extensionFromPath = (path: string) => {
     const base = path.substring(path.lastIndexOf('/') + 1);
     const dot = base.lastIndexOf('.');
     if (dot <= 0) {
@@ -54,7 +76,9 @@ const extensionFromPath = path => {
 };
 
 class Scratch3AssetsBlocks {
-    constructor (runtime) {
+    runtime: Runtime;
+
+    constructor (runtime: Runtime) {
         this.runtime = runtime;
     }
 
@@ -77,11 +101,11 @@ class Scratch3AssetsBlocks {
         return this.runtime.assetManager;
     }
 
-    _getEntry (name) {
+    _getEntry (name: Input): ReturnType<AssetManager['getAsset']> {
         return this.assetManager.getAsset(Cast.toString(name));
     }
 
-    _retag (asset, assetType) {
+    _retag (asset: Asset, assetType: AssetType): Asset {
         return this.runtime.storage.createAsset(
             assetType,
             asset.dataFormat,
@@ -91,11 +115,11 @@ class Scratch3AssetsBlocks {
         );
     }
 
-    _findSoundIndex (target, name) {
+    _findSoundIndex (target: Target, name: string) {
         return target.getSounds().findIndex(sound => sound.name === name);
     }
 
-    _disposeSoundPlayer (soundBank, soundId) {
+    _disposeSoundPlayer (soundBank: Sprite.Bank | null, soundId: string | undefined) {
         if (!soundBank || !soundId) {
             return;
         }
@@ -112,14 +136,14 @@ class Scratch3AssetsBlocks {
         }
     }
 
-    load (args, util) {
+    load (args: {KIND: Input; ASSET: Input}, util: Util) {
         if (Cast.toString(args.KIND) === 'sound') {
             return this.loadSound(args, util);
         }
         return this.loadCostume(args, util);
     }
 
-    loadCostume (args, util) {
+    loadCostume (args: {ASSET: Input}, util: Util) {
         const entry = this._getEntry(args.ASSET);
         const target = util.target;
         if (!entry || target.getCostumeIndexByName(entry.name) !== -1) {
@@ -146,12 +170,12 @@ class Scratch3AssetsBlocks {
             .then(() => {
                 target.addCostume(costume);
             })
-            .catch(e => {
+            .catch((e: unknown) => {
                 log.warn(`Could not load asset "${entry.name}" as a costume`, e);
             });
     }
 
-    loadSound (args, util) {
+    loadSound (args: {ASSET: Input}, util: Util) {
         const entry = this._getEntry(args.ASSET);
         const target = util.target;
         if (!entry || this._findSoundIndex(target, entry.name) !== -1) {
@@ -175,12 +199,12 @@ class Scratch3AssetsBlocks {
             .then(() => {
                 target.addSound(sound);
             })
-            .catch(e => {
+            .catch((e: unknown) => {
                 log.warn(`Could not load asset "${entry.name}" as a sound`, e);
             });
     }
 
-    unload (args, util) {
+    unload (args: {ASSET: Input}, util: Util) {
         const name = Cast.toString(args.ASSET);
         const target = util.target;
 
@@ -203,13 +227,13 @@ class Scratch3AssetsBlocks {
         }
     }
 
-    unloadAll (args, util) {
+    unloadAll (args: unknown, util: Util) {
         for (const entry of this.assetManager.assets.slice()) {
             this.unload({ASSET: entry.name}, util);
         }
     }
 
-    check (args, util) {
+    check (args: {ASSET: Input; STATE: Input}, util: Util) {
         const name = Cast.toString(args.ASSET);
         if (Cast.toString(args.STATE) === 'exists') {
             return this._getEntry(name) !== null;
@@ -218,7 +242,7 @@ class Scratch3AssetsBlocks {
         return target.getCostumeIndexByName(name) !== -1 || this._findSoundIndex(target, name) !== -1;
     }
 
-    get (args) {
+    get (args: {ASSET: Input; PROPERTY: Input}) {
         const entry = this._getEntry(args.ASSET);
         const property = Cast.toString(args.PROPERTY);
         if (!entry) {
@@ -243,7 +267,7 @@ class Scratch3AssetsBlocks {
         }
     }
 
-    byteOf (args) {
+    byteOf (args: {ASSET: Input; INDEX: Input}) {
         const entry = this._getEntry(args.ASSET);
         if (!entry) {
             return '';
@@ -260,13 +284,13 @@ class Scratch3AssetsBlocks {
         return this.assetManager.assets.map(entry => entry.name).join(',');
     }
 
-    inFolder (args) {
+    inFolder (args: {FOLDER: Input}) {
         return this.assetManager.listFolder(Cast.toString(args.FOLDER))
             .map(entry => entry.name)
             .join(',');
     }
 
-    set (args) {
+    set (args: {ASSET: Input; FORMAT: Input; VALUE: Input}) {
         const name = Cast.toString(args.ASSET);
         if (!name) {
             return;
@@ -280,8 +304,8 @@ class Scratch3AssetsBlocks {
         }
 
         const existing = this.assetManager.getAsset(name);
-        let data;
-        let dataFormat;
+        let data: Uint8Array;
+        let dataFormat: string;
 
         try {
             if (format === 'base64') {
@@ -299,11 +323,11 @@ class Scratch3AssetsBlocks {
         this.assetManager.createAsset(existing ? existing.name : name, data, dataFormat);
     }
 
-    async _setFromURL (name, url) {
+    async _setFromURL (name: string, url: string) {
         let response = staticFetch(url);
 
         if (!response) {
-            let parsed;
+            let parsed: URL;
             try {
                 parsed = new URL(url);
             } catch (e) {
@@ -351,9 +375,9 @@ class Scratch3AssetsBlocks {
         );
     }
 
-    deleteAsset (args) {
+    deleteAsset (args: {ASSET: Input}) {
         this.assetManager.deleteAssetByName(Cast.toString(args.ASSET));
     }
 }
 
-module.exports = Scratch3AssetsBlocks;
+export = Scratch3AssetsBlocks;
