@@ -97,6 +97,34 @@ test('SB3 loading deduplicates asset work but preserves every reference', async 
         'progress completes after every reference is prepared');
 });
 
+test('files are prepared as they arrive instead of after the last download', async t => {
+    const {runtime, counters, restoreGlobals} = makeRuntime();
+    t.after(restoreGlobals);
+    const phases = [];
+    runtime.on(Runtime.ASSET_PROGRESS, (finished, total, detail) => {
+        if (detail) phases.push(detail.phase);
+    });
+    const load = runtime.storage.load;
+    let deliver;
+    runtime.storage.load = (assetType, assetId, format) => (assetId === 'sound-1' ?
+        new Promise(resolve => {
+            deliver = () => resolve(load(assetType, assetId, format));
+        }) : load(assetType, assetId, format));
+
+    const loading = sb3.deserialize(makeProject(), runtime, null);
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    assert.strictEqual(counters.decodes, 1, 'the sound that arrived is already decoded');
+    assert.strictEqual(counters.imageDecodes, 2, 'the images that arrived are already decoded');
+    assert.ok(phases.every(phase => phase === 'download'), 'progress still shows the download');
+
+    deliver();
+    const {targets} = await loading;
+    assert.strictEqual(counters.decodes, 2);
+    assert.strictEqual(targets[0].sprite.sounds.length, 40);
+    assert.strictEqual(phases.at(-1), 'prepare');
+});
+
 test('a failed project-scoped asset entry is retried by the next load', async t => {
     const {runtime, loads, restoreGlobals} = makeRuntime();
     t.after(restoreGlobals);
