@@ -1,22 +1,24 @@
-// @ts-check
-
-const Cast = require('../util/cast');
-const StringUtil = require('../util/string-util');
-const BlockType = require('../extension-support/block-type');
-const Variable = require('../engine/variable');
-const log = require('../util/log');
-const compatBlocks = require('./compat-blocks');
-const {StackOpcode, InputOpcode, InputType, COMPILER_INPUT_TYPES} = require('./enums.js');
+import Cast = require('../util/cast');
+import StringUtil = require('../util/string-util');
+import BlockType = require('../extension-support/block-type');
+import Variable = require('../engine/variable');
+import log = require('../util/log');
+import compatBlocks = require('./compat-blocks');
+import enums = require('./enums.js');
+const {StackOpcode, InputOpcode, InputType, COMPILER_INPUT_TYPES} = enums;
+import ir = require('./intermediate');
 const {
     IntermediateStackBlock,
     IntermediateInput,
     IntermediateStack,
     IntermediateScript,
     IntermediateRepresentation
-} = require('./intermediate');
-const oldCompilerCompatiblity = require('./old-compiler-compatibility.js');
-const {RAW_SOURCE_COMMANDS, RAW_SOURCE_REPORTERS, isRawSourceOpcode} = require('./raw-source-opcodes.js');
-const {WHOLE_NUMBER, storeKeyOf, argumentKeyOf, namesReachingLookups} = require('./name-flow');
+} = ir;
+import oldCompilerCompatiblity = require('./old-compiler-compatibility.js');
+import raw = require('./raw-source-opcodes.js');
+const {RAW_SOURCE_COMMANDS, RAW_SOURCE_REPORTERS, isRawSourceOpcode} = raw;
+import flow = require('./name-flow');
+const {WHOLE_NUMBER, storeKeyOf, argumentKeyOf, namesReachingLookups} = flow;
 
 /**
  * @fileoverview Generate intermediate representations from Scratch blocks.
@@ -24,15 +26,77 @@ const {WHOLE_NUMBER, storeKeyOf, argumentKeyOf, namesReachingLookups} = require(
 
 /* eslint-disable max-len */
 
+import type Target = require('../sprites/rendered-target');
+type Input = InstanceType<typeof ir.IntermediateInput>;
+type Stack = InstanceType<typeof ir.IntermediateStack>;
+type Command = InstanceType<typeof ir.IntermediateStackBlock>;
+type Script = InstanceType<typeof ir.IntermediateScript>;
+type Representation = InstanceType<typeof ir.IntermediateRepresentation>;
+type Descriptor = NonNullable<Input['inputs']['compiler']>;
+type VariableRef = NonNullable<Input['inputs']['variable']>;
+type FlowRuntime = Parameters<typeof flow.namesReachingLookups>[0];
+type Preserve = boolean | string;
+type Field = {id?: string | null; value: string};
+type Block = {
+    id: string;
+    opcode: string;
+    inputs: Record<string, {block: string | null; shadow?: string | null}>;
+    fields: Record<string, Field>;
+    mutation?: {proccode?: string; return?: boolean | string; warp?: boolean | string; itemcount?: string | number};
+    next: string | null;
+    parent: string | null;
+    comment?: string;
+};
+interface Lookup {
+    getBlock (id: string | null): Block | undefined;
+}
+interface Blocks extends Lookup {
+    runtime: {flyoutBlocks: Lookup};
+    _cache: {compiledProcedures: Record<string, Script>};
+    getProcedureDefinition (name: string): string | null;
+    getProcedureParamNamesIdsAndDefaults (name: string): [string[], string[], (string | number | boolean)[]] | null;
+    populateProcedureCache (): void;
+}
+interface Category {
+    id: string;
+    blocks: {info: {opcode: string; blockType: string; branchCount?: number}}[];
+}
+type Runtime = {
+    extensionManager?: {
+        projectCodeAllowed?: boolean;
+        isExtensionLoaded (id: string): boolean;
+        isBuiltinExtension (id: string): boolean;
+        getExtensionMode? (id: string): string;
+    };
+    targets: (Target & FlowRuntime['targets'][number])[];
+    getTargetForStage (): (Target & FlowRuntime['targets'][number]) | undefined;
+    compilerOptions: {warpTimer: boolean};
+    compilerExtensions: Map<string, Descriptor>;
+    _blockInfo: Category[];
+    getHatInfo (opcode: string): {edgeActivated?: boolean} | undefined;
+    getOpcodeFunction (opcode: string): unknown;
+    getAddonBlock (code: string | null | undefined): {yields?: boolean} | undefined;
+} & Target['runtime'] & FlowRuntime;
+interface Thread {
+    target: Target & {runtime: Runtime};
+    blockContainer: Blocks & Target['blocks'];
+    stackClick: boolean;
+    topBlock: string;
+}
+type Procedure = {
+    opcode: typeof StackOpcode.NOP | typeof StackOpcode.ADDON_CALL | typeof StackOpcode.PROCEDURE_CALL;
+    inputs?: Command['inputs'];
+    yields: boolean;
+};
 const SCALAR_TYPE = '';
 const LIST_TYPE = 'list';
-const isWholeNumberName = asset => WHOLE_NUMBER.test(asset.name);
+const isWholeNumberName = (asset: {name: string}) => WHOLE_NUMBER.test(asset.name);
 
-const rawSourceYields = fragments => fragments.some(fragment => fragment.yields || (
+const rawSourceYields = (fragments: Input[]) => fragments.some(fragment => fragment.yields || (
     fragment.opcode === InputOpcode.CONSTANT && /\byield\b/.test(`${fragment.inputs.value}`)
 ));
 
-const rawSourceAllowed = (runtime, opcode) => {
+const rawSourceAllowed = (runtime: Runtime, opcode: string) => {
     const manager = runtime.extensionManager;
     if (!manager) return true;
     if (manager.projectCodeAllowed === false) return false;
@@ -55,7 +119,7 @@ const rawSourceAllowed = (runtime, opcode) => {
  * @param {boolean} warp
  * @returns {string}
  */
-const generateProcedureVariant = (code, warp) => {
+const generateProcedureVariant = (code: string, warp: boolean) => {
     if (warp) {
         return `W${code}`;
     }
@@ -66,16 +130,28 @@ const generateProcedureVariant = (code, warp) => {
  * @param {string} variant Variant generated by generateProcedureVariant()
  * @returns {string} original procedure code
  */
-const parseProcedureCode = variant => variant.substring(1);
+const parseProcedureCode = (variant: string) => variant.substring(1);
 
 /**
  * @param {string} variant Variant generated by generateProcedureVariant()
  * @returns {boolean} true if warp enabled
  */
-const parseIsWarp = variant => variant.charAt(0) === 'W';
+const parseIsWarp = (variant: string) => variant.charAt(0) === 'W';
 
 class ScriptTreeGenerator {
-    constructor (thread) {
+    thread: Thread;
+    target: Thread['target'];
+    blocks: Thread['blockContainer'];
+    runtime: Runtime;
+    stage: Target | undefined;
+    script: Script;
+    variableCache: Record<string, VariableRef>;
+    usesTimer: boolean;
+    _namesOfCostumesAndSounds: Set<string> | null;
+    namesReachingLookups: ReturnType<typeof flow.namesReachingLookups> | null;
+    oldCompilerStub: InstanceType<typeof oldCompilerCompatiblity.ScriptTreeGeneratorStub> | null;
+
+    constructor (thread: Thread) {
         /** @private */
         this.thread = thread;
         /** @private */
@@ -118,7 +194,7 @@ class ScriptTreeGenerator {
 
     get namesOfCostumesAndSounds () {
         if (this._namesOfCostumesAndSounds === null) {
-            const names = new Set();
+            const names = new Set<string>();
             for (const target of this.runtime.targets) {
                 if (!target.isOriginal) continue;
                 for (const costume of target.sprite.costumes) names.add(costume.name);
@@ -129,7 +205,7 @@ class ScriptTreeGenerator {
         return this._namesOfCostumesAndSounds;
     }
 
-    setProcedureVariant (procedureVariant) {
+    setProcedureVariant (procedureVariant: string) {
         const procedureCode = parseProcedureCode(procedureVariant);
 
         this.script.procedureVariant = procedureVariant;
@@ -149,12 +225,12 @@ class ScriptTreeGenerator {
         this.script.isWarp = true;
     }
 
-    getBlockById (blockId) {
+    getBlockById (blockId: string | null) {
         // Flyout blocks are stored in a special container.
         return this.blocks.getBlock(blockId) || this.blocks.runtime.flyoutBlocks.getBlock(blockId);
     }
 
-    getBlockInfo (fullOpcode) {
+    getBlockInfo (fullOpcode: string) {
         const [category, opcode] = StringUtil.splitFirst(fullOpcode, '_');
         if (!category || !opcode) {
             return null;
@@ -170,10 +246,10 @@ class ScriptTreeGenerator {
         return blockInfo;
     }
 
-    createConstantInput (constant, preserveStrings = false) {
-        if (constant === null) throw new Error('IR: Constant cannot have a null value.');
+    createConstantInput (value: string | number | boolean | null, preserveStrings: Preserve = false): Input {
+        if (value === null) throw new Error('IR: Constant cannot have a null value.');
 
-        constant += '';
+        const constant = value + '';
         const numConstant = +constant;
         const preserve = () => preserveStrings && this.namesOfCostumesAndSounds.has(constant) && !(
             typeof preserveStrings === 'string' &&
@@ -204,7 +280,7 @@ class ScriptTreeGenerator {
      * @private
      * @returns {IntermediateInput} Compiled input node for this input.
      */
-    descendInputOfBlock (parentBlock, inputName, preserveStrings = false) {
+    descendInputOfBlock (parentBlock: Block, inputName: string, preserveStrings: Preserve = false): Input {
         const input = parentBlock.inputs[inputName];
         if (!input) {
             log.warn(`IR: ${parentBlock.opcode}: missing input ${inputName}`, parentBlock);
@@ -231,8 +307,8 @@ class ScriptTreeGenerator {
      * @param {number} inputType Operand type.
      * @returns {IntermediateInput}
      */
-    descendVariadicOperator (block, prefix, opcode, resultType, inputType) {
-        const parsedCount = Number.parseInt(block.mutation?.itemcount, 10);
+    descendVariadicOperator (block: Block, prefix: string, opcode: Input['opcode'], resultType: number, inputType: number): Input {
+        const parsedCount = Number.parseInt(String(block.mutation?.itemcount), 10);
         const count = parsedCount >= 2 ? parsedCount : 2;
         let result = new IntermediateInput(opcode, resultType, {
             left: this.descendInputOfBlock(block, `${prefix}1`).toType(inputType),
@@ -254,7 +330,7 @@ class ScriptTreeGenerator {
      * @private
      * @returns {IntermediateInput} Compiled input node for this input.
      */
-    descendInput (block, preserveStrings = false) {
+    descendInput (block: Block, preserveStrings: Preserve = false): Input {
         const rawSourceType = RAW_SOURCE_REPORTERS.get(block.opcode);
         if (rawSourceType && rawSourceAllowed(this.runtime, block.opcode)) {
             return this.descendRawSourceInput(block, rawSourceType);
@@ -346,7 +422,7 @@ class ScriptTreeGenerator {
 
         case 'event_broadcast_menu': {
             const broadcastOption = block.fields.BROADCAST_OPTION;
-            const broadcastVariable = this.target.lookupBroadcastMsg(broadcastOption.id, broadcastOption.value);
+            const broadcastVariable = this.target.lookupBroadcastMsg(broadcastOption.id ?? null, broadcastOption.value);
             // TODO: empty string probably isn't the correct fallback
             const broadcastName = broadcastVariable ? broadcastVariable.name : '';
             return this.createConstantInput(broadcastName);
@@ -690,7 +766,7 @@ class ScriptTreeGenerator {
      * @private
      * @returns {IntermediateStackBlock} Compiled node for this block.
      */
-    descendStackedBlock (block) {
+    descendStackedBlock (block: Block): Command {
         if (RAW_SOURCE_COMMANDS.has(block.opcode) && rawSourceAllowed(this.runtime, block.opcode)) {
             const fragments = this.descendRawSourceFragments(block);
             return new IntermediateStackBlock(StackOpcode.RAW_SOURCE, {fragments}, rawSourceYields(fragments));
@@ -1101,6 +1177,7 @@ class ScriptTreeGenerator {
             });
 
         case 'procedures_call': {
+            if (!block.mutation) throw new TypeError('Missing procedure mutation');
             const procedureCode = block.mutation.proccode;
 
             if (block.mutation.return) {
@@ -1165,7 +1242,7 @@ class ScriptTreeGenerator {
      * @private
      * @returns {IntermediateStack} Stacked blocks.
      */
-    descendSubstack (parentBlock, substackName) {
+    descendSubstack (parentBlock: Block, substackName: string): Stack {
         const input = parentBlock.inputs[substackName];
         if (!input) {
             return new IntermediateStack();
@@ -1180,7 +1257,7 @@ class ScriptTreeGenerator {
      * @private
      * @returns {IntermediateStack} List of stacked block nodes.
      */
-    walkStack (startingBlockId) {
+    walkStack (startingBlockId: string | null): Stack {
         const result = new IntermediateStack();
         let blockId = startingBlockId;
 
@@ -1210,8 +1287,10 @@ class ScriptTreeGenerator {
      *  yields: boolean
      * }}
      */
-    getProcedureInfo (block) {
+    getProcedureInfo (block: Block): Procedure {
+        if (!block.mutation) throw new TypeError('Missing procedure mutation');
         const procedureCode = block.mutation.proccode;
+        if (procedureCode === undefined) return {opcode: StackOpcode.NOP, yields: false};
         const paramNamesIdsAndDefaults = this.blocks.getProcedureParamNamesIdsAndDefaults(procedureCode);
 
         if (paramNamesIdsAndDefaults === null) {
@@ -1222,9 +1301,9 @@ class ScriptTreeGenerator {
 
         const addonBlock = this.runtime.getAddonBlock(procedureCode);
         if (addonBlock) {
-            const args = {};
+            const args: Record<string, Input> = {};
             for (let i = 0; i < paramIds.length; i++) {
-                let value;
+                let value: Input;
                 if (block.inputs[paramIds[i]] && block.inputs[paramIds[i]].block) {
                     value = this.descendInputOfBlock(block, paramIds[i], true);
                 } else {
@@ -1259,7 +1338,8 @@ class ScriptTreeGenerator {
                 if (typeof warp === 'boolean') {
                     isWarp = warp;
                 } else if (typeof warp === 'string') {
-                    isWarp = JSON.parse(warp);
+                    const parsed: unknown = JSON.parse(warp);
+                    isWarp = Boolean(parsed);
                 }
             }
         }
@@ -1270,9 +1350,9 @@ class ScriptTreeGenerator {
             this.script.dependedProcedures.push(variant);
         }
 
-        const args = [];
+        const args: Input[] = [];
         for (let i = 0; i < paramIds.length; i++) {
-            let value;
+            let value: Input;
             const argumentKey = argumentKeyOf(procedureCode, paramNames[i]);
             if (block.inputs[paramIds[i]] && block.inputs[paramIds[i]].block) {
                 value = this.descendInputOfBlock(block, paramIds[i], argumentKey);
@@ -1297,7 +1377,7 @@ class ScriptTreeGenerator {
      * @param {*} block
      * @returns {IntermediateStackBlock | null}
      */
-    descendVisualReport (block) {
+    descendVisualReport (block: Block): Command | null {
         if (!this.thread.stackClick || block.next) {
             return null;
         }
@@ -1319,7 +1399,7 @@ class ScriptTreeGenerator {
      * @private
      * @returns {*} A parsed variable object.
      */
-    descendVariable (block, fieldName, type) {
+    descendVariable (block: Block, fieldName: string, type: '' | 'list') {
         const variable = block.fields[fieldName];
         const id = variable.id;
 
@@ -1341,12 +1421,12 @@ class ScriptTreeGenerator {
      * @private
      * @returns {DescendedVariable} A parsed variable object.
      */
-    _descendVariable (id, name, type) {
+    _descendVariable (id: string | null | undefined, name: string, type: '' | 'list'): VariableRef {
         const target = this.target;
         const stage = this.stage;
 
         // Look for by ID in target...
-        if (Object.prototype.hasOwnProperty.call(target.variables, id)) {
+        if (Object.prototype.hasOwnProperty.call(target.variables, String(id))) {
             const currVar = target.variables[String(id)];
             return {
                 scope: 'target',
@@ -1359,7 +1439,7 @@ class ScriptTreeGenerator {
 
         // Look for by ID in stage...
         if (!target.isStage) {
-            if (stage && Object.prototype.hasOwnProperty.call(stage.variables, id)) {
+            if (stage && Object.prototype.hasOwnProperty.call(stage.variables, String(id))) {
                 const currVar = stage.variables[String(id)];
                 return {
                     scope: 'stage',
@@ -1406,7 +1486,7 @@ class ScriptTreeGenerator {
         }
 
         // Create it locally...
-        const newVariable = Variable.create(id, name, type, false);
+        const newVariable = Variable.create(id ?? null, name, type, false);
 
         // Intentionally not using newVariable.id so that this matches vanilla Scratch quirks regarding
         // handling of null variable IDs.
@@ -1417,8 +1497,8 @@ class ScriptTreeGenerator {
             // This is necessary because the script cache is shared between clones.
             // sprite.clones has all instances of this sprite including the original and all clones
             for (const clone of target.sprite.clones) {
-                if (!Object.prototype.hasOwnProperty.call(clone.variables, id)) {
-                    clone.installVariable(Variable.createSibling(newVariable, id, name, type, false), String(id));
+                if (!Object.prototype.hasOwnProperty.call(clone.variables, String(id))) {
+                    clone.installVariable(Variable.createSibling(newVariable, id ?? null, name, type, false), String(id));
                 }
             }
         }
@@ -1440,9 +1520,9 @@ class ScriptTreeGenerator {
      * @private
      * @returns {IntermediateInput} The parsed node.
      */
-    descendCompatLayerInput (block) {
-        const inputs = {};
-        const fields = {};
+    descendCompatLayerInput (block: Block): Input {
+        const inputs: Record<string, Input> = {};
+        const fields: Record<string, string> = {};
         for (const name of Object.keys(block.inputs)) {
             inputs[name] = this.descendInputOfBlock(block, name, true);
         }
@@ -1464,7 +1544,7 @@ class ScriptTreeGenerator {
      * @param {*} block Switch, case, or fallthrough block.
      * @returns {IntermediateInput}
      */
-    descendSwitchValue (block) {
+    descendSwitchValue (block: Block): Input {
         const value = this.descendInputOfBlock(block, 'VALUE');
         if (value.opcode === InputOpcode.RAW_SOURCE) {
             return value;
@@ -1478,7 +1558,7 @@ class ScriptTreeGenerator {
      * @param {*} block Patch block.
      * @returns {IntermediateInput[]}
      */
-    descendRawSourceFragments (block) {
+    descendRawSourceFragments (block: Block): Input[] {
         const variadic = Object.keys(block.inputs)
             .filter(name => /^ARG\d+$/.test(name))
             .sort((a, b) => Number(a.substring(3)) - Number(b.substring(3)));
@@ -1492,21 +1572,21 @@ class ScriptTreeGenerator {
      * @param {number} type Compiler input type.
      * @returns {IntermediateInput}
      */
-    descendRawSourceInput (block, type) {
+    descendRawSourceInput (block: Block, type: number): Input {
         const fragments = this.descendRawSourceFragments(block);
         return new IntermediateInput(InputOpcode.RAW_SOURCE, type, {fragments}, rawSourceYields(fragments));
     }
 
-    descendCompilerExtensionInput (block, compiler, inputType = compiler.type) {
-        const inputs = {};
+    descendCompilerExtensionInput (block: Block, compiler: Descriptor, inputType: Descriptor['type'] = compiler.type): Input {
+        const inputs: Record<string, Input> = {};
         for (const name of Object.keys(block.inputs)) {
             inputs[name] = this.descendInputOfBlock(block, name, true);
         }
-        const fields = {};
+        const fields: Record<string, string> = {};
         for (const name of Object.keys(block.fields)) {
             fields[name] = block.fields[name].value;
         }
-        return new IntermediateInput(InputOpcode.EXTENSION, COMPILER_INPUT_TYPES[inputType], {
+        return new IntermediateInput(InputOpcode.EXTENSION, COMPILER_INPUT_TYPES[inputType === 'command' ? 'any' : inputType], {
             compiler,
             inputs,
             fields,
@@ -1514,7 +1594,7 @@ class ScriptTreeGenerator {
         });
     }
 
-    descendCompilerExtensionStack (block, compiler) {
+    descendCompilerExtensionStack (block: Block, compiler: Descriptor): Command {
         // The input type is irrelevant for a command; keep the real descriptor
         // so its declared type stays available to the generator.
         const input = this.descendCompilerExtensionInput(block, compiler, 'any');
@@ -1531,24 +1611,24 @@ class ScriptTreeGenerator {
      * @returns {IntermediateStackBlock}
      * @private
      */
-    descendCompilerExtensionControl (block, compiler, blockType) {
+    descendCompilerExtensionControl (block: Block, compiler: Descriptor, blockType: string): Command {
         if (compiler.type !== 'command') {
             throw new Error(`Compiler for ${block.opcode} must be a command; C blocks produce no value`);
         }
 
-        const inputs = {};
+        const inputs: Record<string, Input> = {};
         for (const name of Object.keys(block.inputs)) {
             if (name.startsWith('SUBSTACK')) continue;
             inputs[name] = this.descendInputOfBlock(block, name, true);
         }
-        const fields = {};
+        const fields: Record<string, string> = {};
         for (const name of Object.keys(block.fields)) {
             fields[name] = block.fields[name].value;
         }
 
         const blockInfo = this.getBlockInfo(block.opcode);
         const branchCount = Math.max(1, (blockInfo && blockInfo.info && blockInfo.info.branchCount) || 1);
-        const substacks = {};
+        const substacks: Record<string, Stack> = {};
         for (let i = 1; i <= branchCount; i++) {
             // Empty branches have no input at all; descendSubstack returns an
             // empty stack for them.
@@ -1574,22 +1654,22 @@ class ScriptTreeGenerator {
      * @private
      * @returns {IntermediateStackBlock} The parsed node.
      */
-    descendCompatLayerStack (block) {
-        const inputs = {};
+    descendCompatLayerStack (block: Block): Command {
+        const inputs: Record<string, Input> = {};
         for (const name of Object.keys(block.inputs)) {
             if (!name.startsWith('SUBSTACK')) {
                 inputs[name] = this.descendInputOfBlock(block, name, true);
             }
         }
 
-        const fields = {};
+        const fields: Record<string, string> = {};
         for (const name of Object.keys(block.fields)) {
             fields[name] = block.fields[name].value;
         }
 
         const blockInfo = this.getBlockInfo(block.opcode);
         const blockType = (blockInfo && blockInfo.info && blockInfo.info.blockType) || BlockType.COMMAND;
-        const substacks = {};
+        const substacks: Record<string, Stack> = {};
         if (blockType === BlockType.CONDITIONAL || blockType === BlockType.LOOP) {
             for (const inputName in block.inputs) {
                 if (!inputName.startsWith('SUBSTACK')) continue;
@@ -1614,7 +1694,7 @@ class ScriptTreeGenerator {
         return !this.script.isWarp || this.script.warpTimer;
     }
 
-    readTopBlockComment (commentId) {
+    readTopBlockComment (commentId: string) {
         const comment = this.target.comments[commentId];
         if (!comment) {
             // can't find the comment
@@ -1649,7 +1729,7 @@ class ScriptTreeGenerator {
      * @param {*} hatBlock
      * @returns {IntermediateStack}
      */
-    walkHat (hatBlock) {
+    walkHat (hatBlock: Block): Stack {
         const nextBlock = hatBlock.next;
         const opcode = hatBlock.opcode;
         const hatInfo = this.runtime.getHatInfo(opcode);
@@ -1669,7 +1749,7 @@ class ScriptTreeGenerator {
             return this.walkStack(nextBlock);
         }
 
-        if (hatInfo.edgeActivated) {
+        if (hatInfo?.edgeActivated) {
             // Edge-activated HAT
             this.script.yields = true;
             this.script.executableHat = true;
@@ -1702,7 +1782,7 @@ class ScriptTreeGenerator {
      * @param {string} topBlockId The ID of the top block of the script.
      * @returns {IntermediateScript}
      */
-    generate (topBlockId) {
+    generate (topBlockId: string | null): Script {
         this.blocks.populateProcedureCache();
 
         this.script.topBlockId = topBlockId;
@@ -1728,7 +1808,7 @@ class ScriptTreeGenerator {
         } else {
             // We don't evaluate the procedures_definition top block as it never does anything
             // We also don't want it to be treated like a hat block
-            let entryBlock;
+            let entryBlock: string | null;
             if (topBlock.opcode === 'procedures_definition') {
                 entryBlock = topBlock.next;
             } else {
@@ -1745,19 +1825,26 @@ class ScriptTreeGenerator {
 }
 
 class IRGenerator {
-    constructor (thread) {
+    thread: Thread;
+    blocks: Thread['blockContainer'];
+    proceduresToCompile: Map<string, string | null>;
+    compilingProcedures: Map<string, string | null>;
+    procedures: Record<string, Script>;
+    analyzedProcedures: Set<string>;
+
+    constructor (thread: Thread) {
         this.thread = thread;
         this.blocks = thread.blockContainer;
 
-        this.proceduresToCompile = new Map();
-        this.compilingProcedures = new Map();
+        this.proceduresToCompile = new Map<string, string | null>();
+        this.compilingProcedures = new Map<string, string | null>();
         /** @type {Object.<string, IntermediateScript>} */
         this.procedures = {};
 
-        this.analyzedProcedures = new Set();
+        this.analyzedProcedures = new Set<string>();
     }
 
-    addProcedureDependencies (dependencies) {
+    addProcedureDependencies (dependencies: string[]) {
         for (const procedureVariant of dependencies) {
             if (Object.prototype.hasOwnProperty.call(this.procedures, procedureVariant)) {
                 continue;
@@ -1779,7 +1866,7 @@ class IRGenerator {
      * @param {string} topBlockId The ID of the top block in the stack.
      * @returns {IntermediateScript} Intermediate script.
      */
-    generateScriptTree (generator, topBlockId) {
+    generateScriptTree (generator: ScriptTreeGenerator, topBlockId: string | null): Script {
         const result = generator.generate(topBlockId);
         this.addProcedureDependencies(result.dependedProcedures);
         return result;
@@ -1789,7 +1876,7 @@ class IRGenerator {
      * Recursively analyze a script and its dependencies.
      * @param {IntermediateScript} script Intermediate script.
      */
-    analyzeScript (script) {
+    analyzeScript (script: Script): boolean {
         let madeChanges = false;
         for (const procedureCode of script.dependedProcedures) {
             const procedureData = this.procedures[procedureCode];
@@ -1814,7 +1901,7 @@ class IRGenerator {
     /**
      * @returns {IntermediateRepresentation} Intermediate representation.
      */
-    generate () {
+    generate (): Representation {
         const entry = this.generateScriptTree(new ScriptTreeGenerator(this.thread), this.thread.topBlock);
 
         // Compile any required procedures.
@@ -1822,7 +1909,7 @@ class IRGenerator {
         const procedureTreeCache = this.blocks._cache.compiledProcedures;
         while (this.proceduresToCompile.size > 0) {
             this.compilingProcedures = this.proceduresToCompile;
-            this.proceduresToCompile = new Map();
+            this.proceduresToCompile = new Map<string, string | null>();
 
             for (const [procedureVariant, definitionId] of this.compilingProcedures.entries()) {
                 if (procedureTreeCache[procedureVariant]) {
@@ -1844,14 +1931,14 @@ class IRGenerator {
         // Analyze scripts until no changes are made.
         while (this.analyzeScript(entry)) {
             // Reset so all procedures get re-examined each pass.
-            this.analyzedProcedures = new Set();
+            this.analyzedProcedures = new Set<string>();
         }
 
         return new IntermediateRepresentation(entry, this.procedures);
     }
 }
 
-module.exports = {
+export = {
     ScriptTreeGenerator,
     IRGenerator
 };

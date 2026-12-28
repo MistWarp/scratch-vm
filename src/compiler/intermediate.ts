@@ -25,10 +25,10 @@ type InputValue = Constant | IntermediateInput | IntermediateStack | null | unde
     InputValue[] | Descriptor | LegacyNode;
 type VariableRef = {
     scope: 'stage' | 'target';
-    id: string | null;
+    id: string | null | undefined;
     name: string;
     type: '' | 'list' | 'broadcast_msg';
-    isCloud: boolean;
+    isCloud: boolean | undefined;
 };
 interface ReusedValue {
     parent: ReusedValue | null;

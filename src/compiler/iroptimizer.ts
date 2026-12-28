@@ -9,7 +9,7 @@ type Stack = InstanceType<typeof ir.IntermediateStack>;
 type Block = InstanceType<typeof ir.IntermediateStackBlock>;
 type Script = InstanceType<typeof ir.IntermediateScript>;
 type Representation = InstanceType<typeof ir.IntermediateRepresentation>;
-type Variable = {id: string | null};
+type Variable = {id: string | null | undefined};
 const required = <T>(operand: T | undefined): T => {
     if (operand === undefined) throw new TypeError('Missing compiler operand');
     return operand;

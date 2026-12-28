@@ -25,7 +25,7 @@ interface Target {
     blocks: {
         _blocks: Record<string, Block>;
         _scripts: string[];
-        _cache: {nameFlow?: Summary};
+        _cache: {nameFlow?: Summary | null};
         populateProcedureCache (): void;
         forgetCompiledScripts (): void;
         getProcedureParamNamesIdsAndDefaults (code: Id): [string[], string[], unknown[]] | null;
@@ -124,7 +124,7 @@ const variableKeyOf = (id: Id) => `i:${id}`;
 
 const nameKeyOf = (name: Field['value']) => `n:${name}`;
 
-const storeKeyOf = (field: Field, variable: Variable) => (variable.id === field.id ? variableKeyOf(field.id) : true);
+const storeKeyOf = (field: Field, variable: {id: Id}) => (variable.id === field.id ? variableKeyOf(field.id) : true);
 
 const argumentKeyOf = (procedureCode: Id, name: Field['value']) => `a:${procedureCode}\n${name}`;
 
