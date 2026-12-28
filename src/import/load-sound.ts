@@ -127,12 +127,13 @@ const handleSoundLoadError = function (sound: Sound, runtime: Runtime, soundBank
  * @param {ProjectAssetLoad} [assetLoad] - project-scoped decode cache
  * @returns {!Promise} - a promise which will resolve to the sound when ready.
  */
-const loadSound = function (sound: Sound & {md5: string}, runtime: Runtime, soundBank: Bank,
+const loadSound = function (sound: Sound, runtime: Runtime, soundBank: Bank,
     assetPromise?: Promise<Asset | null> | null, assetLoad?: Cache) {
     if (!runtime.storage) {
         log.warn('No storage module present; cannot load sound asset: ', sound.md5);
         return Promise.resolve(sound);
     }
+    if (sound.md5 === undefined) throw new TypeError('Missing sound filename');
     const idParts = StringUtil.splitFirst(sound.md5, '.');
     const md5 = idParts[0];
     if (idParts[1] === null) throw new TypeError('Missing sound file extension');

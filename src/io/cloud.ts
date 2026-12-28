@@ -3,7 +3,7 @@ type Runtime = Pick<Target.Runtime, 'canAddCloudVariable'>;
 type Update = {name: string; value: string | number};
 interface Provider {
     createVariable (name: string, value: Variable['value']): void;
-    updateVariable (name: string, value: Update['value']): void;
+    updateVariable (name: string, value: Variable['value']): void;
     renameVariable (from: string, to: string): void;
     deleteVariable (name: string): void;
     requestCloseConnection (): void;
@@ -119,7 +119,7 @@ class Cloud {
      * @param {string} name The name of the variable to update
      * @param {string | number} value The value to update the variable with
      */
-    requestUpdateVariable (name: string, value: Update['value']) {
+    requestUpdateVariable (name: string, value: Variable['value']) {
         if (this.provider) {
             this.provider.updateVariable(name, value);
         }

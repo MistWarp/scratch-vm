@@ -1,6 +1,6 @@
 {
   "name": "scratch-vm",
-  "version": "2.3.60",
+  "version": "2.3.61",
   "description": "Virtual Machine for Scratch 3.0",
   "author": "Massachusetts Institute of Technology",
   "license": "MPL-2.0",
@@ -10,6 +10,7 @@
     "url": "https://github.com/scratchfoundation/scratch-vm.git"
   },
   "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
   "browser": "./dist/src/index.js",
   "files": ["dist/src", "scripts/install.cjs", "scripts/emit-vm.mjs", "tsconfig.json", "src"],
   "exports": {

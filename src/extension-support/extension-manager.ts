@@ -29,6 +29,9 @@ type Info = Omit<ExtensionMetadata, 'menus' | 'blocks' | 'name'> & {
     targetTypes?: string[];
     customFieldTypes?: Record<string, object> | null;
 };
+type Prepared = Parameters<import('../engine/runtime')['_fillExtensionCategory']>[1];
+const isPrepared = (info: Info): info is Info & Prepared =>
+    Array.isArray(info.blocks) && info.menus != null;
 type Category = {id: string; name?: string | object};
 type Instance = {getInfo (): unknown; dispose? (): void};
 type Holder = {serviceName?: string | null; instance?: object | null};
@@ -62,13 +65,13 @@ type Runtime = ConstructorParameters<typeof import('../extensions/rotur').RoturA
     _extensionCompilerOpcodes: Map<string, Set<string>>;
     _blockInfo: Category[];
     extensionButtons: Map<string, () => void>;
-    _primitives: Record<string, Func>;
-    _hats: Record<string, object>;
-    _flowing: Record<string, object>;
+    _primitives: import('../engine/runtime')['_primitives'];
+    _hats: import('../engine/runtime')['_hats'];
+    _flowing: import('../engine/runtime')['_flowing'];
     _fillExtensionCategoryHeader (category: Category, info: Info): void;
-    _fillExtensionCategory (category: Category, info: Info): void;
+    _fillExtensionCategory (category: Category, info: Prepared): void;
     _purgeExtensionPrimitives (id: string): void;
-    _refreshExtensionPrimitives (info: Info, reload: boolean): void;
+    _refreshExtensionPrimitives (info: Prepared, reload: boolean): void;
     _convertMenuItems (items: unknown): unknown;
     getEditingTarget (): Target | null;
     getTargetForStage (): Target | undefined;
@@ -84,7 +87,7 @@ type Runtime = ConstructorParameters<typeof import('../extensions/rotur').RoturA
 };
 const inheritsRuntime = (value: unknown, runtime: Runtime): value is Runtime =>
     isRecord(value) && Reflect.getPrototypeOf(value) === runtime;
-type VM = Parameters<Runner['load']>[1] & {runtime: Runtime; _projectLoadGeneration: number;
+type VM = Parameters<Runner['load']>[1] & {runtime: Runtime; _projectLoadGeneration?: number;
     editingCommands?: {handler: unknown}};
 type Builtin = new (runtime: Runtime) => Instance;
 type Callable = (...args: unknown[]) => unknown;
@@ -945,7 +948,7 @@ class ExtensionManager {
      * @returns {ExtensionInfo} - a new extension info object with cleaned-up values
      * @private
      */
-    _prepareExtensionInfo (serviceName: string, extensionInfo: Info, stagingHolder?: Holder) {
+    _prepareExtensionInfo (serviceName: string, extensionInfo: Info, stagingHolder?: Holder): Info & Prepared {
         extensionInfo = Object.assign({}, extensionInfo);
         if (!/^[a-z0-9]+$/i.test(extensionInfo.id)) {
             throw new Error('Invalid extension id');
@@ -976,6 +979,7 @@ class ExtensionManager {
         }, []);
         extensionInfo.menus = extensionInfo.menus || {};
         extensionInfo.menus = this._prepareMenuInfo(serviceName, extensionInfo.menus, holder, extensionInfo.id);
+        if (!isPrepared(extensionInfo)) throw new TypeError('Missing prepared extension metadata');
         return extensionInfo;
     }
 
@@ -1273,7 +1277,7 @@ class ExtensionManager {
         this._unloadedExtensionDetails.clear();
     }
 
-    resetProjectExtensions (extensionIDs: string[] = []) {
+    resetProjectExtensions (extensionIDs: string[] | Set<string> = []) {
         this.clearUnloadedExtensions();
         this._urlModes.clear();
         this.runtime._userSuppliedExtensionIds.clear();
@@ -1287,7 +1291,7 @@ class ExtensionManager {
         this.runtime.emit(RuntimeEvents.PROJECT_CODE_ALLOWED, allowed);
     }
 
-    async unloadUnwelcomeExtensions (extensionIDs: string[], options: Parameters<SecurityManager['canKeepExtension']>[1], ensureActive = () => {}) {
+    async unloadUnwelcomeExtensions (extensionIDs: string[] | Set<string>, options: Parameters<SecurityManager['canKeepExtension']>[1], ensureActive = () => {}) {
         const loadedURLs = this.getExtensionURLs();
         const unwelcomeURLs = new Set<string>();
         for (const id of extensionIDs) {

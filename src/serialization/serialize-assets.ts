@@ -12,7 +12,7 @@ interface AssetTarget<Data> {
 }
 interface AssetRuntime<Data> {
     targets: AssetTarget<Data>[];
-    getTargetById (id: string): AssetTarget<Data>;
+    getTargetById (id: string): AssetTarget<Data> | undefined;
 }
 
 /**
@@ -31,6 +31,7 @@ const serializeAssets = function <Data> (runtime: AssetRuntime<Data>, assetType:
     const assetDescs: {fileName: string; fileContent: Data}[] = [];
     for (let i = 0; i < targets.length; i++) {
         const currTarget = targets[i];
+        if (!currTarget) throw new TypeError('Missing asset target');
         const currAssets = currTarget.sprite[assetType];
         for (let j = 0; j < currAssets.length; j++) {
             const currAsset = currAssets[j];

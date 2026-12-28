@@ -88,8 +88,8 @@ type Category = InputOf<'getBlocksJSON', 0>[number];
 type Header = Fill[1];
 type Extension = Fill[2];
 type Descriptor = NonNullable<InstanceType<typeof IR.IntermediateInput>['inputs']['compiler']>;
-type CompilerBlock = {opcode?: string; blockType: string; returnType?: string; type?: string;
-    compFunc?: string | NonNullable<Descriptor['compFunc']>};
+type CompilerBlock = {opcode?: string; blockType?: string; returnType?: string; type?: string;
+    compFunc?: unknown};
 type CompilerInfo = {id?: string; blocks?: (CompilerBlock | string)[] | null};
 type ThreadOptions = {stackClick?: boolean; updateMonitor?: boolean; target?: Target | null};
 type RuntimeOptions = {maxClones: number; miscLimits: boolean; fencing: boolean; caseSensitiveLists: boolean};
@@ -119,6 +119,8 @@ type Peripheral = {
 type SocketFactory = (type: string) => ScratchLinkWebSocket;
 type Renderer = NonNullable<Target.Runtime['renderer']> & NonNullable<ConstructorParameters<typeof Video>[0]['renderer']> &
     ConstructorParameters<typeof scratch3_looks>[0]['renderer'] & {
+        updateBitmapSkin (id: number, bitmap: HTMLCanvasElement, resolution: number, center: [number, number]): void;
+        updateSVGSkin (id: number, svg: string, center: [number, number]): void;
         pick (x: number, y: number): number;
         draw (): void;
         setStageSize (left: number, right: number, bottom: number, top: number): void;
@@ -139,6 +141,9 @@ type StorageServices = NonNullable<Parameters<typeof SB3.serialize>[0]['storage'
         };
     };
 type Storage = Omit<StorageServices, 'createAsset'> & {
+    AssetType: {Project: {name: string}};
+    DataFormat: {JPG: string};
+    load (kind: {name: string}, id: string): Promise<{data: Uint8Array} | null>;
     createAsset (kind: {name: string} | null, format: string, data: Uint8Array, id: string | null,
         generate: boolean): NonNullable<Sprite.Costume['asset']> & AssetManager['assets'][number]['asset'];
 };
@@ -282,6 +287,7 @@ let stepThreadsProfilerId = -1;
 const RAW_SOURCE_EXTENSION_IDS = new Set(['patching', 'mistsutils']);
 
 class Runtime extends EventEmitter {
+    vm?: import('../virtual-machine');
     declare static readonly SCRIPT_GLOW_ON: typeof RuntimeEvents.SCRIPT_GLOW_ON;
     declare static readonly SCRIPT_GLOW_OFF: typeof RuntimeEvents.SCRIPT_GLOW_OFF;
     declare static readonly BLOCK_GLOW_ON: typeof RuntimeEvents.BLOCK_GLOW_ON;
@@ -440,7 +446,7 @@ class Runtime extends EventEmitter {
     storage?: Storage;
     audioEngine?: AudioEngine;
     v2BitmapAdapter?: BitmapAdapter;
-    [key: `ext_${string}`]: unknown;
+    [key: `ext_${string}`]: object | undefined;
 
     constructor () {
         super();
@@ -961,14 +967,17 @@ class Runtime extends EventEmitter {
         }
     }
 
-    compilerRegisterExtension (name: string, extensionObject: object & {getInfo? (): CompilerInfo}, extensionInfo?: CompilerInfo) {
+    compilerRegisterExtension (name: string, extensionObject: object & {getInfo? (): CompilerInfo}): void;
+    compilerRegisterExtension (name: string, extensionObject: object, extensionInfo: CompilerInfo): void;
+    compilerRegisterExtension (name: string, ...[extensionObject, extensionInfo]:
+        [object & {getInfo? (): CompilerInfo}, undefined?] | [object, CompilerInfo]) {
         this[`ext_${name}`] = extensionObject;
 
         // Core block packages register before the compiler-extension map exists.
         if (!extensionObject || !this.compilerExtensions) return;
 
         let info = extensionInfo;
-        if (!info && typeof extensionObject.getInfo === 'function') {
+        if (!extensionInfo && typeof extensionObject.getInfo === 'function') {
             try {
                 info = extensionObject.getInfo();
             } catch (e) {

@@ -485,7 +485,7 @@ class Target<R extends Target.Runtime = Target.Runtime> extends EventEmitter {
      * @param {boolean} collapsed Whether the frame is collapsed.
      * @param {Array.<string>} blocks Ids of the blocks the frame swallowed when collapsed.
      */
-    createFrame (id: string, title: string, x: number, y: number, width: number, height: number,
+    createFrame (id: string | null, title: string, x: number, y: number, width: number, height: number,
         collapsed: boolean, blocks: string[]) {
         const frame = new Frame(id, title, x, y, width, height, collapsed, blocks);
         if (!Object.prototype.hasOwnProperty.call(this.frames, frame.id)) {

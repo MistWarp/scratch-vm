@@ -43,6 +43,7 @@ declare namespace Sprite {
         decodeSoundPlayer (sound: Sound & {data: Uint8Array}): Promise<SoundPlayer>;
     }
     interface Bank {
+        getSoundPlayer (id: string): SoundPlayer;
         addSoundPlayer (player: SoundPlayer): void;
         soundPlayers: Record<string, {dispose (): void}>;
         playerTargets: Map<string, RenderedTarget>;
@@ -51,7 +52,7 @@ declare namespace Sprite {
         setEffects (target: RenderedTarget): void;
         stop (target: RenderedTarget, id: string | undefined): void;
         stopAllSounds (target?: RenderedTarget): void;
-        removeSoundPlayer? (id: string): void;
+        removeSoundPlayer? (id: string | undefined): void;
         dispose (): void;
     }
     type Block = Blocks.Data;

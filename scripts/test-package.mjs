@@ -27,6 +27,14 @@ try {
         if (!key.includes('*')) require.resolve('scratch-vm' + key.slice(1));
     }
     fs.writeFileSync(path.join(cwd, 'check.ts'), [
+        "import VirtualMachine = require('scratch-vm');",
+        "const machine = new VirtualMachine();",
+        "const projectBlob: Promise<Blob> = machine.saveProjectSb3();",
+        "const spriteBytes: Promise<ArrayBuffer> = machine.exportSprite('sprite', 'arraybuffer');",
+        "const projectBytes: Promise<Uint8Array> = machine.saveProjectSb3('uint8array');",
+        "const json: string = machine.toJSON();",
+        "machine.postIOData('keyboard', {key: 'Enter', isDown: true});",
+        "machine.exports.compiler.register('sample', {answer: {type: 'number', compile: () => '42'}});",
         "import {scopesUsedByProject, scopeByOpcode} from 'scratch-vm/rotur';",
         "import {RoturAccount, RoturFiles} from 'scratch-vm/rotur-extension';",
         "const account = new RoturAccount({targets: []});",

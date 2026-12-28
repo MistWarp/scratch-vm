@@ -8,11 +8,13 @@ const {loadCostumeFromAsset} = costumes;
 const {getHost, getState, parseJSON, stringify, requestId, record, players, array, isItem} = core;
 type Input = BlockUtility.Input;
 type Named = {id: string; name?: string};
+const named = (entry: unknown): entry is Named =>
+    record(entry) && typeof entry.id === 'string' && (entry.name === undefined || typeof entry.name === 'string');
 type MediaRuntime = Parameters<typeof costumes.loadCostumeFromAsset>[1];
 type Runtime = Parameters<typeof core.getHost>[0] & MediaRuntime & {
     storage?: {DataFormat: {JPG: string}} | null;
-    getProducts? (): Named[];
-    getItems? (): Named[];
+    getProducts? (): unknown[];
+    getItems? (): unknown[];
     ownsProduct? (product: string, user: string): boolean;
 };
 type Util = {target: RenderedTarget};
@@ -626,7 +628,7 @@ class MistWarpMarketplace {
     }
 
     getProductSelectMenu () {
-        const products = this.runtime.getProducts ? this.runtime.getProducts() : [];
+        const products = this.runtime.getProducts ? this.runtime.getProducts().filter(named) : [];
         if (!products || products.length === 0) {
             return [{text: 'none defined', value: ''}];
         }
@@ -637,7 +639,7 @@ class MistWarpMarketplace {
     }
 
     getProductsFilterMenu () {
-        const products = this.runtime.getProducts ? this.runtime.getProducts() : [];
+        const products = this.runtime.getProducts ? this.runtime.getProducts().filter(named) : [];
         const items = [{text: 'any product', value: 'any'}];
         for (const p of products) {
             if (p && p.id) {
@@ -798,7 +800,7 @@ class MistWarpInventory {
     }
 
     getItemSelectMenu () {
-        const items = this.runtime.getItems ? this.runtime.getItems() : [];
+        const items = this.runtime.getItems ? this.runtime.getItems().filter(named) : [];
         if (!items || items.length === 0) {
             return [{text: 'none defined', value: ''}];
         }

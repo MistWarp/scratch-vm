@@ -10,7 +10,9 @@ const isByteArray = (value: unknown): value is number[] =>
  * @param {string} fileName Asset name for diagnostics
  * @returns {*} Supported ZIP contents
  */
-const normalizeAssetData = (data: unknown, fileName: string): Uint8Array | Blob | string | unknown[] => {
+function normalizeAssetData (data: Uint8Array, fileName: string): Uint8Array;
+function normalizeAssetData (data: unknown, fileName: string): Uint8Array | Blob | string | unknown[];
+function normalizeAssetData (data: unknown, fileName: string): Uint8Array | Blob | string | unknown[] {
     if (data instanceof Uint8Array) return data;
     if (ArrayBuffer.isView(data)) {
         return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
@@ -28,6 +30,6 @@ const normalizeAssetData = (data: unknown, fileName: string): Uint8Array | Blob 
     }
     // Never silently omit an asset from a saved project.
     throw new TypeError(`Cannot save asset '${fileName}': unsupported asset data ${type}`);
-};
+}
 
 export = normalizeAssetData;

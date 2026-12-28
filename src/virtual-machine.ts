@@ -1,41 +1,182 @@
-let _TextEncoder;
+interface Events {
+    on <Args extends unknown[]>(event: string, listener: (...args: Args) => void): this;
+    off <Args extends unknown[]>(event: string, listener: (...args: Args) => void): this;
+    emit (event: string, ...args: unknown[]): boolean;
+    once <Args extends unknown[]>(event: string, listener: (...args: Args) => void): this;
+    removeListener <Args extends unknown[]>(event: string, listener: (...args: Args) => void): this;
+    removeAllListeners (event?: string): this;
+    listenerCount (event: string): number;
+}
+declare function require (name: 'events'): new () => Events;
+
+import type Blocks = require('./engine/blocks');
+import type SB2 = require('./serialization/sb2');
+import type SB3 = require('./serialization/sb3');
+import type validateProject = require('./serialization/validate-project');
+
+type Dict<T> = Record<string, T>;
+type Input = Parameters<typeof validateProject>[0] | object;
+type LoadOptions = {editSessionActive? (): boolean};
+type SaveOptions = Parameters<typeof SB3.serialize>[2];
+type Active = () => boolean;
+type Interceptor = (input: Input, options: LoadOptions,
+    next: (input?: Input, options?: LoadOptions) => Promise<void>) => void | Promise<void>;
+type Handler = {
+    serialize?: ((previous: unknown, meta: Dict<unknown>) => unknown) | null;
+    deserialize?: ((value: unknown, meta: Dict<unknown>) => void) | null;
+};
+type Project2 = Parameters<typeof SB2.deserialize>[0];
+type Project3 = Exclude<Parameters<typeof SB3.deserialize>[0], string>;
+type Project = ({projectVersion: 2} & Project2 | {projectVersion: 3} & Project3) & {meta?: Dict<unknown>};
+type Zip = Parameters<typeof SB3.deserialize>[2];
+type Validated = [Project, Zip];
+type Extensions = {extensionIDs: Set<string>; extensionURLs?: Map<string, string>};
+type Descriptor = Extract<Runtime['compilerExtensions'] extends Map<string, infer T> ? T : never,
+    {compile: (...args: never[]) => string}>;
+type ZipFile = Parameters<typeof reuseCompressedAsset>[0] & {
+    date: Date;
+    name: string;
+    options: {compression: string; compressionOptions?: {level: number}};
+};
+type Output = {blob: Blob; arraybuffer: ArrayBuffer; uint8array: Uint8Array; nodebuffer: Uint8Array;
+    base64: string; string: string; binarystring: string; array: number[]};
+type ZipOptions<K> = {type: K; mimeType?: string; compression?: string; compressionOptions?: {level: number}};
+interface Stream<T> {
+    on (event: 'data', callback: (data: T, metadata: {percent: number; currentFile: string | null}) => void): this;
+    on (event: 'error', callback: (error: unknown) => void): this;
+    on (event: 'end', callback: () => void): this;
+    pause (): this;
+    resume (): this;
+    accumulate (): Promise<T>;
+}
+interface Archive {
+    files: Dict<ZipFile>;
+    file (name: string, data: string | Uint8Array): this;
+    generateAsync<K extends keyof Output> (options: ZipOptions<K>): Promise<Output[K]>;
+    generateInternalStream<K extends keyof Output> (options: ZipOptions<K>): Stream<Output[K]>;
+}
+type Bitmap = ImageData & {sourceWidth?: number; sourceHeight?: number};
+type FileDesc = {fileName: string; fileContent: Uint8Array};
+type BlockEvent = Parameters<Blocks['blocklyListen']>[0];
+type Usage = {targetId: string; name: string; isStage: boolean; blocks: number; hatScripts: number; monitors: number};
+type Device = Exclude<keyof Runtime['ioDevices'], 'clock'>;
+type MessageTable = Dict<string | {message: string}>;
+type SpriteInfo = Parameters<RenderedTarget['postSpriteInfo']>[0];
+type DeviceInput = {[K in Device]: [device: K, data: Parameters<Runtime['ioDevices'][K]['postData']>[0]]}[Device];
+declare var global: {document: {createElement (tag: string): object}};
+declare function require (name: 'text-encoding'): {TextEncoder: typeof TextEncoder};
+declare function require (name: 'canvas-toBlob'): unknown;
+declare function require (name: 'buffer'): {Buffer: {from (value: ArrayBuffer | string): Uint8Array}};
+declare function require (name: '@turbowarp/jszip'): new () => Archive;
+declare function require (name: 'scratch-sb1-converter'): {
+    SB1File: new (input: Input) => {json: Project2 & {projectVersion: 2}; zip: Zip};
+    ValidationError: new (...args: never[]) => Error;
+};
+declare function require (name: 'format-message'): {
+    setup (options?: {locale?: string; translations?: Dict<MessageTable>; missingTranslation?: string}): {locale: string};
+};
+const required = <T>(value: T | null | undefined): T => {
+    if (value == null) throw new TypeError('Missing VM state');
+    return value;
+};
+const isRecord = (value: unknown): value is Dict<unknown> => value !== null && typeof value === 'object';
+const dictionary = <T> (): Dict<T> => {
+    const result: Dict<T> = {};
+    Reflect.setPrototypeOf(result, null);
+    return result;
+};
+declare function require (name: './compiler/enums.js'): typeof import('./compiler/enums.js');
+declare function require (name: './compiler/intermediate.js'): typeof import('./compiler/intermediate.js');
+declare function require (name: './compiler/irgen.js'): typeof import('./compiler/irgen.js');
+declare function require (name: './compiler/jsgen.js'): typeof import('./compiler/jsgen.js');
+declare function require (name: './compiler/old-compiler-compatibility.js'): typeof import('./compiler/old-compiler-compatibility.js');
+declare function require (name: './engine/execute.js'): typeof import('./engine/execute.js');
+declare function require (name: './engine/thread.js'): typeof import('./engine/thread.js');
+declare function require (name: './extension-support/mw-penguinmod-extensions'): typeof import('./extension-support/mw-penguinmod-extensions');
+declare function require (name: './extension-support/tw-default-extension-urls'): typeof import('./extension-support/tw-default-extension-urls');
+declare function require (name: './serialization/sb2'): typeof import('./serialization/sb2');
+declare function require (name: './serialization/sb3'): typeof import('./serialization/sb3');
+declare function require (name: './serialization/validate-project'): typeof import('./serialization/validate-project');
+
+let _TextEncoder: typeof TextEncoder;
 if (typeof TextEncoder === 'undefined') {
     _TextEncoder = require('text-encoding').TextEncoder;
 } else {
     _TextEncoder = TextEncoder;
 }
 const EventEmitter = require('events');
-const EditingCommands = require('./editing/commands');
+import EditingCommands = require('./editing/commands');
 const JSZip = require('@turbowarp/jszip');
-const normalizeAssetData = require('./util/normalize-asset-data');
-const isUncompressedWav = require('./util/is-uncompressed-wav');
-const reuseCompressedAsset = require('./serialization/compressed-asset-cache');
+import normalizeAssetData = require('./util/normalize-asset-data');
+import isUncompressedWav = require('./util/is-uncompressed-wav');
+import reuseCompressedAsset = require('./serialization/compressed-asset-cache');
 
 const Buffer = require('buffer').Buffer;
-const centralDispatch = require('./dispatch/central-dispatch');
-const ExtensionManager = require('./extension-support/extension-manager');
-const log = require('./util/log');
-const MathUtil = require('./util/math-util');
-const Runtime = require('./engine/runtime');
-const VirtualMachineEvents = require('./virtual-machine-events');
-const RenderedTarget = require('./sprites/rendered-target');
-const Sprite = require('./sprites/sprite');
-const StringUtil = require('./util/string-util');
+import centralDispatch = require('./dispatch/central-dispatch');
+import ExtensionManager = require('./extension-support/extension-manager');
+import log = require('./util/log');
+import MathUtil = require('./util/math-util');
+import Runtime = require('./engine/runtime');
+import VirtualMachineEvents = require('./virtual-machine-events');
+import RenderedTarget = require('./sprites/rendered-target');
+import Sprite = require('./sprites/sprite');
+import StringUtil = require('./util/string-util');
 const formatMessage = require('format-message');
 
-const Variable = require('./engine/variable');
-const newBlockIds = require('./util/new-block-ids');
-const {ReturnType, isCompilerType} = require('./compiler/enums.js');
+import Variable = require('./engine/variable');
+import newBlockIds = require('./util/new-block-ids');
+import compilerEnums = require('./compiler/enums.js');
+const {ReturnType, isCompilerType} = compilerEnums;
 
-const {loadCostume} = require('./import/load-costume.js');
-const {loadSound} = require('./import/load-sound.js');
-const {serializeSounds, serializeCostumes} = require('./serialization/serialize-assets');
+import costumeLoader = require('./import/load-costume.js');
+const {loadCostume} = costumeLoader;
+import soundLoader = require('./import/load-sound.js');
+const {loadSound} = soundLoader;
+import assetSerializer = require('./serialization/serialize-assets');
+const {serializeSounds, serializeCostumes} = assetSerializer;
 require('canvas-toBlob');
-const {exportCostume} = require('./serialization/tw-costume-import-export');
-const Base64Util = require('./util/base64-util');
-const Sampler = require('./engine/tw-sampler.js');
-const fractchContext = require('./serialization/fractch-context');
-const {replaceTargetScripts} = require('./engine/replace-target-scripts');
+import costumeExport = require('./serialization/tw-costume-import-export');
+const {exportCostume} = costumeExport;
+import Base64Util = require('./util/base64-util');
+import Sampler = require('./engine/tw-sampler.js');
+import fractchContext = require('./serialization/fractch-context');
+import scriptEdits = require('./engine/replace-target-scripts');
+const {replaceTargetScripts} = scriptEdits;
+
+type Legacy = typeof import('./compiler/old-compiler-compatibility');
+interface VMExports {
+    Sprite: typeof Sprite;
+    RenderedTarget: typeof RenderedTarget;
+    JSZip: typeof JSZip;
+    Variable: typeof Variable;
+    Sampler: typeof Sampler;
+    compiler: Readonly<{
+        types: typeof ReturnType;
+        register (extensionId: string, blocks: Dict<Descriptor>): void;
+    }>;
+    these_broke_before_and_will_break_again (): {
+        JSGenerator: typeof import('./compiler/jsgen.js');
+        IRGenerator: typeof import('./compiler/irgen.js').IRGenerator;
+        ScriptTreeGenerator: typeof import('./compiler/irgen.js').ScriptTreeGenerator;
+        IntermediateStackBlock: typeof import('./compiler/intermediate.js').IntermediateStackBlock;
+        IntermediateInput: typeof import('./compiler/intermediate.js').IntermediateInput;
+        IntermediateStack: typeof import('./compiler/intermediate.js').IntermediateStack;
+        IntermediateScript: typeof import('./compiler/intermediate.js').IntermediateScript;
+        IntermediateRepresentation: typeof import('./compiler/intermediate.js').IntermediateRepresentation;
+        StackOpcode: typeof import('./compiler/enums.js').StackOpcode;
+        InputOpcode: typeof import('./compiler/enums.js').InputOpcode;
+        InputType: typeof import('./compiler/enums.js').InputType;
+        Thread: typeof import('./engine/thread.js');
+        execute: typeof import('./engine/execute.js');
+    };
+    i_will_not_ask_for_help_when_these_break (): {
+        IRGenerator: Legacy['IRGeneratorStub'];
+        ScriptTreeGenerator: Legacy['ScriptTreeGeneratorStub'];
+        JSGenerator: Legacy['JSGeneratorStub'];
+        Thread: typeof import('./engine/thread');
+        execute: typeof import('./engine/execute');
+    };
+}
 
 const RESERVED_NAMES = ['_mouse_', '_stage_', '_edge_', '_myself_', '_random_'];
 
@@ -59,7 +200,7 @@ formatMessage.setup({
     missingTranslation: 'ignore'
 });
 
-const safePerformanceMark = name => {
+const safePerformanceMark = (name: string) => {
     if (typeof performance === 'undefined' || typeof performance.mark !== 'function') return;
     try {
         performance.mark(name);
@@ -68,7 +209,7 @@ const safePerformanceMark = name => {
     }
 };
 
-const safePerformanceMeasure = (name, startMark, endMark) => {
+const safePerformanceMeasure = (name: string, startMark: string, endMark: string) => {
     if (typeof performance === 'undefined' || typeof performance.measure !== 'function') return;
     try {
         performance.measure(name, startMark, endMark);
@@ -78,13 +219,13 @@ const safePerformanceMeasure = (name, startMark, endMark) => {
     }
 };
 
-const createRuntimeService = runtime => {
-    const service = {};
-    service._refreshExtensionPrimitives = runtime._refreshExtensionPrimitives.bind(runtime);
-    service._registerExtensionPrimitives = runtime._registerExtensionPrimitives.bind(runtime);
-    service._unregisterExtensionPrimitives = runtime._unregisterExtensionPrimitives.bind(runtime);
-    service._setExtensionOrder = runtime._setExtensionOrder.bind(runtime);
-    return service;
+const createRuntimeService = (runtime: Runtime) => {
+    return {
+        _refreshExtensionPrimitives: runtime._refreshExtensionPrimitives.bind(runtime),
+        _registerExtensionPrimitives: runtime._registerExtensionPrimitives.bind(runtime),
+        _unregisterExtensionPrimitives: runtime._unregisterExtensionPrimitives.bind(runtime),
+        _setExtensionOrder: runtime._setExtensionOrder.bind(runtime)
+    };
 };
 
 /**
@@ -92,6 +233,22 @@ const createRuntimeService = runtime => {
  * @constructor
  */
 class VirtualMachine extends EventEmitter {
+    runtime: Runtime;
+    editingTarget: RenderedTarget | null;
+    _dragTarget: RenderedTarget | null;
+    _broadcastCleanupNeeded: boolean;
+    _loadProjectInterceptors: Interceptor[];
+    _projectMetadata: Map<string, Handler>;
+    _projectLoadGeneration?: number;
+    _editCommandActive?: Active;
+    _editCommandContext?: boolean;
+    _mwInstallingWholeProject?: boolean | null;
+    _mwInstallToken?: object | null;
+    extensionManager: ExtensionManager;
+    securityManager: ExtensionManager['securityManager'];
+    editingCommands: EditingCommands;
+    exports: VMExports;
+
     constructor () {
         super();
 
@@ -103,7 +260,7 @@ class VirtualMachine extends EventEmitter {
         // Allow the runtime (and compiled jsexecute helper functions) to resolve back to the VM.
         // This is used for runtimeOptions access inside compiled code.
         this.runtime.vm = this;
-        centralDispatch.setService('runtime', createRuntimeService(this.runtime)).catch(e => {
+        centralDispatch.setService('runtime', createRuntimeService(this.runtime)).catch((e: unknown) => {
             log.error(`Failed to register runtime service: ${JSON.stringify(e)}`);
         });
 
@@ -149,7 +306,7 @@ class VirtualMachine extends EventEmitter {
         this.runtime.on(Runtime.VISUAL_REPORT, visualReport => {
             this.emit(Runtime.VISUAL_REPORT, visualReport);
         });
-        this.runtime.on(Runtime.TARGETS_UPDATE, emitProjectChanged => {
+        this.runtime.on(Runtime.TARGETS_UPDATE, (emitProjectChanged: boolean) => {
             this.emitTargetsUpdate(emitProjectChanged);
         });
         this.runtime.on(Runtime.MONITORS_UPDATE, monitorList => {
@@ -251,7 +408,7 @@ class VirtualMachine extends EventEmitter {
         });
 
         this._loadProjectInterceptors = [];
-        this._projectMetadata = new Map();
+        this._projectMetadata = new Map<string, Handler>();
 
         this.extensionManager = new ExtensionManager(this);
         this.securityManager = this.extensionManager.securityManager;
@@ -275,7 +432,7 @@ class VirtualMachine extends EventEmitter {
 
             compiler: Object.freeze({
                 types: ReturnType,
-                register: (extensionId, blocks) => {
+                register: (extensionId: string, blocks: Dict<Descriptor>) => {
                     if (typeof extensionId !== 'string' || !extensionId || !blocks || typeof blocks !== 'object') {
                         throw new TypeError('compiler.register expects an extension ID and block descriptor object');
                     }
@@ -364,7 +521,7 @@ class VirtualMachine extends EventEmitter {
      * When true, loops don't yield to redraw.
      * @param {boolean} turboModeOn Whether turbo mode should be set.
      */
-    setTurboMode (turboModeOn) {
+    setTurboMode (turboModeOn: Parameters<Runtime['setTurboMode']>[0]) {
         this.runtime.setTurboMode(turboModeOn);
     }
 
@@ -373,35 +530,35 @@ class VirtualMachine extends EventEmitter {
      * When true, ticks go at 2.0 speed (30 TPS).
      * @param {boolean} compatibilityModeOn Whether compatibility mode is set.
      */
-    setCompatibilityMode (compatibilityModeOn) {
+    setCompatibilityMode (compatibilityModeOn: Parameters<Runtime['setCompatibilityMode']>[0]) {
         this.runtime.setCompatibilityMode(!!compatibilityModeOn);
     }
 
-    setFramerate (framerate) {
+    setFramerate (framerate: Parameters<Runtime['setFramerate']>[0]) {
         this.runtime.setFramerate(framerate);
     }
 
-    setInterpolation (interpolationEnabled) {
+    setInterpolation (interpolationEnabled: Parameters<Runtime['setInterpolation']>[0]) {
         this.runtime.setInterpolation(interpolationEnabled);
     }
 
-    setExtendableOperators (extendableOperators) {
+    setExtendableOperators (extendableOperators: Parameters<Runtime['setExtendableOperators']>[0]) {
         this.runtime.setExtendableOperators(extendableOperators);
     }
 
-    setRuntimeOptions (runtimeOptions) {
+    setRuntimeOptions (runtimeOptions: Parameters<Runtime['setRuntimeOptions']>[0]) {
         this.runtime.setRuntimeOptions(runtimeOptions);
     }
 
-    setCompilerOptions (compilerOptions) {
+    setCompilerOptions (compilerOptions: Parameters<Runtime['setCompilerOptions']>[0]) {
         this.runtime.setCompilerOptions(compilerOptions);
     }
 
-    setStageSize (width, height) {
+    setStageSize (width: Parameters<Runtime['setStageSize']>[0], height: Parameters<Runtime['setStageSize']>[1]) {
         this.runtime.setStageSize(width, height);
     }
 
-    setPaused (paused) {
+    setPaused (paused: Parameters<Runtime['setPaused']>[0]) {
         this.runtime.setPaused(paused);
     }
 
@@ -409,11 +566,11 @@ class VirtualMachine extends EventEmitter {
         return this.runtime.isPaused();
     }
 
-    setProjectName (name) {
+    setProjectName (name: Parameters<Runtime['setProjectName']>[0]) {
         this.runtime.setProjectName(name);
     }
 
-    setInEditor (inEditor) {
+    setInEditor (inEditor: Parameters<Runtime['setInEditor']>[0]) {
         this.runtime.setInEditor(inEditor);
     }
 
@@ -421,17 +578,17 @@ class VirtualMachine extends EventEmitter {
         this.runtime.convertToPackagedRuntime();
     }
 
-    addAddonBlock (options) {
+    addAddonBlock (options: Parameters<Runtime['addAddonBlock']>[0]) {
         this.runtime.addAddonBlock(options);
     }
 
-    getAddonBlock (procedureCode) {
+    getAddonBlock (procedureCode: Parameters<Runtime['getAddonBlock']>[0]) {
         return this.runtime.getAddonBlock(procedureCode);
     }
 
-    storeProjectOptions (extraOptions = null) {
+    storeProjectOptions (extraOptions: Parameters<Runtime['storeProjectOptions']>[0] = null) {
         this.runtime.storeProjectOptions(extraOptions);
-        if (this.editingTarget.isStage) {
+        if (required(this.editingTarget).isStage) {
             this.emitWorkspaceUpdate();
         }
     }
@@ -440,7 +597,7 @@ class VirtualMachine extends EventEmitter {
         return this.runtime.getProducts();
     }
 
-    setProducts (products) {
+    setProducts (products: Parameters<Runtime['setProducts']>[0]) {
         this.runtime.setProducts(products);
         if (this.editingTarget) {
             this.emitWorkspaceUpdate();
@@ -451,7 +608,7 @@ class VirtualMachine extends EventEmitter {
         return this.runtime.getItems();
     }
 
-    setItems (items) {
+    setItems (items: Parameters<Runtime['setItems']>[0]) {
         this.runtime.setItems(items);
         if (this.editingTarget) {
             this.emitWorkspaceUpdate();
@@ -462,22 +619,22 @@ class VirtualMachine extends EventEmitter {
         return this.runtime.getTestEntitlements();
     }
 
-    setTestEntitlements (entitlements) {
+    setTestEntitlements (entitlements: Parameters<Runtime['setTestEntitlements']>[0]) {
         this.runtime.setTestEntitlements(entitlements);
         if (this.editingTarget) {
             this.emitWorkspaceUpdate();
         }
     }
 
-    grantProduct (productId, username) {
+    grantProduct (productId: Parameters<Runtime['grantProduct']>[0], username: Parameters<Runtime['grantProduct']>[1]) {
         return this.runtime.grantProduct(productId, username);
     }
 
-    revokeProduct (productId, username) {
+    revokeProduct (productId: Parameters<Runtime['revokeProduct']>[0], username: Parameters<Runtime['revokeProduct']>[1]) {
         return this.runtime.revokeProduct(productId, username);
     }
 
-    ownsProduct (productId, username) {
+    ownsProduct (productId: Parameters<Runtime['ownsProduct']>[0], username: Parameters<Runtime['ownsProduct']>[1]) {
         return this.runtime.ownsProduct(productId, username);
     }
 
@@ -491,7 +648,7 @@ class VirtualMachine extends EventEmitter {
         return 'disabled debug mode';
     }
 
-    handleExtensionButtonPress (buttonData) {
+    handleExtensionButtonPress (buttonData: Parameters<Runtime['handleExtensionButtonPress']>[0]) {
         this.runtime.handleExtensionButtonPress(buttonData);
     }
 
@@ -520,12 +677,12 @@ class VirtualMachine extends EventEmitter {
         // Only send back thread data for the current editingTarget.
         const threadData = this.runtime.threads.filter(thread => thread.target === instance.editingTarget);
         // Remove the target key, since it's a circular reference.
-        const filteredThreadData = JSON.stringify(threadData, (key, value) => {
+        const filteredThreadData = JSON.stringify(threadData, (key: string, value: unknown) => {
             if (key === 'target' || key === 'blockContainer') return;
             return value;
         }, 2);
         this.emit(VirtualMachineEvents.PLAYGROUND_DATA, {
-            blocks: this.editingTarget.blocks,
+            blocks: required(this.editingTarget).blocks,
             threads: filteredThreadData
         });
     }
@@ -535,17 +692,19 @@ class VirtualMachine extends EventEmitter {
      * @param {?string} device Name of virtual I/O device.
      * @param {object} data Any data object to post to the I/O device.
      */
-    postIOData (device, data) {
+    postIOData (...args: DeviceInput): void;
+    postIOData (device: Device, data: DeviceInput[1]) {
         if (this.runtime.ioDevices[device]) {
-            this.runtime.ioDevices[device].postData(data);
+            const receiver: {postData (input: DeviceInput[1]): void} = this.runtime.ioDevices[device];
+            receiver.postData(data);
         }
     }
 
-    setVideoProvider (videoProvider) {
+    setVideoProvider (videoProvider: Parameters<Runtime['ioDevices']['video']['setProvider']>[0]) {
         this.runtime.ioDevices.video.setProvider(videoProvider);
     }
 
-    setCloudProvider (cloudProvider) {
+    setCloudProvider (cloudProvider: Parameters<Runtime['ioDevices']['cloud']['setProvider']>[0]) {
         this.runtime.ioDevices.cloud.setProvider(cloudProvider);
     }
 
@@ -553,7 +712,7 @@ class VirtualMachine extends EventEmitter {
      * Tell the specified extension to scan for a peripheral.
      * @param {string} extensionId - the id of the extension.
      */
-    scanForPeripheral (extensionId) {
+    scanForPeripheral (extensionId: Parameters<Runtime['scanForPeripheral']>[0]) {
         this.runtime.scanForPeripheral(extensionId);
     }
 
@@ -562,7 +721,7 @@ class VirtualMachine extends EventEmitter {
      * @param {string} extensionId - the id of the extension.
      * @param {number} peripheralId - the id of the peripheral.
      */
-    connectPeripheral (extensionId, peripheralId) {
+    connectPeripheral (extensionId: Parameters<Runtime['connectPeripheral']>[0], peripheralId: Parameters<Runtime['connectPeripheral']>[1]) {
         this.runtime.connectPeripheral(extensionId, peripheralId);
     }
 
@@ -570,7 +729,7 @@ class VirtualMachine extends EventEmitter {
      * Disconnect from the extension's connected peripheral.
      * @param {string} extensionId - the id of the extension.
      */
-    disconnectPeripheral (extensionId) {
+    disconnectPeripheral (extensionId: Parameters<Runtime['disconnectPeripheral']>[0]) {
         this.runtime.disconnectPeripheral(extensionId);
     }
 
@@ -579,7 +738,7 @@ class VirtualMachine extends EventEmitter {
      * @param {string} extensionId - the id of the extension.
      * @return {boolean} - whether the extension has a connected peripheral.
      */
-    getPeripheralIsConnected (extensionId) {
+    getPeripheralIsConnected (extensionId: Parameters<Runtime['getPeripheralIsConnected']>[0]) {
         return this.runtime.getPeripheralIsConnected(extensionId);
     }
 
@@ -588,10 +747,10 @@ class VirtualMachine extends EventEmitter {
      * @param {string | object} input A json string, object, or ArrayBuffer representing the project to load.
      * @return {!Promise} Promise that resolves after targets are installed.
      */
-    loadProject (input, options = {}) {
+    loadProject (input: Input, options: LoadOptions = {}) {
         if (this._loadProjectInterceptors.length === 0) return this._loadProjectDirectly(input, options);
         const interceptors = this._loadProjectInterceptors.slice();
-        const run = (index, currentInput, currentOptions) => {
+        const run = (index: number, currentInput: Input, currentOptions: LoadOptions): Promise<void> => {
             if (index < 0) return this._loadProjectDirectly(currentInput, currentOptions);
             const next = (nextInput = currentInput, nextOptions = currentOptions) =>
                 run(index - 1, nextInput, nextOptions);
@@ -604,7 +763,7 @@ class VirtualMachine extends EventEmitter {
         return run(interceptors.length - 1, input, options);
     }
 
-    addLoadProjectInterceptor (interceptor) {
+    addLoadProjectInterceptor (interceptor: Interceptor) {
         if (typeof interceptor !== 'function') throw new TypeError('A load project interceptor must be a function');
         this._loadProjectInterceptors.push(interceptor);
         let removed = false;
@@ -616,7 +775,7 @@ class VirtualMachine extends EventEmitter {
         };
     }
 
-    _loadProjectDirectly (input, options = {}) {
+    _loadProjectDirectly (input: Input, options: LoadOptions = {}) {
         const generation = (this._projectLoadGeneration || 0) + 1;
         this._projectLoadGeneration = generation;
         const active = () => this._projectLoadGeneration === generation &&
@@ -634,7 +793,7 @@ class VirtualMachine extends EventEmitter {
         if ((input instanceof ArrayBuffer || ArrayBuffer.isView(input)) && input.byteLength === 0) {
             return Promise.reject(new Error('The project file is empty.'));
         }
-        const validationPromise = new Promise((resolve, reject) => {
+        const validationPromise = new Promise<Validated>((resolve, reject) => {
             const validate = require('./serialization/validate-project');
             // The second argument of false below indicates to the validator that the
             // input should be parsed/validated as an entire project (and not a single sprite)
@@ -642,17 +801,17 @@ class VirtualMachine extends EventEmitter {
                 if (error) {
                     return reject(error);
                 }
-                resolve(res);
+                resolve(required(res));
             }, (stage, loaded, total) => this.emitLoadProgress(stage, loaded, total));
         })
-            .catch(error => {
+            .catch((error: unknown) => {
                 const {SB1File, ValidationError} = require('scratch-sb1-converter');
 
                 try {
                     const sb1 = new SB1File(input);
                     const json = sb1.json;
                     json.projectVersion = 2;
-                    return Promise.resolve([json, sb1.zip]);
+                    return Promise.resolve<Validated>([json, sb1.zip]);
                 } catch (sb1Error) {
                     if (
                         sb1Error instanceof ValidationError ||
@@ -681,7 +840,7 @@ class VirtualMachine extends EventEmitter {
                 return this.runtime.handleProjectLoaded();
             })
             .then(result => result)
-            .catch(error => {
+            .catch((error: unknown) => {
                 // Intentionally rejecting here (want errors to be handled by caller)
                 if (Object.prototype.hasOwnProperty.call(error, 'validationError')) {
                     return Promise.reject(JSON.stringify(error));
@@ -694,7 +853,7 @@ class VirtualMachine extends EventEmitter {
      * Load a project from the Scratch web site, by ID.
      * @param {string} id - the ID of the project to download, as a string.
      */
-    downloadProjectId (id) {
+    downloadProjectId (id: string) {
         const storage = this.runtime.storage;
         if (!storage) {
             log.error('No storage module present; cannot load project: ', id);
@@ -716,7 +875,7 @@ class VirtualMachine extends EventEmitter {
      * @param {boolean} [options.allowOptimization=true] Whether to optimize block and comment IDs
      * @returns {JSZip} JSZip zip object representing the sb3.
      */
-    _saveProjectZip (options = {}) {
+    _saveProjectZip (options: SaveOptions = {}) {
         const projectJson = this.toJSON(null, options);
 
         // TODO want to eventually move zip creation out of here, and perhaps
@@ -770,7 +929,9 @@ class VirtualMachine extends EventEmitter {
      * @param {boolean} [options.allowOptimization=true] Whether to optimize block and comment IDs
      * @returns {Promise<unknown>} Compressed sb3 file in a type determined by the type argument.
      */
-    saveProjectSb3 (type, options) {
+    saveProjectSb3 (type?: undefined, options?: SaveOptions): Promise<Output['blob']>;
+    saveProjectSb3<K extends keyof Output> (type: K, options?: SaveOptions): Promise<Output[K]>;
+    saveProjectSb3 (type?: keyof Output, options?: SaveOptions) {
         return this._saveProjectZip(options).generateAsync({
             // Don't configure compression here. _saveProjectZip() will set it for each file.
             type: type || 'blob',
@@ -785,7 +946,9 @@ class VirtualMachine extends EventEmitter {
      * @returns {StreamHelper} JSZip StreamHelper object generating the compressed sb3.
      * See: https://stuk.github.io/jszip/documentation/api_streamhelper.html
      */
-    saveProjectSb3Stream (type, options) {
+    saveProjectSb3Stream (type?: undefined, options?: SaveOptions): Stream<Output['arraybuffer']>;
+    saveProjectSb3Stream<K extends keyof Output> (type: K, options?: SaveOptions): Stream<Output[K]>;
+    saveProjectSb3Stream (type?: keyof Output, options?: SaveOptions) {
         return this._saveProjectZip(options).generateInternalStream({
             type: type || 'arraybuffer',
             mimeType: 'application/x.scratch.sb3',
@@ -801,10 +964,10 @@ class VirtualMachine extends EventEmitter {
      * @param {boolean} [options.allowOptimization=true] Whether to optimize block and comment IDs
      * @returns {Record<string, Uint8Array>} Map of file name to the raw data for that file.
      */
-    saveProjectSb3DontZip (options) {
+    saveProjectSb3DontZip (options?: SaveOptions) {
         const projectJson = this.toJSON(null, options);
 
-        const files = {
+        const files: Dict<Uint8Array> = {
             'project.json': new _TextEncoder().encode(projectJson)
         };
         for (const fileDesc of this.serializeAssets()) {
@@ -818,7 +981,7 @@ class VirtualMachine extends EventEmitter {
      * @type {Array<object>} Array of all assets currently in the runtime
      */
     get assets () {
-        const costumesAndSounds = this.runtime.targets.reduce((acc, target) => (
+        const costumesAndSounds = this.runtime.targets.reduce<Sprite.Media['asset'][]>((acc, target) => (
             acc
                 .concat(target.sprite.sounds.map(sound => sound.asset))
                 .concat(target.sprite.costumes.map(costume => costume.asset))
@@ -836,7 +999,7 @@ class VirtualMachine extends EventEmitter {
      * @param {string} targetId Optional ID of target to export
      * @returns {Array<{fileName: string; fileContent: Uint8Array;}} list of file descs
      */
-    serializeAssets (targetId) {
+    serializeAssets (targetId?: string) {
         const costumeDescs = serializeCostumes(this.runtime, targetId);
         const soundDescs = serializeSounds(this.runtime, targetId);
         const fontDescs = this.runtime.fontManager.serializeAssets().map(asset => ({
@@ -858,7 +1021,7 @@ class VirtualMachine extends EventEmitter {
         }));
     }
 
-    _addFileDescsToZip (fileDescs, zip) {
+    _addFileDescsToZip (fileDescs: FileDesc[], zip: Archive) {
         // TODO: sort files, smallest first
         for (let i = 0; i < fileDescs.length; i++) {
             const currFileDesc = fileDescs[i];
@@ -878,7 +1041,9 @@ class VirtualMachine extends EventEmitter {
      * @return {object} A generated zip of the sprite and its assets in the format
      * specified by optZipType or blob by default.
      */
-    exportSprite (targetId, optZipType) {
+    exportSprite (targetId: string, type?: undefined): Promise<Output['blob']>;
+    exportSprite<K extends keyof Output> (targetId: string, type: K): Promise<Output[K]>;
+    exportSprite (targetId: string, optZipType?: keyof Output) {
         const spriteJson = this.toJSON(targetId);
 
         const zip = new JSZip();
@@ -901,14 +1066,14 @@ class VirtualMachine extends EventEmitter {
      * @param {*} serializationOptions Options to pass to the serializer
      * @return {string} Serialized state of the runtime.
      */
-    toJSON (optTargetId, serializationOptions) {
+    toJSON (optTargetId?: string | null, serializationOptions?: SaveOptions) {
         const sb3 = require('./serialization/sb3');
         const json = sb3.serialize(this.runtime, optTargetId, serializationOptions);
-        if (!optTargetId && this._projectMetadata.size !== 0) this._serializeProjectMetadata(json.meta);
-        return StringUtil.stringify(json);
+        if (!optTargetId && this._projectMetadata.size !== 0) this._serializeProjectMetadata(required(json.meta));
+        return required(StringUtil.stringify(json));
     }
 
-    registerProjectMetadata (key, {serialize, deserialize}) {
+    registerProjectMetadata (key: string, {serialize, deserialize}: Handler) {
         if (typeof key !== 'string' || key === '' || RESERVED_METADATA_KEYS.includes(key)) {
             throw new TypeError(`Project metadata cannot use the key ${key}`);
         }
@@ -923,7 +1088,7 @@ class VirtualMachine extends EventEmitter {
         };
     }
 
-    _serializeProjectMetadata (meta) {
+    _serializeProjectMetadata (meta: Dict<unknown>) {
         for (const [key, handler] of this._projectMetadata) {
             if (!handler.serialize) continue;
             try {
@@ -935,8 +1100,12 @@ class VirtualMachine extends EventEmitter {
         }
     }
 
-    _deserializeProjectMetadata (meta) {
-        const loaded = meta !== null && typeof meta === 'object' ? JSON.parse(JSON.stringify(meta)) : {};
+    _deserializeProjectMetadata (meta: unknown) {
+        let loaded: Dict<unknown> = {};
+        if (meta !== null && typeof meta === 'object') {
+            const copy: unknown = JSON.parse(JSON.stringify(meta));
+            if (isRecord(copy)) loaded = copy;
+        }
         for (const [key, handler] of this._projectMetadata) {
             if (!handler.deserialize) continue;
             try {
@@ -954,7 +1123,7 @@ class VirtualMachine extends EventEmitter {
      * @param {string} json JSON string representing a project.
      * @returns {Promise} Promise that resolves after the project has loaded
      */
-    fromJSON (json) {
+    fromJSON (json: Input) {
         log.warn('fromJSON is now just a wrapper around loadProject, please use that function instead.');
         return this.loadProject(json);
     }
@@ -965,7 +1134,7 @@ class VirtualMachine extends EventEmitter {
      * @param {number} [loaded] How much of this stage is done, in bytes or items.
      * @param {number} [total] How much there is in total, in the same unit.
      */
-    emitLoadProgress (stage, loaded, total) {
+    emitLoadProgress (stage: string, loaded?: number, total?: number) {
         this.emit(VirtualMachineEvents.LOAD_PROGRESS, {stage, loaded, total});
     }
 
@@ -975,7 +1144,7 @@ class VirtualMachine extends EventEmitter {
      * @param {?JSZip} zip Optional zipped project containing assets to be loaded.
      * @returns {Promise} Promise that resolves after the project has loaded
      */
-    deserializeProject (projectJSON, zip, active = () => true) {
+    deserializeProject (projectJSON: Project, zip: Zip, active = () => true) {
         if (this._projectMetadata.size !== 0) this._deserializeProjectMetadata(projectJSON && projectJSON.meta);
         // Clear the current runtime
         this.clear();
@@ -1027,18 +1196,18 @@ class VirtualMachine extends EventEmitter {
      * @param {function(): boolean} active Whether the load that asked for these extensions is still current
      * @param {boolean} wholeProject Whether these are the extensions of a whole project being opened
      */
-    async _loadExtensions (extensionIDs, extensionURLs = new Map(), active = () => true, wholeProject = false) {
+    async _loadExtensions (extensionIDs: Set<string>, extensionURLs: Map<string, string> = new Map<string, string>(), active = () => true, wholeProject = false) {
         const checkOptions = {wholeProject: wholeProject === true};
-        const defaultExtensionURLs = require('./extension-support/tw-default-extension-urls');
+        const defaultExtensionURLs: Dict<string> = require('./extension-support/tw-default-extension-urls');
         const penguinMod = require('./extension-support/mw-penguinmod-extensions');
-        const extensionPromises = [];
-        const pendingLoads = new Map();
-        const reportedURLs = new Set();
+        const extensionPromises: Promise<unknown>[] = [];
+        const pendingLoads = new Map<string, ReturnType<ExtensionManager['loadExtensionURL']>>();
+        const reportedURLs = new Set<string>();
         const ensureActive = () => {
             if (!active()) throw new Error('Project load cancelled');
         };
-        const loadFromProject = async (extensionID, url) => {
-            const failed = error => {
+        const loadFromProject = async (extensionID: string, url: string) => {
+            const failed = (error: unknown) => {
                 if (!active()) return;
                 this.extensionManager.recordUnloadedExtension(extensionID, url, {error});
                 if (reportedURLs.has(url)) return;
@@ -1087,7 +1256,7 @@ class VirtualMachine extends EventEmitter {
                 this.extensionManager.removeExtension('patching');
             }
         }
-        const customExtensions = new Map();
+        const customExtensions = new Map<string, string>();
         const wantedExtensions = new Set(extensionIDs);
         for (const extensionID of wantedExtensions) {
             ensureActive();
@@ -1107,7 +1276,7 @@ class VirtualMachine extends EventEmitter {
                 this.extensionManager.loadExtensionIdSync(extensionID);
             } else {
                 // Custom extension
-                let url = extensionURLs.get(extensionID) || unloadedURLs.get(extensionID);
+                let url: string | null | undefined = extensionURLs.get(extensionID) || unloadedURLs.get(extensionID);
                 if (!url && Object.prototype.hasOwnProperty.call(defaultExtensionURLs, extensionID)) {
                     url = defaultExtensionURLs[extensionID];
                 }
@@ -1124,14 +1293,14 @@ class VirtualMachine extends EventEmitter {
         }
         for (const group of penguinMod.getLoadOrder([...customExtensions.keys()])) {
             await Promise.all(extensionPromises);
-            await Promise.all(group.map(id => loadFromProject(id, customExtensions.get(id))));
+            await Promise.all(group.map(id => loadFromProject(id, required(customExtensions.get(id)))));
         }
         return Promise.all(extensionPromises);
     }
 
-    checkIncomingCode (extensionIDs, extensionURLs = new Map()) {
+    checkIncomingCode (extensionIDs: Set<string>, extensionURLs: Map<string, string> = new Map<string, string>()) {
         const generation = this._projectLoadGeneration;
-        const known = id => extensionURLs.has(id) ||
+        const known = (id: string) => extensionURLs.has(id) ||
             this.extensionManager.isBuiltinExtension(id) || this.extensionManager.isExtensionLoaded(id);
         return this._loadExtensions(
             new Set(Array.from(extensionIDs).filter(known)), extensionURLs,
@@ -1145,9 +1314,9 @@ class VirtualMachine extends EventEmitter {
      * @param {string[]} extensionIDs The IDs of the extensions the project uses.
      * @param {Map<string, string>} extensionURLs A map of extension ID to URL from the project.
      */
-    _unloadOutdatedExtensions (extensionIDs, extensionURLs) {
+    _unloadOutdatedExtensions (extensionIDs: Set<string>, extensionURLs: Map<string, string>) {
         const loadedURLs = this.extensionManager.getExtensionURLs();
-        const outdatedURLs = new Set();
+        const outdatedURLs = new Set<string>();
         for (const extensionID of extensionIDs) {
             const projectURL = extensionURLs.get(extensionID);
             const loadedURL = loadedURLs[extensionID];
@@ -1177,7 +1346,7 @@ class VirtualMachine extends EventEmitter {
      * @param {function} [active] - returns false if the install was cancelled.
      * @returns {Promise} resolved once targets have been installed
      */
-    async installTargets (targets, extensions, wholeProject, layerOrder, active = () => true) {
+    async installTargets (incoming: (RenderedTarget | null)[], extensions: Extensions, wholeProject: boolean, layerOrder: number[] | undefined, active = () => true) {
         safePerformanceMark('scratch-vm-installTargets-waitAsyncExtensions-start');
         await this.extensionManager.allAsyncExtensionsLoaded();
         safePerformanceMark('scratch-vm-installTargets-waitAsyncExtensions-end');
@@ -1187,10 +1356,9 @@ class VirtualMachine extends EventEmitter {
             'scratch-vm-installTargets-waitAsyncExtensions-end'
         );
 
-        let layerOrders = null;
-        if (layerOrder) {
-            layerOrders = new Map();
-            targets.forEach((target, index) => {
+        const layerOrders = layerOrder ? new Map<RenderedTarget, number>() : null;
+        if (layerOrder && layerOrders) {
+            incoming.forEach((target, index) => {
                 if (target) {
                     layerOrders.set(target, layerOrder[index]);
                 }
@@ -1200,7 +1368,7 @@ class VirtualMachine extends EventEmitter {
         if (!active() || (this._editCommandActive && !this._editCommandActive())) {
             throw new Error('Editing session ended');
         }
-        targets = targets.filter(target => !!target);
+        const targets = incoming.filter(target => !!target);
 
         safePerformanceMark('scratch-vm-installTargets-loadExtensions-start');
         // Flag for security policies (e.g. MistWarp's platform rewrite): only extensions
@@ -1265,7 +1433,7 @@ class VirtualMachine extends EventEmitter {
         safePerformanceMark('scratch-vm-installTargets-finalize-start');
         if (layerOrders) {
             // Sort the executable targets by layer order.
-            this.runtime.executableTargets.sort((a, b) => layerOrders.get(a) - layerOrders.get(b));
+            this.runtime.executableTargets.sort((a, b) => (layerOrders.get(a) ?? NaN) - (layerOrders.get(b) ?? NaN));
         }
 
         // Select the first target for editing, e.g., the first sprite.
@@ -1289,7 +1457,7 @@ class VirtualMachine extends EventEmitter {
         // Update the VM user's knowledge of targets and blocks on the workspace.
         this.emitTargetsUpdate(false /* Don't emit project change */);
         this.emitWorkspaceUpdate();
-        this.runtime.ioDevices.cloud.setStage(this.runtime.getTargetForStage());
+        this.runtime.ioDevices.cloud.setStage(this.runtime.getTargetForStage() ?? null);
         safePerformanceMark('scratch-vm-installTargets-finalize-end');
         safePerformanceMeasure(
             'scratch-vm-installTargets-finalize',
@@ -1304,7 +1472,7 @@ class VirtualMachine extends EventEmitter {
      * @param {string | object} input A json string, object, or ArrayBuffer representing the project to load.
      * @return {!Promise} Promise that resolves after targets are installed.
      */
-    addSprite (input, {restoring = false} = {}) {
+    addSprite (input: Input, {restoring = false} = {}) {
         const errorPrefix = 'Sprite Upload Error:';
         const generation = this._projectLoadGeneration;
         const active = () => this._projectLoadGeneration === generation;
@@ -1319,14 +1487,14 @@ class VirtualMachine extends EventEmitter {
             input = JSON.stringify(input);
         }
 
-        const validationPromise = new Promise((resolve, reject) => {
+        const validationPromise = new Promise<Validated>((resolve, reject) => {
             const validate = require('./serialization/validate-project');
             // The second argument of true below indicates to the parser/validator
             // that the given input should be treated as a single sprite and not
             // an entire project
             validate(input, true, (error, res) => {
                 if (error) return reject(error);
-                resolve(res);
+                resolve(required(res));
             });
         });
 
@@ -1344,7 +1512,7 @@ class VirtualMachine extends EventEmitter {
                 return Promise.reject(`${errorPrefix} Unable to verify sprite version.`);
             })
             .then(() => this.runtime.emitProjectChanged())
-            .catch(error => {
+            .catch((error: unknown) => {
                 // Intentionally rejecting here (want errors to be handled by caller)
                 if (Object.prototype.hasOwnProperty.call(error, 'validationError')) {
                     return Promise.reject(JSON.stringify(error));
@@ -1361,7 +1529,7 @@ class VirtualMachine extends EventEmitter {
      * @param {?ArrayBuffer} zip Optional zip of assets being referenced by json
      * @returns {Promise} Promise that resolves after the sprite is added
      */
-    _addSprite2 (sprite, zip, active) {
+    _addSprite2 (sprite: Project2, zip: Zip, active: Active) {
         // Validate & parse
 
         const sb2 = require('./serialization/sb2');
@@ -1376,7 +1544,7 @@ class VirtualMachine extends EventEmitter {
      * @param {?ArrayBuffer} zip Optional zip of assets being referenced by target json
      * @returns {Promise} Promise that resolves after the sprite is added
      */
-    _addSprite3 (sprite, zip, restoring = false, active) {
+    _addSprite3 (sprite: Project3, zip: Zip, restoring = false, active: Active) {
         // Validate & parse
         const sb3 = require('./serialization/sb3');
         return sb3
@@ -1402,7 +1570,7 @@ class VirtualMachine extends EventEmitter {
      * @param {string} optVersion - if this is 2, load costume as sb2, otherwise load costume as sb3.
      * @returns {?Promise} - a promise that resolves when the costume has been added
      */
-    addCostume (md5ext, costumeObject, optTargetId, optVersion) {
+    addCostume (md5ext: string, costumeObject: Sprite.Costume, optTargetId?: string | null, optVersion?: number) {
         const target = optTargetId ? this.runtime.getTargetById(optTargetId) :
             this.editingTarget;
         if (target) {
@@ -1431,7 +1599,7 @@ class VirtualMachine extends EventEmitter {
      * @property {number} [bitmapResolution] - the resolution scale for a bitmap costume.
      * @returns {?Promise} - a promise that resolves when the costume has been added
      */
-    addCostumeFromLibrary (md5ext, costumeObject) {
+    addCostumeFromLibrary (md5ext: string, costumeObject: Sprite.Costume) {
         // TODO: reject with an Error (possible breaking API change!)
         // eslint-disable-next-line prefer-promise-reject-errors
         if (!this.editingTarget) return Promise.reject();
@@ -1443,8 +1611,8 @@ class VirtualMachine extends EventEmitter {
      * @param {!int} costumeIndex Index of costume to duplicate
      * @returns {?Promise} - a promise that resolves when the costume has been decoded and added
      */
-    duplicateCostume (costumeIndex) {
-        const target = this.editingTarget;
+    duplicateCostume (costumeIndex: number) {
+        const target = required(this.editingTarget);
         const originalCostume = target.getCostumes()[costumeIndex];
         const clone = Object.assign({}, originalCostume);
         const md5ext = `${clone.assetId}.${clone.dataFormat}`;
@@ -1461,8 +1629,8 @@ class VirtualMachine extends EventEmitter {
      * @param {!int} soundIndex Index of sound to duplicate
      * @returns {?Promise} - a promise that resolves when the sound has been decoded and added
      */
-    duplicateSound (soundIndex) {
-        const target = this.editingTarget;
+    duplicateSound (soundIndex: number) {
+        const target = required(this.editingTarget);
         const originalSound = target.getSounds()[soundIndex];
         const clone = Object.assign({}, originalSound);
         return loadSound(clone, this.runtime, target.sprite.soundBank).then(() => {
@@ -1477,8 +1645,8 @@ class VirtualMachine extends EventEmitter {
      * @param {int} costumeIndex - the index of the costume to be renamed.
      * @param {string} newName - the desired new name of the costume (will be modified if already in use).
      */
-    renameCostume (costumeIndex, newName) {
-        this.editingTarget.renameCostume(costumeIndex, newName);
+    renameCostume (costumeIndex: number, newName: string) {
+        required(this.editingTarget).renameCostume(costumeIndex, newName);
         this.emitTargetsUpdate();
     }
 
@@ -1488,8 +1656,8 @@ class VirtualMachine extends EventEmitter {
      * @returns {(() => Promise<void>)|null} A function to restore the deleted costume, or null
      * if no costume was deleted.
      */
-    deleteCostume (costumeIndex) {
-        const target = this.editingTarget;
+    deleteCostume (costumeIndex: number) {
+        const target = required(this.editingTarget);
         const deletedCostume = target.deleteCostume(costumeIndex);
         if (deletedCostume) {
             this.runtime.emitProjectChanged();
@@ -1517,7 +1685,7 @@ class VirtualMachine extends EventEmitter {
      * @param {string} optTargetId - the id of the target to add to, if not the editing target.
      * @returns {?Promise} - a promise that resolves when the sound has been decoded and added
      */
-    addSound (soundObject, optTargetId) {
+    addSound (soundObject: Sprite.Sound, optTargetId?: string | null) {
         const target = optTargetId ? this.runtime.getTargetById(optTargetId) :
             this.editingTarget;
         if (target) {
@@ -1536,8 +1704,8 @@ class VirtualMachine extends EventEmitter {
      * @param {int} soundIndex - the index of the sound to be renamed.
      * @param {string} newName - the desired new name of the sound (will be modified if already in use).
      */
-    renameSound (soundIndex, newName) {
-        this.editingTarget.renameSound(soundIndex, newName);
+    renameSound (soundIndex: number, newName: string) {
+        required(this.editingTarget).renameSound(soundIndex, newName);
         this.emitTargetsUpdate();
     }
 
@@ -1546,10 +1714,10 @@ class VirtualMachine extends EventEmitter {
      * @param {int} soundIndex - the index of the sound to be got.
      * @return {AudioBuffer} the sound's audio buffer.
      */
-    getSoundBuffer (soundIndex) {
-        const id = this.editingTarget.sprite.sounds[soundIndex].soundId;
+    getSoundBuffer (soundIndex: number) {
+        const id = required(this.editingTarget).sprite.sounds[soundIndex].soundId;
         if (id && this.runtime && this.runtime.audioEngine) {
-            return this.editingTarget.sprite.soundBank.getSoundPlayer(id).buffer;
+            return required(required(this.editingTarget).sprite.soundBank).getSoundPlayer(id).buffer;
         }
         return null;
     }
@@ -1560,12 +1728,12 @@ class VirtualMachine extends EventEmitter {
      * @param {AudioBuffer} newBuffer - new audio buffer for the audio engine.
      * @param {ArrayBuffer} soundEncoding - the new (wav) encoded sound to be stored
      */
-    updateSoundBuffer (soundIndex, newBuffer, soundEncoding) {
-        const sound = this.editingTarget.sprite.sounds[soundIndex];
+    updateSoundBuffer (soundIndex: number, newBuffer: AudioBuffer, soundEncoding?: Uint8Array) {
+        const sound = required(this.editingTarget).sprite.sounds[soundIndex];
         if (sound && sound.broken) delete sound.broken;
         const id = sound ? sound.soundId : null;
         if (id && this.runtime && this.runtime.audioEngine) {
-            this.editingTarget.sprite.soundBank.getSoundPlayer(id).buffer = newBuffer;
+            required(required(this.editingTarget).sprite.soundBank).getSoundPlayer(id).buffer = newBuffer;
         }
         // Update sound in runtime
         if (soundEncoding) {
@@ -1575,7 +1743,7 @@ class VirtualMachine extends EventEmitter {
             // will not get decoded by the audio engine correctly unless the format
             // is updated as below.
             sound.format = '';
-            const storage = this.runtime.storage;
+            const storage = required(this.runtime.storage);
             sound.asset = storage.createAsset(
                 storage.AssetType.Sound,
                 storage.DataFormat.WAV,
@@ -1602,9 +1770,9 @@ class VirtualMachine extends EventEmitter {
      * @returns {(() => Promise<void>)|null} A function to restore the deleted sound, or null
      * if no sound was deleted.
      */
-    deleteSound (soundIndex) {
-        const target = this.editingTarget;
-        const deletedSound = this.editingTarget.deleteSound(soundIndex);
+    deleteSound (soundIndex: number) {
+        const target = required(this.editingTarget);
+        const deletedSound = target.deleteSound(soundIndex);
         if (deletedSound) {
             this.runtime.emitProjectChanged();
             const restoreFun = () => {
@@ -1632,7 +1800,7 @@ class VirtualMachine extends EventEmitter {
      * @return {string} the costume's SVG string if it's SVG,
      *     a dataURI if it's a PNG or JPG, or null if it couldn't be found or decoded.
      */
-    getCostume (costumeIndex) {
+    getCostume (costumeIndex: number) {
         const costume = this.editingTarget && this.editingTarget.getCostumes()[costumeIndex];
         const asset = costume && costume.asset;
         if (!asset || !this.runtime || !this.runtime.storage) return null;
@@ -1652,7 +1820,7 @@ class VirtualMachine extends EventEmitter {
      * @param {Costume} costumeObject scratch-vm costume object
      * @returns {Uint8Array}
      */
-    getExportedCostume (costumeObject) {
+    getExportedCostume (costumeObject: Parameters<typeof costumeExport.exportCostume>[0]) {
         return exportCostume(costumeObject);
     }
 
@@ -1661,7 +1829,7 @@ class VirtualMachine extends EventEmitter {
      * @param {Costume} costumeObject scratch-vm costume object
      * @returns {string} base64 string. Not a data: URI.
      */
-    getExportedCostumeBase64 (costumeObject) {
+    getExportedCostumeBase64 (costumeObject: Parameters<typeof costumeExport.exportCostume>[0]) {
         const binaryData = this.getExportedCostume(costumeObject);
         return Base64Util.uint8ArrayToBase64(binaryData);
     }
@@ -1675,9 +1843,9 @@ class VirtualMachine extends EventEmitter {
      * @param {!number} bitmapResolution 1 for bitmaps that have 1 pixel per unit of stage,
      *     2 for double-resolution bitmaps
      */
-    updateBitmap (costumeIndex, bitmap, rotationCenterX, rotationCenterY, bitmapResolution) {
+    updateBitmap (costumeIndex: number, bitmap: Bitmap, rotationCenterX: number, rotationCenterY: number, bitmapResolution: number) {
         return this._updateBitmap(
-            this.editingTarget.getCostumes()[costumeIndex],
+            required(this.editingTarget).getCostumes()[costumeIndex],
             bitmap,
             rotationCenterX,
             rotationCenterY,
@@ -1685,7 +1853,7 @@ class VirtualMachine extends EventEmitter {
         );
     }
 
-    _updateBitmap (costume, bitmap, rotationCenterX, rotationCenterY, bitmapResolution) {
+    _updateBitmap (costume: Sprite.Costume, bitmap: Bitmap, rotationCenterX: number, rotationCenterY: number, bitmapResolution: number) {
         if (!(costume && this.runtime && this.runtime.renderer)) return;
         if (costume && costume.broken) delete costume.broken;
 
@@ -1700,33 +1868,33 @@ class VirtualMachine extends EventEmitter {
         canvas.width = bitmapWidth;
         canvas.height = bitmapHeight;
         const context = canvas.getContext('2d');
-        context.putImageData(bitmap, 0, 0);
+        required(context).putImageData(bitmap, 0, 0);
 
         // Divide by resolution because the renderer's definition of the rotation center
         // is the rotation center divided by the bitmap resolution
         this.runtime.renderer.updateBitmapSkin(
-            costume.skinId,
+            required(costume.skinId),
             canvas,
             bitmapResolution,
             [rotationCenterX / bitmapResolution, rotationCenterY / bitmapResolution]
         );
 
         // @todo there should be a better way to get from ImageData to a decodable storage format
-        return new Promise((resolve, reject) => canvas.toBlob(blob => {
+        return new Promise<void>((resolve, reject) => canvas.toBlob(blob => {
             const reader = new FileReader();
             reader.addEventListener('load', () => {
                 if (this._editCommandActive && !this._editCommandActive()) {
                     reject(new Error('Editing session ended'));
                     return;
                 }
-                const storage = this.runtime.storage;
+                const storage = required(this.runtime.storage);
                 costume.dataFormat = storage.DataFormat.PNG;
                 costume.bitmapResolution = bitmapResolution;
                 costume.size = [bitmapWidth, bitmapHeight];
                 costume.asset = storage.createAsset(
                     storage.AssetType.ImageBitmap,
                     costume.dataFormat,
-                    Buffer.from(reader.result),
+                    Buffer.from(required(reader.result)),
                     null, // id
                     true // generate md5
                 );
@@ -1752,24 +1920,24 @@ class VirtualMachine extends EventEmitter {
      * @param {number} rotationCenterX x of point about which the costume rotates, relative to its upper left corner
      * @param {number} rotationCenterY y of point about which the costume rotates, relative to its upper left corner
      */
-    updateSvg (costumeIndex, svg, rotationCenterX, rotationCenterY) {
+    updateSvg (costumeIndex: number, svg: string, rotationCenterX: number, rotationCenterY: number) {
         return this._updateSvg(
-            this.editingTarget.getCostumes()[costumeIndex],
+            required(this.editingTarget).getCostumes()[costumeIndex],
             svg,
             rotationCenterX,
             rotationCenterY
         );
     }
 
-    _updateSvg (costume, svg, rotationCenterX, rotationCenterY) {
+    _updateSvg (costume: Sprite.Costume, svg: string, rotationCenterX: number, rotationCenterY: number) {
         if (costume && costume.broken) delete costume.broken;
         if (costume && this.runtime && this.runtime.renderer) {
             costume.rotationCenterX = rotationCenterX;
             costume.rotationCenterY = rotationCenterY;
-            this.runtime.renderer.updateSVGSkin(costume.skinId, svg, [rotationCenterX, rotationCenterY]);
-            costume.size = this.runtime.renderer.getSkinSize(costume.skinId);
+            this.runtime.renderer.updateSVGSkin(required(costume.skinId), svg, [rotationCenterX, rotationCenterY]);
+            costume.size = this.runtime.renderer.getSkinSize(required(costume.skinId));
         }
-        const storage = this.runtime.storage;
+        const storage = required(this.runtime.storage);
         // If we're in here, we've edited an svg in the vector editor,
         // so the dataFormat should be 'svg'
         costume.dataFormat = storage.DataFormat.SVG;
@@ -1796,10 +1964,10 @@ class VirtualMachine extends EventEmitter {
      * @property {number} [bitmapResolution] - the resolution scale for a bitmap backdrop.
      * @returns {?Promise} - a promise that resolves when the backdrop has been added
      */
-    addBackdrop (md5ext, backdropObject) {
+    addBackdrop (md5ext: string, backdropObject: Sprite.Costume) {
         return loadCostume(md5ext, backdropObject, this.runtime).then(() => {
             if (this._editCommandActive && !this._editCommandActive()) throw new Error('Editing session ended');
-            const stage = this.runtime.getTargetForStage();
+            const stage = required(this.runtime.getTargetForStage());
             stage.addCostume(backdropObject);
             stage.setCostume(stage.getCostumes().length - 1);
             this.runtime.emitProjectChanged();
@@ -1811,7 +1979,7 @@ class VirtualMachine extends EventEmitter {
      * @param {string} targetId ID of a target whose sprite to rename.
      * @param {string} newName New name of the sprite.
      */
-    renameSprite (targetId, newName) {
+    renameSprite (targetId: string, newName: string) {
         const target = this.runtime.getTargetById(targetId);
         if (target) {
             if (!target.isSprite()) {
@@ -1845,7 +2013,7 @@ class VirtualMachine extends EventEmitter {
         }
     }
 
-    renameVariable (variableId, newName) {
+    renameVariable (variableId: string, newName: string) {
         const name = typeof newName === 'string' ? newName.trim() : '';
         const originals = this.runtime.targets.filter(target => target.isOriginal);
         const owner = originals.find(target => Object.prototype.hasOwnProperty.call(target.variables, variableId));
@@ -1868,7 +2036,7 @@ class VirtualMachine extends EventEmitter {
         return true;
     }
 
-    renameBroadcast (broadcastId, newName) {
+    renameBroadcast (broadcastId: string, newName: string) {
         const name = typeof newName === 'string' ? newName.trim() : '';
         const stage = this.runtime.getTargetForStage();
         const broadcast = stage && stage.variables[broadcastId];
@@ -1903,7 +2071,7 @@ class VirtualMachine extends EventEmitter {
      * @param {string} targetId ID of a target whose sprite to delete.
      * @return {Function} Returns a function to restore the sprite that was deleted
      */
-    deleteSprite (targetId) {
+    deleteSprite (targetId: string) {
         const target = this.runtime.getTargetById(targetId);
 
         if (target) {
@@ -1956,7 +2124,7 @@ class VirtualMachine extends EventEmitter {
      * @returns {Promise} Promise that resolves when duplicated target has
      *     been added to the runtime.
      */
-    duplicateSprite (targetId) {
+    duplicateSprite (targetId: string) {
         const target = this.runtime.getTargetById(targetId);
         if (!target) {
             throw new Error('No target with the provided id.');
@@ -1980,7 +2148,7 @@ class VirtualMachine extends EventEmitter {
      * Set the audio engine for the VM/runtime
      * @param {!AudioEngine} audioEngine The audio engine to attach
      */
-    attachAudioEngine (audioEngine) {
+    attachAudioEngine (audioEngine: Parameters<Runtime['attachAudioEngine']>[0]) {
         this.runtime.attachAudioEngine(audioEngine);
     }
 
@@ -1988,14 +2156,14 @@ class VirtualMachine extends EventEmitter {
      * Set the renderer for the VM/runtime
      * @param {!RenderWebGL} renderer The renderer to attach
      */
-    attachRenderer (renderer) {
+    attachRenderer (renderer: Parameters<Runtime['attachRenderer']>[0]) {
         this.runtime.attachRenderer(renderer);
     }
 
     /**
      * @returns {RenderWebGL} The renderer attached to the vm
      */
-    get renderer () {
+    get renderer (): Runtime['renderer'] {
         return this.runtime && this.runtime.renderer;
     }
 
@@ -2008,7 +2176,7 @@ class VirtualMachine extends EventEmitter {
      * bitmaps to scratch 3 bitmaps. (Scratch 3 bitmaps are all bitmap resolution 2)
      * @param {!function} bitmapAdapter The adapter to attach
      */
-    attachV2BitmapAdapter (bitmapAdapter) {
+    attachV2BitmapAdapter (bitmapAdapter: Parameters<Runtime['attachV2BitmapAdapter']>[0]) {
         this.runtime.attachV2BitmapAdapter(bitmapAdapter);
     }
 
@@ -2016,7 +2184,7 @@ class VirtualMachine extends EventEmitter {
      * Set the storage module for the VM/runtime
      * @param {!ScratchStorage} storage The storage module to attach
      */
-    attachStorage (storage) {
+    attachStorage (storage: Parameters<Runtime['attachStorage']>[0]) {
         this.runtime.attachStorage(storage);
     }
 
@@ -2027,7 +2195,7 @@ class VirtualMachine extends EventEmitter {
      * @returns {Promise} Promise that resolves when all the blocks have been
      *     updated for a new locale (or empty if locale hasn't changed.)
      */
-    setLocale (locale, messages) {
+    setLocale (locale: string, messages: MessageTable) {
         if (locale !== formatMessage.setup().locale) {
             formatMessage.setup({locale: locale, translations: {[locale]: messages}});
         }
@@ -2047,7 +2215,7 @@ class VirtualMachine extends EventEmitter {
      * Handle a Blockly event for the current editing target.
      * @param {!Blockly.Event} e Any Blockly event.
      */
-    blockListener (e) {
+    blockListener (e: BlockEvent) {
         if (this.editingCommands.handler && this.editingCommands.captureEvent &&
             this.editingCommands.captureEvent(e)) return;
         if (this.editingTarget) {
@@ -2062,7 +2230,7 @@ class VirtualMachine extends EventEmitter {
      * Handle a Blockly event for the flyout.
      * @param {!Blockly.Event} e Any Blockly event.
      */
-    flyoutBlockListener (e) {
+    flyoutBlockListener (e: BlockEvent) {
         this.runtime.flyoutBlocks.blocklyListen(e);
     }
 
@@ -2070,7 +2238,7 @@ class VirtualMachine extends EventEmitter {
      * Handle a Blockly event for the flyout to be passed to the monitor container.
      * @param {!Blockly.Event} e Any Blockly event.
      */
-    monitorBlockListener (e) {
+    monitorBlockListener (e: BlockEvent) {
         // Filter events by type, since monitor blocks only need to listen to these events.
         // Monitor blocks shouldn't be destroyed when flyout blocks are deleted.
         if (['create', 'change'].indexOf(e.type) !== -1) {
@@ -2082,13 +2250,13 @@ class VirtualMachine extends EventEmitter {
      * Handle a Blockly event for the variable map.
      * @param {!Blockly.Event} e Any Blockly event.
      */
-    variableListener (e) {
+    variableListener (e: BlockEvent) {
         if (this.editingCommands.handler && this.editingCommands.captureEvent &&
             this.editingCommands.captureEvent(e, true)) return;
         // Filter events by type, since blocks only needs to listen to these
         // var events.
         if (['var_create', 'var_rename', 'var_delete'].indexOf(e.type) !== -1) {
-            this.runtime.getTargetForStage().blocks.blocklyListen(e);
+            required(this.runtime.getTargetForStage()).blocks.blocklyListen(e);
         }
     }
 
@@ -2107,7 +2275,7 @@ class VirtualMachine extends EventEmitter {
      * (see `emitTargetsUpdate` and `emitWorkspaceUpdate`).
      * @param {string} targetId Id of target to set as editing.
      */
-    setEditingTarget (targetId) {
+    setEditingTarget (targetId: string) {
         // Has the target id changed? If not, exit.
         if (this.editingTarget && targetId === this.editingTarget.id) {
             return;
@@ -2128,7 +2296,7 @@ class VirtualMachine extends EventEmitter {
      * @param {Block[]} blockObjects
      * @returns {object}
      */
-    exportStandaloneBlocks (blockObjects) {
+    exportStandaloneBlocks (blockObjects: Parameters<typeof SB3.serializeStandaloneBlocks>[0]) {
         const sb3 = require('./serialization/sb3');
         const serialized = sb3.serializeStandaloneBlocks(blockObjects, this.runtime);
         return serialized;
@@ -2143,25 +2311,25 @@ class VirtualMachine extends EventEmitter {
      * shared from that target. This is needed for resolving any potential variable conflicts.
      * @return {!Promise} Promise that resolves when the extensions and blocks have been added.
      */
-    shareBlocksToTarget (blocks, targetId, optFromTargetId) {
+    shareBlocksToTarget (blocks: Parameters<typeof SB3.deserializeStandaloneBlocks>[0], targetId: string, optFromTargetId?: string) {
         const sb3 = require('./serialization/sb3');
 
         const {blocks: copiedBlocks, frames, extensionURLs} = sb3.deserializeStandaloneBlocks(blocks);
         newBlockIds(copiedBlocks);
         const generation = this._projectLoadGeneration;
         const active = () => this._projectLoadGeneration === generation;
-        const target = this.runtime.getTargetById(targetId);
+        const target = required(this.runtime.getTargetById(targetId));
 
         if (optFromTargetId) {
             // If the blocks are being shared from another target,
             // resolve any possible variable conflicts that may arise.
-            const fromTarget = this.runtime.getTargetById(optFromTargetId);
+            const fromTarget = required(this.runtime.getTargetById(optFromTargetId));
             fromTarget.resolveVariableSharingConflictsWithTarget(copiedBlocks, target);
         }
 
         const extensionIDs = new Set(copiedBlocks
             .map(b => sb3.getExtensionIdForOpcode(b.opcode))
-            .filter(id => !!id) // Remove ids that do not exist
+            .filter((id): id is string => !!id) // Remove ids that do not exist
             .filter(id => !optFromTargetId || !this.extensionManager.isExtensionLoaded(id))
             .filter(id => typeof this.extensionManager.isExtensionUnloaded !== 'function' ||
                 !this.extensionManager.isExtensionUnloaded(id))
@@ -2192,8 +2360,8 @@ class VirtualMachine extends EventEmitter {
      * @param {!string} targetId Id of target to add the costume.
      * @return {Promise} Promise that resolves when the new costume has been loaded.
      */
-    shareCostumeToTarget (costumeIndex, targetId) {
-        const originalCostume = this.editingTarget.getCostumes()[costumeIndex];
+    shareCostumeToTarget (costumeIndex: number, targetId: string) {
+        const originalCostume = required(this.editingTarget).getCostumes()[costumeIndex];
         const clone = Object.assign({}, originalCostume);
         const md5ext = `${clone.assetId}.${clone.dataFormat}`;
         return loadCostume(md5ext, clone, this.runtime).then(() => {
@@ -2214,8 +2382,8 @@ class VirtualMachine extends EventEmitter {
      * @param {!string} targetId Id of target to add the sound.
      * @return {Promise} Promise that resolves when the new sound has been loaded.
      */
-    shareSoundToTarget (soundIndex, targetId) {
-        const originalSound = this.editingTarget.getSounds()[soundIndex];
+    shareSoundToTarget (soundIndex: number, targetId: string) {
+        const originalSound = required(this.editingTarget).getSounds()[soundIndex];
         const clone = Object.assign({}, originalSound);
         const target = this.runtime.getTargetById(targetId);
         if (!target) return Promise.resolve();
@@ -2246,9 +2414,9 @@ class VirtualMachine extends EventEmitter {
      * Disabled selectively by updates that don't affect project serialization.
      * Defaults to true.
      */
-    emitTargetsUpdate (triggerProjectChange) {
+    emitTargetsUpdate (triggerProjectChange?: boolean) {
         if (typeof triggerProjectChange === 'undefined') triggerProjectChange = true;
-        let lazyTargetList;
+        let lazyTargetList: ReturnType<RenderedTarget['toJSON']>[] | undefined;
         const getTargetListLazily = () => {
             if (!lazyTargetList) {
                 lazyTargetList = this.runtime.targets
@@ -2285,13 +2453,13 @@ class VirtualMachine extends EventEmitter {
         // This project-wide scan used to run on every sprite switch. Blocks only
         // need it after a block/variable mutation or a new project is installed.
         if (this._broadcastCleanupNeeded) {
-            const messageIds = new Set();
+            const messageIds = new Set<string | null | undefined>();
             for (const varId in stageVariables) {
                 if (stageVariables[varId].type === Variable.BROADCAST_MESSAGE_TYPE) {
                     messageIds.add(varId);
                 }
             }
-            const scannedBlocks = new Set();
+            const scannedBlocks = new Set<object>();
             for (let i = 0; i < this.runtime.targets.length; i++) {
                 const currBlocks = this.runtime.targets[i].blocks._blocks;
                 if (scannedBlocks.has(currBlocks)) continue;
@@ -2303,21 +2471,22 @@ class VirtualMachine extends EventEmitter {
                 }
             }
             for (const id of messageIds) {
-                stage.deleteVariable(id);
+                if (id != null) stage.deleteVariable(id);
             }
             this._broadcastCleanupNeeded = false;
         }
-        const globalVarMap = Object.assign({}, this.runtime.getTargetForStage().variables);
-        const localVarMap = this.editingTarget.isStage ?
-            Object.create(null) :
-            Object.assign({}, this.editingTarget.variables);
+        const globalVarMap = Object.assign({}, stage.variables);
+        const target = required(this.editingTarget);
+        const localVarMap = target.isStage ?
+            dictionary<Variable>() :
+            Object.assign({}, target.variables);
 
         const globalVariables = Object.keys(globalVarMap).map(k => globalVarMap[k]);
         const localVariables = Object.keys(localVarMap).map(k => localVarMap[k]);
-        const workspaceComments = Object.keys(this.editingTarget.comments)
-            .map(k => this.editingTarget.comments[k])
+        const workspaceComments = Object.keys(target.comments)
+            .map(k => target.comments[k])
             .filter(c => c.blockId === null && !fractchContext.isMapComment(c));
-        let visibleComments = this.editingTarget.comments;
+        let visibleComments = target.comments;
         if (Object.keys(visibleComments).some(k => fractchContext.isMapComment(visibleComments[k]))) {
             visibleComments = Object.assign({}, visibleComments);
             for (const k of Object.keys(visibleComments)) {
@@ -2325,10 +2494,9 @@ class VirtualMachine extends EventEmitter {
             }
         }
 
-        const targetFrames = this.editingTarget.frames || Object.create(null);
+        const targetFrames = target.frames || dictionary<import('./engine/frame')>();
         const frames = Object.keys(targetFrames).map(k => targetFrames[k]);
 
-        const target = this.editingTarget;
         // Everything except the blocks. Serializing the blocks to a string so
         // the editor can parse them back into a DOM costs more than building
         // the blocks does, so they are handed over as-is in `blocks` below and
@@ -2349,52 +2517,54 @@ class VirtualMachine extends EventEmitter {
             },
             headerXml: `<xml xmlns="http://www.w3.org/1999/xhtml">${headerXml}</xml>`,
             blocks: {
-                blocks: target.blocks._blocks || Object.create(null),
+                blocks: target.blocks._blocks || dictionary<Blocks.Data>(),
                 scripts: typeof target.blocks.getScripts === 'function' ? target.blocks.getScripts() : [],
                 comments: visibleComments
             }
         });
     }
 
-    getFractchContext (targetId) {
+    getFractchContext (targetId?: string): ReturnType<typeof fractchContext.getFractchContext> {
         return fractchContext.getFractchContext(this, targetId);
     }
 
-    getFractchChangeKey (targetId) {
+    getFractchChangeKey (targetId: string) {
         const target = this.runtime.getTargetById(targetId);
         if (!target) return null;
         return fractchContext.getChangeKey(this.runtime, target);
     }
 
-    getCodeStateHash (targetId) {
+    getCodeStateHash (targetId: string) {
         const target = this.runtime.getTargetById(targetId);
         if (!target) return null;
         return fractchContext.getCodeStateHash(this.runtime, target);
     }
 
-    replaceTargetScripts (targetId, change) {
+    replaceTargetScripts (targetId: string, change: Parameters<typeof scriptEdits.replaceTargetScripts>[2]):
+        ReturnType<typeof scriptEdits.replaceTargetScripts> {
         const result = replaceTargetScripts(this, targetId, change);
         this.runtime.emit(Runtime.TARGET_SCRIPTS_REPLACED, targetId);
         return result;
     }
 
-    _extensionOpcodeTest (ids) {
+    _extensionOpcodeTest (ids: string[]) {
         const sb3 = require('./serialization/sb3');
-        const idSet = new Set(ids);
-        return opcode => typeof opcode === 'string' && idSet.has(sb3.getExtensionIdForOpcode(opcode));
+        const idSet = new Set<string | null | undefined>(ids);
+        return (opcode: unknown) => typeof opcode === 'string' && idSet.has(sb3.getExtensionIdForOpcode(opcode));
     }
 
-    getExtensionUsage (id) {
+    getExtensionUsage (id: string) {
         const isExtensionOpcode = this._extensionOpcodeTest([id]);
         const loaded = this.extensionManager.isExtensionLoaded(id);
         const monitors = this.runtime.getMonitorState().values()
             .filter(monitor => isExtensionOpcode(monitor.opcode));
         const stage = this.runtime.getTargetForStage();
-        const countKeys = storage => {
+        const countKeys = (storage: Dict<unknown>) => {
             if (!storage || typeof storage[id] === 'undefined' || storage[id] === null) return 0;
             return typeof storage[id] === 'object' ? Object.keys(storage[id]).length : 1;
         };
-        const usage = {id, targets: [], totalBlocks: 0, totalHatScripts: 0, totalMonitors: 0, storageKeys: 0};
+        const targets: Usage[] = [];
+        const usage = {id, targets, totalBlocks: 0, totalHatScripts: 0, totalMonitors: 0, storageKeys: 0};
         usage.storageKeys += countKeys(this.runtime.extensionStorage);
         for (const target of this.runtime.targets) {
             if (!target.isOriginal) continue;
@@ -2427,10 +2597,10 @@ class VirtualMachine extends EventEmitter {
         return usage;
     }
 
-    _removeExtensionBlocks (target, isExtensionOpcode) {
+    _removeExtensionBlocks (target: RenderedTarget, isExtensionOpcode: (opcode: unknown) => boolean) {
         const container = target.blocks;
         const blocks = container._blocks;
-        const deleteShadowTree = blockId => {
+        const deleteShadowTree = (blockId: string) => {
             const block = blocks[blockId];
             if (!block) return;
             for (const input of Object.values(block.inputs)) {
@@ -2440,12 +2610,12 @@ class VirtualMachine extends EventEmitter {
             container._deleteScript(blockId);
             delete blocks[blockId];
         };
-        const depth = blockId => {
+        const depth = (blockId: string) => {
             let count = 0;
             for (let block = blocks[blockId]; block && block.parent; block = blocks[block.parent]) count++;
             return count;
         };
-        const topOf = blockId => {
+        const topOf = (blockId: string) => {
             let block = blocks[blockId];
             while (block && block.parent && blocks[block.parent]) block = blocks[block.parent];
             return block;
@@ -2454,15 +2624,15 @@ class VirtualMachine extends EventEmitter {
             .filter(blockId => !blocks[blockId].shadow && isExtensionOpcode(blocks[blockId].opcode))
             .sort((a, b) => depth(b) - depth(a));
         if (removed.length === 0) return false;
-        const offsets = new Map();
-        const placeLoose = (blockId, top) => {
+        const offsets = new Map<string, number>();
+        const placeLoose = (blockId: string, top: Blocks.Data | undefined) => {
             const child = blocks[blockId];
             const key = top ? top.id : '';
             const offset = (offsets.get(key) || 0) + 1;
             offsets.set(key, offset);
             child.parent = null;
-            child.x = ((top && top.x) || 0) + (offset * 40);
-            child.y = ((top && top.y) || 0) + (offset * 40);
+            child.x = Number((top && top.x) || 0) + (offset * 40);
+            child.y = Number((top && top.y) || 0) + (offset * 40);
             container._addScript(blockId);
         };
         for (const blockId of removed) {
@@ -2504,7 +2674,7 @@ class VirtualMachine extends EventEmitter {
         return true;
     }
 
-    removeExtensionFromProject (ids) {
+    removeExtensionFromProject (ids: string[]) {
         ids = Array.isArray(ids) ? ids : [ids];
         const isExtensionOpcode = this._extensionOpcodeTest(ids);
         this.runtime.stopThreadsUsingOpcodes(isExtensionOpcode);
@@ -2538,7 +2708,7 @@ class VirtualMachine extends EventEmitter {
      * @param {int} drawableId The drawable id to request the target id for
      * @returns {?string} The target id, if found. Will also be null if the target found is the stage.
      */
-    getTargetIdForDrawableId (drawableId) {
+    getTargetIdForDrawableId (drawableId: number) {
         const target = this.runtime.getTargetByDrawableId(drawableId);
         if (target &&
             Object.prototype.hasOwnProperty.call(target, 'id') &&
@@ -2555,7 +2725,7 @@ class VirtualMachine extends EventEmitter {
      * @param {!number} newIndex index that the target should be moved to.
      * @returns {boolean} Whether a target was reordered.
      */
-    reorderTarget (targetIndex, newIndex) {
+    reorderTarget (targetIndex: number, newIndex: number) {
         let targets = this.runtime.targets;
         targetIndex = MathUtil.clamp(targetIndex, 0, targets.length - 1);
         newIndex = MathUtil.clamp(newIndex, 0, targets.length - 1);
@@ -2575,7 +2745,7 @@ class VirtualMachine extends EventEmitter {
      * @param {!number} newIndex index that the costume should be moved to.
      * @returns {boolean} Whether a costume was reordered.
      */
-    reorderCostume (targetId, costumeIndex, newIndex) {
+    reorderCostume (targetId: string, costumeIndex: number, newIndex: number) {
         const target = this.runtime.getTargetById(targetId);
         if (target) {
             const reorderSuccessful = target.reorderCostume(costumeIndex, newIndex);
@@ -2594,7 +2764,7 @@ class VirtualMachine extends EventEmitter {
      * @param {!number} newIndex index that the sound should be moved to.
      * @returns {boolean} Whether a sound was reordered.
      */
-    reorderSound (targetId, soundIndex, newIndex) {
+    reorderSound (targetId: string, soundIndex: number, newIndex: number) {
         const target = this.runtime.getTargetById(targetId);
         if (target) {
             const reorderSuccessful = target.reorderSound(soundIndex, newIndex);
@@ -2611,7 +2781,7 @@ class VirtualMachine extends EventEmitter {
      * by blocks.
      * @param {string} targetId The id for the target to put into a drag state
      */
-    startDrag (targetId) {
+    startDrag (targetId: string) {
         const target = this.runtime.getTargetById(targetId);
         if (target) {
             this._dragTarget = target;
@@ -2623,7 +2793,7 @@ class VirtualMachine extends EventEmitter {
      * Remove a target from a drag state, so blocks may begin affecting X/Y position again
      * @param {string} targetId The id for the target to remove from the drag state
      */
-    stopDrag (targetId) {
+    stopDrag (targetId: string) {
         const target = this.runtime.getTargetById(targetId);
         if (target) {
             this._dragTarget = null;
@@ -2637,7 +2807,7 @@ class VirtualMachine extends EventEmitter {
      * Post/edit sprite info for the current editing target or the drag target.
      * @param {object} data An object with sprite info data to set.
      */
-    postSpriteInfo (data) {
+    postSpriteInfo (data: SpriteInfo) {
         const target = this._dragTarget || this.editingTarget;
         if (!target) return;
         target.postSpriteInfo(data);
@@ -2646,8 +2816,8 @@ class VirtualMachine extends EventEmitter {
         // through dragging a sprite on the stage
         
         // Filter to only sync-able properties
-        const validProps = ['x', 'y', 'direction', 'size', 'visible', 'rotationStyle'];
-        const changedProps = {};
+        const validProps: (keyof SpriteInfo)[] = ['x', 'y', 'direction', 'size', 'visible', 'rotationStyle'];
+        const changedProps: Dict<unknown> = {};
         for (const prop of validProps) {
             if (Object.prototype.hasOwnProperty.call(data, prop)) {
                 changedProps[prop] = data[prop];
@@ -2670,7 +2840,7 @@ class VirtualMachine extends EventEmitter {
      * @param {!*} value The new value of that variable.
      * @returns {boolean} whether the target and variable were found and updated.
      */
-    setVariableValue (targetId, variableId, value) {
+    setVariableValue (targetId: string, variableId: string, value: Variable['value']) {
         const target = this.runtime.getTargetById(targetId);
         if (target) {
             const variable = target.lookupVariableById(variableId);
@@ -2697,7 +2867,7 @@ class VirtualMachine extends EventEmitter {
      * @param {!string} variableId ID of the variable to set.
      * @returns {?*} The value of the variable, or null if it could not be looked up.
      */
-    getVariableValue (targetId, variableId) {
+    getVariableValue (targetId: string, variableId: string) {
         const target = this.runtime.getTargetById(targetId);
         if (target) {
             const variable = target.lookupVariableById(variableId);
@@ -2712,9 +2882,9 @@ class VirtualMachine extends EventEmitter {
      * Allow VM consumer to configure the ScratchLink socket creator.
      * @param {Function} factory The custom ScratchLink socket factory.
      */
-    configureScratchLinkSocketFactory (factory) {
+    configureScratchLinkSocketFactory (factory: Parameters<Runtime['configureScratchLinkSocketFactory']>[0]) {
         this.runtime.configureScratchLinkSocketFactory(factory);
     }
 }
 
-module.exports = VirtualMachine;
+export = VirtualMachine;

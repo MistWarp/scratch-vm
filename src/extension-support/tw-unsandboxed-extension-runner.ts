@@ -18,7 +18,7 @@ interface Extension {
 }
 type Extensions = Extension[] & {script?: {names: string[]; lineOffset: number}};
 type VM = NonNullable<Parameters<typeof createTranslate>[0]> & {
-    runtime: {renderer: unknown};
+    runtime: {renderer?: unknown};
     securityManager: SecurityManager;
     emit? (event: typeof VirtualMachineEvents.CREATE_UNSANDBOXED_EXTENSION_API, api: API): void;
 };

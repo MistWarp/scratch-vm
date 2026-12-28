@@ -4,7 +4,10 @@ import schemas = require('./validator-schemas');
 
 type Binary = ArrayBuffer | ArrayBufferView;
 type Input = Binary | string;
-type Project = Record<string, unknown> & {projectVersion?: 2 | 3};
+type Raw = Record<string, unknown>;
+type Project2 = Parameters<typeof import('./sb2').deserialize>[0];
+type Project3 = Exclude<Parameters<typeof import('./sb3').deserialize>[0], string>;
+type Project = (Project2 & {projectVersion: 2} | Project3 & {projectVersion: 3}) & Raw;
 type Entry = Parameters<typeof zipReader.readZipEntry>[0] & {
     _data?: {
         compressedContent?: Uint8Array<ArrayBuffer>;
@@ -25,14 +28,14 @@ type Failure = Error | string | ValidationFailure;
 type Callback<T> = (error: Failure | null, result?: T) => void;
 type Unpacked = [string, Archive | null];
 type Progress = (stage: 'unzipping' | 'parsing' | 'checking', loaded: number, total: number) => void;
-type Validator = { (input: unknown): input is Project; errors?: unknown };
+type Validator<T = Raw> = { (input: unknown): input is T; errors?: unknown };
 type SchemaName = keyof typeof schemas.SCHEMAS;
 interface Registry {
     compile (schema: object): Validator;
     getSchema (id: string): unknown;
     addSchema (schema: object): unknown;
 }
-type ReaderClass = new () => {readProject (input: unknown[]): {outputJson (): Project}};
+type ReaderClass = new () => {readProject (input: unknown[]): {outputJson (): Raw}};
 declare function require (name: '@turbowarp/jszip'): {loadAsync (input: Binary): Promise<Archive>};
 declare function require (name: 'scratch-parser/lib/unpack'):
     (input: Input, isSprite: boolean, callback: Callback<Unpacked>, progress: Progress) => void;
@@ -66,9 +69,9 @@ const getScsfReader = () => {
 const {SCHEMAS, prepareAjv} = schemas;
 
 let ajv: Registry | null = null;
-const lazyValidator = (name: SchemaName) => {
+const lazyValidator = <T extends Raw>(name: SchemaName) => {
     let validate: Validator | null = null;
-    const run: Validator = (input: unknown): input is Project => {
+    const run: Validator<T> = (input: unknown): input is T => {
         if (!validate) {
             try {
                 validate = require(`./validators/${name}.generated.js`);
@@ -84,22 +87,20 @@ const lazyValidator = (name: SchemaName) => {
     return run;
 };
 
-const validateSb3 = lazyValidator('sb3');
-const validateSprite3 = lazyValidator('sprite3');
-const validateSb2 = lazyValidator('sb2');
-const validateSprite2 = lazyValidator('sprite2');
+const validateSb3 = lazyValidator<Project3 & Raw>('sb3');
+const validateSprite3 = lazyValidator<Project3 & Raw>('sprite3');
+const validateSb2 = lazyValidator<Project2 & Raw>('sb2');
+const validateSprite2 = lazyValidator<Project2 & Raw>('sprite2');
 
 const validateOnce = function (isSprite: boolean, input: unknown, callback: Callback<Project>) {
     const validate3 = isSprite ? validateSprite3 : validateSb3;
     if (validate3(input)) {
-        input.projectVersion = 3;
-        return callback(null, input);
+        return callback(null, Object.assign(input, {projectVersion: 3 as const}));
     }
 
     const validate2 = isSprite ? validateSprite2 : validateSb2;
     if (validate2(input)) {
-        input.projectVersion = 2;
-        return callback(null, input);
+        return callback(null, Object.assign(input, {projectVersion: 2 as const}));
     }
 
     callback({

@@ -34,19 +34,19 @@ interface Argument {
 interface BlockInfo {
     opcode: string;
     blockType: string;
-    text?: string | string[];
+    text?: unknown;
     branchCount?: number;
     isTerminal?: boolean;
     arguments?: Record<string, Argument>;
 }
-type MenuItem = string | number | boolean | null | {value: unknown};
+type MenuItem = {id: string; default: string; value?: never} | string | number | boolean | null | {value: unknown};
 interface Menu {
-    items: MenuItem[] | string;
+    items: MenuItem[] | string | (() => [string, unknown][]);
     acceptReporters?: boolean;
 }
 interface Category {
     id: string;
-    blocks: {info?: BlockInfo; json?: object}[];
+    blocks: ({info?: BlockInfo; json?: object} | {info: object | '---'; json?: undefined})[];
     menuInfo: Record<string, Menu | string | MenuItem[]>;
 }
 interface Signature {
@@ -140,9 +140,10 @@ const getExtensionSignatures = (runtime: Runtime) => {
     for (const category of runtime._blockInfo || []) {
         const blocks: Signature['blocks'] = [];
         for (const block of category.blocks || []) {
-            const info = block && block.info;
-            if (!info || !info.opcode || !block.json) continue;
-            const text = Array.isArray(info.text) ? info.text.join('\n') : String(info.text || '');
+            if (!block || !block.json) continue;
+            const info = block.info;
+            if (!info || !info.opcode) continue;
+            const text = isUnknownArray(info.text) ? info.text.join('\n') : String(info.text || '');
             const args = info.arguments || {};
             blocks.push({
                 opcode: info.opcode,
