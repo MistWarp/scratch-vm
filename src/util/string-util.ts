@@ -1,10 +1,11 @@
+const isUnknownArray: (value: unknown) => value is unknown[] = Array.isArray;
 import log = require('./log');
 
 const needsReplacer = (value: unknown): boolean => {
     if (typeof value === 'number') return !Number.isFinite(value);
     if (typeof value !== 'object' || value === null) return false;
     if (typeof (value as {toJSON?: unknown}).toJSON === 'function') return true;
-    if (Array.isArray(value)) return value.some(needsReplacer);
+    if (isUnknownArray(value)) return value.some(needsReplacer);
     for (const key of Object.keys(value)) {
         if (needsReplacer((value as Record<string, unknown>)[key])) return true;
     }
@@ -96,7 +97,7 @@ class StringUtil {
      */
     static replaceUnsafeChars (unsafe: string | readonly string[]) {
         if (typeof unsafe !== 'string') {
-            if (Array.isArray(unsafe)) {
+            if (isUnknownArray(unsafe)) {
                 // This happens when we have hacked blocks from 2.0
                 // See #1030
                 unsafe = String(unsafe);
