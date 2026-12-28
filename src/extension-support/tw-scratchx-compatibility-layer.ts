@@ -1,12 +1,48 @@
 // ScratchX API Documentation: https://github.com/LLK/scratchx/wiki/
 
-const ArgumentType = require('./argument-type');
-const BlockType = require('./block-type');
+import ArgumentType = require('./argument-type');
+import BlockType = require('./block-type');
 
+import utilities = require('./tw-scratchx-utilities');
 const {
     argumentIndexToId,
     generateExtensionId
-} = require('./tw-scratchx-utilities');
+} = utilities;
+
+type Scalar = string | number | boolean;
+type BlockDescriptor = [string, string, string, ...unknown[]];
+const isSeparator = (block: [string] | BlockDescriptor): block is [string] => block.length === 1;
+type Descriptor = {
+    displayName?: string;
+    url?: string;
+    blocks: ([string] | BlockDescriptor)[];
+    menus?: Record<string, Scalar[]>;
+};
+interface Argument {
+    defaultValue?: Scalar;
+    type?: string;
+    menu?: string;
+}
+type Status = {status: number; msg: string};
+type Functions = Record<string, unknown> & {_getStatus?: () => Status};
+type Menu = {items: Scalar[]};
+interface Info {
+    id: string;
+    name: string;
+    blocks: ('---' | {opcode: string; blockType: string; text: string; arguments: Argument[]})[];
+    color1: string;
+    color2: string;
+    color3: string;
+    docsURI?: string;
+    menus?: Record<string, Menu>;
+}
+interface Extension {
+    getInfo (): Info;
+    _getStatus?: () => Status;
+    [name: string]: unknown;
+}
+type ScratchAPI = {extensions?: {register (extension: Extension): unknown}};
+const callable = (fn: unknown): fn is (...args: unknown[]) => unknown => typeof fn === 'function';
 
 /**
  * @typedef ScratchXDescriptor
@@ -22,7 +58,7 @@ const {
  * @property {string} msg
  */
 
-const parseScratchXBlockType = type => {
+const parseScratchXBlockType = (type: string) => {
     if (type === '' || type === ' ' || type === 'w') {
         return {
             type: BlockType.COMMAND,
@@ -51,14 +87,14 @@ const parseScratchXBlockType = type => {
     throw new Error(`Unknown ScratchX block type: ${type}`);
 };
 
-const isScratchCompatibleValue = v => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
+const isScratchCompatibleValue = (v: unknown): v is Scalar => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
 
 /**
  * @param {string} argument ScratchX argument with leading % removed.
  * @param {unknown} defaultValue Default value, if any
  */
-const parseScratchXArgument = (argument, defaultValue) => {
-    const result = {};
+const parseScratchXArgument = (argument: string, defaultValue?: unknown) => {
+    const result: Argument = {};
     const hasDefaultValue = isScratchCompatibleValue(defaultValue);
 
     // defaultValue is ignored for booleans in Scratch 3
@@ -89,28 +125,31 @@ const parseScratchXArgument = (argument, defaultValue) => {
     return result;
 };
 
-const wrapScratchXFunction = (originalFunction, argumentCount, async) => args => {
-    // Convert Scratch 3's argument object to an argument list expected by ScratchX
-    const argumentList = [];
-    for (let i = 0; i < argumentCount; i++) {
-        argumentList.push(args[argumentIndexToId(i)]);
-    }
-    if (async) {
-        return new Promise(resolve => {
-            originalFunction(...argumentList, resolve);
-        });
-    }
-    return originalFunction(...argumentList);
-};
+const wrapScratchXFunction = (originalFunction: unknown, argumentCount: number, async: boolean) =>
+    (args: Record<string, unknown>) => {
+        // Convert Scratch 3's argument object to an argument list expected by ScratchX
+        const argumentList: unknown[] = [];
+        for (let i = 0; i < argumentCount; i++) {
+            argumentList.push(args[argumentIndexToId(i)]);
+        }
+        if (async) {
+            return new Promise<unknown>(resolve => {
+                if (!callable(originalFunction)) throw new TypeError('Missing ScratchX callback');
+                originalFunction(...argumentList, resolve);
+            });
+        }
+        if (!callable(originalFunction)) throw new TypeError('Missing ScratchX callback');
+        return originalFunction(...argumentList);
+    };
 
 /**
  * @param {string} name
  * @param {ScratchXDescriptor} descriptor
  * @param {Record<string, () => unknown>} functions
  */
-const convert = (name, descriptor, functions) => {
+const convert = (name: string, descriptor: Descriptor, functions: Functions) => {
     const extensionId = generateExtensionId(name);
-    const info = {
+    const info: Info = {
         id: extensionId,
         name: descriptor.displayName || name,
         blocks: [],
@@ -118,7 +157,7 @@ const convert = (name, descriptor, functions) => {
         color2: '#31323f',
         color3: '#191a21'
     };
-    const scratch3Extension = {
+    const scratch3Extension: Extension = {
         getInfo: () => info,
         _getStatus: functions._getStatus
     };
@@ -128,7 +167,7 @@ const convert = (name, descriptor, functions) => {
     }
 
     for (const blockDescriptor of descriptor.blocks) {
-        if (blockDescriptor.length === 1) {
+        if (isSeparator(blockDescriptor)) {
             // Separator
             info.blocks.push('---');
             continue;
@@ -139,17 +178,17 @@ const convert = (name, descriptor, functions) => {
         const defaultArgumentValues = blockDescriptor.slice(3);
 
         let scratchText = '';
-        const argumentInfo = [];
+        const argumentInfo: Argument[] = [];
         const blockTextParts = blockText.split(/%([\w.:]+)/g);
         for (let i = 0; i < blockTextParts.length; i++) {
             const part = blockTextParts[i];
             const isArgument = i % 2 === 1;
             if (isArgument) {
                 parseScratchXArgument(part);
-                const argumentIndex = Math.floor(i / 2).toString();
+                const argumentIndex = Math.floor(i / 2);
                 const argumentDefaultValue = defaultArgumentValues[argumentIndex];
                 const argumentId = argumentIndexToId(argumentIndex);
-                argumentInfo[argumentId] = parseScratchXArgument(part, argumentDefaultValue);
+                argumentInfo[argumentIndex] = parseScratchXArgument(part, argumentDefaultValue);
                 scratchText += `[${argumentId}]`;
             } else {
                 scratchText += part;
@@ -176,7 +215,7 @@ const convert = (name, descriptor, functions) => {
 
     const menus = descriptor.menus;
     if (menus) {
-        const scratch3Menus = {};
+        const scratch3Menus: Record<string, Menu> = {};
         for (const menuName of Object.keys(menus) || {}) {
             const menuItems = menus[menuName];
             const menuInfo = {
@@ -190,16 +229,17 @@ const convert = (name, descriptor, functions) => {
     return scratch3Extension;
 };
 
-const extensionNameToExtension = new Map();
+const extensionNameToExtension = new Map<string, Extension>();
 
 /**
  * @param {*} Scratch Scratch 3.0 extension API object
  * @returns {*} ScratchX-compatible API object
  */
-const createScratchX = Scratch => {
-    const register = (name, descriptor, functions) => {
+const createScratchX = (Scratch: ScratchAPI) => {
+    const register = (name: string, descriptor: Descriptor, functions: Functions) => {
         const scratch3Extension = convert(name, descriptor, functions);
         extensionNameToExtension.set(name, scratch3Extension);
+        if (!Scratch.extensions) throw new TypeError('Scratch extensions unavailable');
         Scratch.extensions.register(scratch3Extension);
     };
 
@@ -207,9 +247,10 @@ const createScratchX = Scratch => {
      * @param {string} extensionName
      * @returns {ScratchXStatus}
      */
-    const getStatus = extensionName => {
+    const getStatus = (extensionName: string) => {
         const extension = extensionNameToExtension.get(extensionName);
         if (extension) {
+            if (!extension._getStatus) throw new TypeError('Missing ScratchX status callback');
             return extension._getStatus();
         }
         return {
@@ -224,4 +265,4 @@ const createScratchX = Scratch => {
     };
 };
 
-module.exports = createScratchX;
+export = createScratchX;

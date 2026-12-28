@@ -13,13 +13,12 @@ interface ScratchApi {
     };
 }
 declare const global: {Scratch: ScratchApi; ScratchExtensions: unknown};
-declare function require (name: './tw-scratchx-compatibility-layer'): (api: ScratchApi) => object;
 declare function importScripts (url: string): void;
 
 /* eslint-env worker */
 
 import ScratchCommon = require('./tw-extension-api-common');
-const createScratchX = require('./tw-scratchx-compatibility-layer');
+import createScratchX = require('./tw-scratchx-compatibility-layer');
 import dispatch = require('../dispatch/worker-dispatch');
 import log = require('../util/log');
 import workerContext = require('./tw-extension-worker-context');
