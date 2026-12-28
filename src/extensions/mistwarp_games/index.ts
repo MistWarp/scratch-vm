@@ -1,7 +1,22 @@
-const ArgumentType = require('../../extension-support/argument-type');
-const BlockType = require('../../extension-support/block-type');
-const {loadCostumeFromAsset} = require('../../import/load-costume');
-const {getHost, getState, parseJSON, stringify, requestId} = require('./core');
+import ArgumentType = require('../../extension-support/argument-type');
+import BlockType = require('../../extension-support/block-type');
+import costumes = require('../../import/load-costume');
+import core = require('./core');
+import type RenderedTarget = require('../../sprites/rendered-target');
+import type BlockUtility = require('../../engine/block-utility');
+const {loadCostumeFromAsset} = costumes;
+const {getHost, getState, parseJSON, stringify, requestId, record, players, array, isItem} = core;
+type Input = BlockUtility.Input;
+type Named = {id: string; name?: string};
+type MediaRuntime = Parameters<typeof costumes.loadCostumeFromAsset>[1];
+type Runtime = Parameters<typeof core.getHost>[0] & MediaRuntime & {
+    storage?: {DataFormat: {JPG: string}} | null;
+    getProducts? (): Named[];
+    getItems? (): Named[];
+    ownsProduct? (product: string, user: string): boolean;
+};
+type Util = {target: RenderedTarget};
+const errorMessage = (error: unknown) => record(error) ? error.message : undefined;
 
 const COLORS = {
     players: {color1: '#3373c4', color2: '#285fa5', color3: '#214e88'},
@@ -11,8 +26,9 @@ const COLORS = {
     inventory: {color1: '#247e8b', color2: '#1d6873', color3: '#18555e'}
 };
 
-const label = text => ({blockType: BlockType.LABEL, text});
-const eventBlock = (opcode, text, args = null) => ({
+const label = (text: string) => ({blockType: BlockType.LABEL, text});
+const eventBlock = (opcode: string, text: string,
+    args: Record<string, {type: string; menu: string; defaultValue: string}> | null = null) => ({
     opcode,
     blockType: BlockType.EVENT,
     text,
@@ -20,16 +36,17 @@ const eventBlock = (opcode, text, args = null) => ({
     isEdgeActivated: false
 });
 
-const parseSaveValue = value => {
+const parseSaveValue = (value: Input): unknown => {
     if (typeof value !== 'string') return value;
     try {
-        return JSON.parse(value);
+        const parsed: unknown = JSON.parse(value);
+        return parsed;
     } catch (e) {
         return value;
     }
 };
 
-const showImageOnTarget = async (runtime, util, url, name) => {
+const showImageOnTarget = async (runtime: Runtime, util: Util, url: string, name: string) => {
     const existing = util.target.getCostumeIndexByName(name);
     if (existing !== -1) {
         util.target.setCostume(existing);
@@ -39,6 +56,7 @@ const showImageOnTarget = async (runtime, util, url, name) => {
     if (!response.ok) throw new Error('Could not load item image');
     const contentType = response.headers.get('Content-Type') || '';
     const storage = runtime.storage;
+    if (!storage) throw new TypeError('Missing image storage');
     const isSvg = contentType.includes('svg');
     const dataFormat = isSvg ? storage.DataFormat.SVG :
         contentType.includes('jpeg') ? storage.DataFormat.JPG : storage.DataFormat.PNG;
@@ -59,7 +77,9 @@ const showImageOnTarget = async (runtime, util, url, name) => {
 };
 
 class MistWarpPlayers {
-    constructor (runtime) {
+    runtime: Runtime;
+
+    constructor (runtime: Runtime) {
         this.runtime = runtime;
     }
 
@@ -98,7 +118,7 @@ class MistWarpPlayers {
         };
     }
 
-    async _user () {
+    async _user (): Promise<Awaited<ReturnType<ReturnType<typeof core.getHost>['getUser']>>> {
         const host = getHost(this.runtime);
         await host.whenReady();
         return host.getUser();
@@ -116,15 +136,15 @@ class MistWarpPlayers {
         return (await this._user()).id || '';
     }
 
-    avatar (args) {
+    avatar (args: {USER: Input}) {
         return `https://avatars.rotur.dev/${encodeURIComponent(String(args.USER || '').toLowerCase())}`;
     }
 
-    banner (args) {
+    banner (args: {USER: Input}) {
         return `https://avatars.rotur.dev/.banners/${encodeURIComponent(String(args.USER || '').toLowerCase())}`;
     }
 
-    async showProfileImage (args, util) {
+    async showProfileImage (args: {KIND: Input; USER: Input}, util: Util) {
         const kind = String(args.KIND || 'avatar');
         const username = String(args.USER || '').toLowerCase();
         const url = kind === 'banner' ? this.banner({USER: username}) : this.avatar({USER: username});
@@ -138,6 +158,7 @@ class MistWarpPlayers {
         if (!response.ok) throw new Error(`Could not load ${kind}`);
         const contentType = response.headers.get('Content-Type') || '';
         const storage = this.runtime.storage;
+        if (!storage) throw new TypeError('Missing image storage');
         const isSvg = contentType.includes('svg');
         const dataFormat = isSvg ? storage.DataFormat.SVG :
             contentType.includes('jpeg') ? storage.DataFormat.JPG : storage.DataFormat.PNG;
@@ -160,7 +181,9 @@ class MistWarpPlayers {
 }
 
 class MistWarpData {
-    constructor (runtime) {
+    runtime: Runtime;
+
+    constructor (runtime: Runtime) {
         this.runtime = runtime;
         this.load().catch(() => {});
     }
@@ -203,26 +226,26 @@ class MistWarpData {
         return state.saveLoadPromise;
     }
 
-    async _load (state) {
+    async _load (state: ReturnType<typeof core.getState>) {
         state.saveStatus = 'loading';
         try {
             const result = await getHost(this.runtime).call('data.load', []);
-            state.save = result && result.value && typeof result.value === 'object' ? result.value : {};
-            state.saveRevision = Number(result && result.revision) || 0;
+            state.save = record(result) && record(result.value) ? result.value : {};
+            state.saveRevision = Number(record(result) && result.revision) || 0;
             state.saveStatus = 'loaded';
             this.runtime.startHats('mistwarpData_whenLoaded');
         } catch (e) {
-            state.saveStatus = `error: ${e.message}`;
+            state.saveStatus = `error: ${errorMessage(e)}`;
             throw e;
         }
     }
 
-    async get (args) {
+    async get (args: {KEY: Input}) {
         await this.load();
-        return stringify(getState(this.runtime).save[args.KEY]);
+        return stringify(getState(this.runtime).save[String(args.KEY)]);
     }
 
-    set (args) {
+    set (args: {KEY: Input; VALUE: Input}) {
         const key = String(args.KEY || '').trim();
         if (!key || key.length > 64 || key.startsWith('$')) {
             throw new Error('Save key must be 1 to 64 characters and cannot start with $');
@@ -239,12 +262,13 @@ class MistWarpData {
                 value: state.save,
                 requestId: requestId()
             }]);
-            state.save = result.value || {};
+            if (!record(result) || (result.value && !record(result.value))) throw new Error('Invalid save response');
+            state.save = record(result.value) ? result.value : {};
             state.saveRevision = Number(result.revision) || state.saveRevision;
             state.saveStatus = 'saved';
             this.runtime.startHats('mistwarpData_whenSaved');
         } catch (e) {
-            state.saveStatus = `error: ${e.message}`;
+            state.saveStatus = `error: ${errorMessage(e)}`;
             throw e;
         }
     }
@@ -260,7 +284,9 @@ class MistWarpData {
 }
 
 class MistWarpMultiplayer {
-    constructor (runtime) {
+    runtime: Runtime;
+
+    constructor (runtime: Runtime) {
         this.runtime = runtime;
     }
 
@@ -371,12 +397,12 @@ class MistWarpMultiplayer {
         };
     }
 
-    async connect (args) {
+    async connect (args: {ROOM: Input}) {
         const result = await getHost(this.runtime).call('multiplayer.connect', [String(args.ROOM || 'main')]);
-        getState(this.runtime).connected = Boolean(result && result.connected);
-        getState(this.runtime).self = result && result.self ? result.self : '';
-        getState(this.runtime).players = Object.fromEntries(((result && result.players) || []).map(player =>
-            [player.id, player]));
+        getState(this.runtime).connected = Boolean(record(result) && result.connected);
+        getState(this.runtime).self = record(result) && typeof result.self === 'string' ? result.self : '';
+        getState(this.runtime).players = Object.fromEntries((record(result) && players(result.players) ? result.players : []).map(player =>
+            [player.id, player] as const));
         getState(this.runtime).knownPlayers = {
             ...getState(this.runtime).knownPlayers,
             ...getState(this.runtime).players
@@ -408,38 +434,38 @@ class MistWarpMultiplayer {
         return getState(this.runtime).statePlayer;
     }
 
-    playerInRoom (args) {
+    playerInRoom (args: {PLAYER: Input}) {
         return Object.prototype.hasOwnProperty.call(getState(this.runtime).players, String(args.PLAYER || ''));
     }
 
-    playerUsername (args) {
+    playerUsername (args: {PLAYER: Input}) {
         const id = String(args.PLAYER || '');
         const state = getState(this.runtime);
         const player = state.players[id] || state.knownPlayers[id];
         return player && player.username ? player.username : '';
     }
 
-    playerAccount (args) {
+    playerAccount (args: {PLAYER: Input}) {
         const id = String(args.PLAYER || '');
         const state = getState(this.runtime);
         const player = state.players[id] || state.knownPlayers[id];
         return player && player.userId ? player.userId : id;
     }
 
-    setState (args) {
+    setState (args: {VALUE: Input}) {
         const value = parseJSON(args.VALUE);
-        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('State must be a JSON object');
+        if (!record(value) || Array.isArray(value)) throw new Error('State must be a JSON object');
         getState(this.runtime).myState = value;
         return getHost(this.runtime).call('multiplayer.setState', [value]);
     }
 
-    setPosition (args) {
+    setPosition (args: {X: Input; Y: Input}) {
         const state = getState(this.runtime);
         state.myState = {...state.myState, x: Number(args.X) || 0, y: Number(args.Y) || 0};
         return getHost(this.runtime).call('multiplayer.setState', [state.myState]);
     }
 
-    setValue (args) {
+    setValue (args: {KEY: Input; VALUE: Input}) {
         const key = String(args.KEY || '').trim();
         if (!key || key.length > 64 || key.startsWith('$')) {
             throw new Error('State key must be 1 to 64 characters and cannot start with $');
@@ -453,22 +479,22 @@ class MistWarpMultiplayer {
         return getState(this.runtime).changedPlayer;
     }
 
-    playerState (args) {
+    playerState (args: {PLAYER: Input}) {
         const player = getState(this.runtime).players[String(args.PLAYER || '')];
         return player ? JSON.stringify(player.state || {}) : '';
     }
 
-    playerValue (args) {
+    playerValue (args: {PLAYER: Input; KEY: Input}) {
         const player = getState(this.runtime).players[String(args.PLAYER || '')];
         return player ? stringify((player.state || {})[String(args.KEY || '')]) : '';
     }
 
-    playerX (args) {
+    playerX (args: {PLAYER: Input}) {
         const player = getState(this.runtime).players[String(args.PLAYER || '')];
         return Number(player && player.state && player.state.x) || 0;
     }
 
-    playerY (args) {
+    playerY (args: {PLAYER: Input}) {
         const player = getState(this.runtime).players[String(args.PLAYER || '')];
         return Number(player && player.state && player.state.y) || 0;
     }
@@ -481,14 +507,14 @@ class MistWarpMultiplayer {
         return JSON.stringify(Object.keys(getState(this.runtime).players));
     }
 
-    sendEvent (args) {
+    sendEvent (args: {NAME: Input; VALUE: Input}) {
         return getHost(this.runtime).call('multiplayer.sendEvent', [{
             name: String(args.NAME || ''),
             value: parseSaveValue(args.VALUE)
         }]);
     }
 
-    sendEventTo (args) {
+    sendEventTo (args: {NAME: Input; VALUE: Input; PLAYER: Input}) {
         return getHost(this.runtime).call('multiplayer.sendEvent', [{
             name: String(args.NAME || ''),
             value: parseSaveValue(args.VALUE),
@@ -514,7 +540,9 @@ class MistWarpMultiplayer {
 }
 
 class MistWarpMarketplace {
-    constructor (runtime) {
+    runtime: Runtime;
+
+    constructor (runtime: Runtime) {
         this.runtime = runtime;
     }
 
@@ -626,7 +654,7 @@ class MistWarpMarketplace {
         return getHost(this.runtime).call('marketplace.open', []);
     }
 
-    defineProduct (args) {
+    defineProduct (args: {PRODUCT: Input; NAME: Input; PRICE: Input; ITEM: Input}) {
         return getHost(this.runtime).call('marketplace.configure', [{
             id: String(args.PRODUCT || ''),
             name: String(args.NAME || ''),
@@ -636,11 +664,11 @@ class MistWarpMarketplace {
         }]);
     }
 
-    async purchase (args) {
+    async purchase (args: {PRODUCT: Input}) {
         const productId = String(args.PRODUCT || '');
         const host = getHost(this.runtime);
         const result = await host.call('marketplace.purchase', [productId]);
-        const status = result && result.status ? result.status : 'complete';
+        const status = record(result) && typeof result.status === 'string' && result.status ? result.status : 'complete';
         const state = getState(this.runtime);
         state.purchaseStatus = status;
         if (status === 'purchased' || status === 'complete') {
@@ -651,7 +679,7 @@ class MistWarpMarketplace {
         }
     }
 
-    async owns (args) {
+    async owns (args: {PRODUCT: Input}) {
         const productId = String(args.PRODUCT || '');
         if (!productId) return false;
         const host = getHost(this.runtime);
@@ -675,7 +703,9 @@ class MistWarpMarketplace {
 }
 
 class MistWarpInventory {
-    constructor (runtime) {
+    runtime: Runtime;
+
+    constructor (runtime: Runtime) {
         this.runtime = runtime;
     }
 
@@ -777,9 +807,9 @@ class MistWarpInventory {
         }));
     }
 
-    _setInventory (result) {
+    _setInventory (result: unknown) {
         const state = getState(this.runtime);
-        state.inventory = result && Array.isArray(result.items) ? result.items : [];
+        state.inventory = record(result) && array(result.items) ? result.items : [];
         state.inventoryStatus = 'loaded';
         this.runtime.startHats('mistwarpInventory_whenLoaded');
     }
@@ -790,7 +820,7 @@ class MistWarpInventory {
         try {
             this._setInventory(await getHost(this.runtime).call('inventory.load', []));
         } catch (e) {
-            state.inventoryStatus = `error: ${e.message}`;
+            state.inventoryStatus = `error: ${errorMessage(e)}`;
             throw e;
         }
     }
@@ -799,37 +829,40 @@ class MistWarpInventory {
         return JSON.stringify(getState(this.runtime).inventory);
     }
 
-    _item (id) {
+    _item (id: Input): {
+        id?: string; itemId?: string; quantity?: string | number; visual?: {url?: string} | null
+    } | undefined {
         const key = String(id || '');
-        return getState(this.runtime).inventory.find(item => {
-            if (!item) return false;
+        const entry = getState(this.runtime).inventory.find(item => {
+            if (!isItem(item)) return false;
             if (item.id === key) return true;
             if (item.itemId === key) return true;
             if (typeof item.id === 'string' && item.id.split(':').pop() === key) return true;
             return false;
         });
+        return isItem(entry) ? entry : undefined;
     }
 
-    owns (args) {
+    owns (args: {ITEM: Input}) {
         return Boolean(this._item(args.ITEM));
     }
 
-    quantity (args) {
+    quantity (args: {ITEM: Input}) {
         const item = this._item(args.ITEM);
         return item ? Number(item.quantity) || 0 : 0;
     }
 
-    itemJSON (args) {
+    itemJSON (args: {ITEM: Input}) {
         const item = this._item(args.ITEM);
         return item ? JSON.stringify(item) : '';
     }
 
-    itemImage (args) {
+    itemImage (args: {ITEM: Input}) {
         const item = this._item(args.ITEM);
         return item && item.visual && item.visual.url ? item.visual.url : '';
     }
 
-    async showItem (args, util) {
+    async showItem (args: {ITEM: Input}, util: Util) {
         const item = this._item(args.ITEM);
         if (!item || !item.visual || !item.visual.url) {
             throw new Error('Load the inventory and choose an owned item first');
@@ -837,14 +870,14 @@ class MistWarpInventory {
         await showImageOnTarget(this.runtime, util, item.visual.url, `MistWarp item ${item.id}`);
     }
 
-    async award (args) {
+    async award (args: {ITEM: Input}) {
         this._setInventory(await getHost(this.runtime).call('inventory.grant', [{
             item: String(args.ITEM || ''),
             requestId: requestId()
         }]));
     }
 
-    defineItem (args) {
+    defineItem (args: {ITEM: Input; NAME: Input; IMAGE: Input}) {
         return getHost(this.runtime).call('inventory.configureItem', [{
             id: String(args.ITEM || ''),
             name: String(args.NAME || ''),
@@ -853,7 +886,7 @@ class MistWarpInventory {
         }]);
     }
 
-    defineCostumeItem (args, util) {
+    defineCostumeItem (args: {ITEM: Input; NAME: Input}, util: Util) {
         const costume = util.target.getCostumes()[util.target.currentCostume];
         if (!costume || !costume.assetId || !costume.dataFormat) throw new Error('This sprite has no current costume');
         return getHost(this.runtime).call('inventory.configureItem', [{
@@ -864,15 +897,15 @@ class MistWarpInventory {
         }]);
     }
 
-    setPolicy (args) {
+    setPolicy (args: {MODE: Input}) {
         return getHost(this.runtime).call('inventory.setPolicy', [String(args.MODE || 'none')]);
     }
 
-    allowItem (args) {
+    allowItem (args: {ITEM: Input}) {
         return getHost(this.runtime).call('inventory.allowItem', [String(args.ITEM || '')]);
     }
 
-    allowProject (args) {
+    allowProject (args: {PROJECT: Input}) {
         return getHost(this.runtime).call('inventory.allowProject', [String(args.PROJECT || '')]);
     }
 
@@ -881,7 +914,7 @@ class MistWarpInventory {
     }
 }
 
-module.exports = {
+export = {
     MistWarpPlayers,
     MistWarpMultiplayer,
     MistWarpData,

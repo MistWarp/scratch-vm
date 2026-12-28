@@ -353,3 +353,38 @@ test('Runtime manages products and test entitlements', () => {
 
     vm.quit();
 });
+
+test('Games parent bridge accepts replies only from the parent and matches request ids', async t => {
+    const previous = global.window;
+    const messages = [];
+    const callbacks = [];
+    const parent = {postMessage: message => messages.push(message)};
+    global.window = {parent, addEventListener: (name, callback) => callbacks.push(callback)};
+    t.after(() => {
+        if (previous === undefined) delete global.window;
+        else global.window = previous;
+    });
+    t.mock.timers.enable({apis: ['setTimeout']});
+    const runtime = {startHats: t.mock.fn()};
+    const {getHost, getState} = require('../../src/extensions/mistwarp_games/core');
+    const host = getHost(runtime);
+    const deliver = (data, source = parent) => callbacks.forEach(callback => callback({source, data}));
+    const user = {username: 'guest', loggedIn: true, id: '42'};
+    deliver({type: 'mw:games-user', user}, {});
+    assert.equal(host.getUser().loggedIn, false);
+    deliver({type: 'mw:games-user', user});
+    await host.whenReady();
+    assert.deepEqual(host.getUser(), user);
+    const response = host.call('data.load', []);
+    const id = messages.at(-1).id;
+    const reply = {type: 'mw:games-result', id, ok: true};
+    deliver({...reply, result: 'other frame'}, {});
+    deliver({...reply, id: String(id), result: 'wrong id'});
+    deliver({...reply, result: {revision: 1}});
+    assert.deepEqual(await response, {revision: 1});
+    deliver({type: 'mw:games-event', event: {type: 'player_joined', player: null}});
+    assert.equal(runtime.startHats.mock.callCount(), 0);
+    deliver({type: 'mw:games-event', event: {type: 'player_joined', player: {id: '7'}}});
+    assert.equal(getState(runtime).joinedPlayer, '7');
+    assert.equal(runtime.startHats.mock.callCount(), 1);
+});
