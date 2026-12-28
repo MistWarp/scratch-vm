@@ -61,7 +61,11 @@ interface Category {
     id: string;
     blocks: {info: {opcode: string; blockType: string; branchCount?: number}}[];
 }
+import type Sampler = require('../engine/tw-sampler');
 type Runtime = {
+    debug: boolean;
+    sampler: Sampler;
+    compiledRawSource: boolean;
     extensionManager?: {
         projectCodeAllowed?: boolean;
         isExtensionLoaded (id: string): boolean;

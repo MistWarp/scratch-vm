@@ -48,6 +48,13 @@ interface ReusedValue {
     variable: VariableRef | null;
 }
 interface Inputs {
+    fields?: Record<string, string>;
+    mutation?: {itemcount?: string | number};
+    effect?: string;
+    format?: string;
+    blockType?: string;
+    branchCount?: number;
+    operand?: IntermediateInput;
     target?: IntermediateInput;
     left?: IntermediateInput;
     right?: IntermediateInput;

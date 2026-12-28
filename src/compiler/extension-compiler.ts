@@ -60,7 +60,7 @@ const CAST_METHODS = Object.freeze({
     toString: 'string',
     toBoolean: 'boolean',
     toRaw: 'raw'
-});
+} as const);
 
 /**
  * @param {*} token A token from `args`, or a bare argument name.

@@ -21,8 +21,7 @@ interface Context {block: Block | null; pure: boolean}
 interface Site {block: Block; loop: Loop | null}
 interface Use {node: Input; value: Value}
 interface Store {block: Block; value: Value}
-declare function require (path: './jsgen'): {PROMOTION_SAFE_INPUT: ReadonlySet<Input['opcode']>};
-const JSGenerator = require('./jsgen');
+import JSGenerator = require('./jsgen');
 const isArray: (value: unknown) => value is unknown[] = Array.isArray;
 const required = <T>(value: T | undefined): T => {
     if (value === undefined) throw new TypeError('Missing compiler operand');

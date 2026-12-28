@@ -1,15 +1,12 @@
 import type IR = require('./intermediate');
-import type Target = require('../sprites/rendered-target');
 type Script = InstanceType<typeof IR.IntermediateScript>;
-type Representation = InstanceType<typeof IR.IntermediateRepresentation>;
 type Factory = NonNullable<Script['cachedCompileResult']>;
 import generator = require('./irgen');
 type Thread = ConstructorParameters<typeof generator.IRGenerator>[0];
 const {IRGenerator} = generator;
 import optimizer = require('./iroptimizer');
 const {IROptimizer} = optimizer;
-declare function require (path: './jsgen'): new (script: Script, ir: Representation, target: Target) => {compile (): Factory};
-const JSGenerator = require('./jsgen');
+import JSGenerator = require('./jsgen');
 import reuseValues = require('./irreuse');
 
 const compile = (thread: Thread) => {
