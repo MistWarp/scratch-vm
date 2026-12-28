@@ -4,9 +4,10 @@ import fs from 'node:fs';
 import {createRequire} from 'node:module';
 import path from 'node:path';
 
+execFileSync(process.execPath, ['scripts/stage-package.mjs'], {stdio: 'inherit'});
 const cwd = fs.mkdtempSync(path.resolve('dist/package-test-'));
 try {
-    const [pack] = JSON.parse(execFileSync('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', cwd]));
+    const [pack] = JSON.parse(execFileSync('npm', ['pack', './dist/package', '--ignore-scripts', '--json', '--pack-destination', cwd]));
     const files = new Set(pack.files.map(file => file.path));
     assert(![...files].some(file => file.startsWith('src/')));
     for (const entry of ['extension-worker', 'tw-iframe-extension-worker-entry', 'tw-load-script-as-plain-text']) {
