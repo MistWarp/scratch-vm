@@ -1,3 +1,49 @@
+import type Variable = require('../engine/variable');
+
+type Kind = '' | 'list';
+type Id = string | null | undefined;
+type Field = {id?: string | null; value: string | number | boolean};
+type Variables = Record<string, Variable>;
+interface Block {
+    opcode: string;
+    inputs: Record<string, {block: string | null}>;
+    fields: Record<string, Field>;
+    mutation?: {proccode?: string} | null;
+    shadow?: boolean;
+    next?: string | null;
+}
+interface Summary {
+    flows: string[];
+    sinks: string[];
+    declarations: number;
+    stageDeclarations: number;
+}
+interface Target {
+    variables: Variables;
+    isOriginal: boolean;
+    declRevision: number;
+    blocks: {
+        _blocks: Record<string, Block>;
+        _scripts: string[];
+        _cache: {nameFlow?: Summary};
+        populateProcedureCache (): void;
+        forgetCompiledScripts (): void;
+        getProcedureParamNamesIdsAndDefaults (code: Id): [string[], string[], unknown[]] | null;
+    };
+}
+type Stage = Target | null | undefined;
+interface Runtime {
+    nameFlowStale: boolean;
+    targets: Target[];
+    getTargetForStage (): Stage;
+    getAddonBlock (code: Id): unknown;
+}
+interface State {
+    summaries: Summary[];
+    reached: Set<string>;
+    usable: Set<string> | null;
+}
+
 const NAME_INPUTS = new Map([
     ['looks_switchcostumeto', 'COSTUME'],
     ['looks_switchbackdropto', 'BACKDROP'],
@@ -7,7 +53,7 @@ const NAME_INPUTS = new Map([
     ['sensing_keypressed', 'KEY_OPTION']
 ]);
 
-const STORES = new Map([
+const STORES = new Map<string, [string, string, Kind]>([
     ['data_setvariableto', ['VARIABLE', 'VALUE', '']],
     ['data_addtolist', ['LIST', 'ITEM', 'list']],
     ['data_insertatlist', ['LIST', 'ITEM', 'list']],
@@ -72,19 +118,19 @@ const WHOLE_NUMBER = /^-?\d+$/;
 
 const ANYTHING = '*';
 
-const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+const hasOwn = (object: object, key: string) => Object.prototype.hasOwnProperty.call(object, key);
 
-const variableKeyOf = id => `i:${id}`;
+const variableKeyOf = (id: Id) => `i:${id}`;
 
-const nameKeyOf = name => `n:${name}`;
+const nameKeyOf = (name: Field['value']) => `n:${name}`;
 
-const storeKeyOf = (field, variable) => (variable.id === field.id ? variableKeyOf(field.id) : true);
+const storeKeyOf = (field: Field, variable: Variable) => (variable.id === field.id ? variableKeyOf(field.id) : true);
 
-const argumentKeyOf = (procedureCode, name) => `a:${procedureCode}\n${name}`;
+const argumentKeyOf = (procedureCode: Id, name: Field['value']) => `a:${procedureCode}\n${name}`;
 
-const returnKeyOf = procedureCode => `r:${procedureCode}`;
+const returnKeyOf = (procedureCode: Id) => `r:${procedureCode}`;
 
-const findVariableByName = (variables, name, type) => {
+const findVariableByName = (variables: Variables, name: Field['value'], type: Kind) => {
     for (const id in variables) {
         if (!hasOwn(variables, id)) continue;
         const variable = variables[id];
@@ -93,8 +139,8 @@ const findVariableByName = (variables, name, type) => {
     return null;
 };
 
-const findVariable = (target, stage, field, type) => {
-    const id = field.id;
+const findVariable = (target: Target, stage: Stage, field: Field, type: Kind) => {
+    const id = String(field.id);
     if (hasOwn(target.variables, id)) return target.variables[String(id)];
     const otherStage = stage && stage !== target ? stage : null;
     if (otherStage && hasOwn(otherStage.variables, id)) return otherStage.variables[String(id)];
@@ -102,7 +148,7 @@ const findVariable = (target, stage, field, type) => {
         (otherStage && findVariableByName(otherStage.variables, field.value, type));
 };
 
-const addFieldKeys = (target, stage, field, type, out) => {
+const addFieldKeys = (target: Target, stage: Stage, field: Field, type: Kind, out: string[]) => {
     if (!field) return null;
     const variable = findVariable(target, stage, field, type);
     out.push(variableKeyOf(field.id));
@@ -110,7 +156,7 @@ const addFieldKeys = (target, stage, field, type, out) => {
     return variable;
 };
 
-const addSources = (target, stage, block, procedureCode, out) => {
+const addSources = (target: Target, stage: Stage, block: Block, procedureCode: Id, out: string[]) => {
     switch (block.opcode) {
     case 'data_variable':
         addFieldKeys(target, stage, block.fields.VARIABLE, '', out);
@@ -134,28 +180,28 @@ const addSources = (target, stage, block, procedureCode, out) => {
     }
 };
 
-const summarize = (runtime, target, stage) => {
+const summarize = (runtime: Runtime, target: Target, stage: Stage) => {
     const container = target.blocks;
     const blocks = container._blocks;
-    const sinks = [];
-    const flows = [];
-    let procedureCode = null;
+    const sinks: string[] = [];
+    const flows: string[] = [];
+    let procedureCode: Id = null;
 
-    const sourcesOf = (block, inputName) => {
-        const out = [];
+    const sourcesOf = (block: Block, inputName: string) => {
+        const out: string[] = [];
         const input = block.inputs[inputName];
-        const child = input && blocks[input.block];
+        const child = input && blocks[String(input.block)];
         if (child) addSources(target, stage, child, procedureCode, out);
         return out;
     };
 
-    const flowInto = (key, block, inputName) => {
+    const flowInto = (key: string, block: Block, inputName: string) => {
         for (const source of sourcesOf(block, inputName)) flows.push(key, source);
     };
 
-    const storeInto = (block, fieldName, inputName, type) => {
+    const storeInto = (block: Block, fieldName: string, inputName: string, type: Kind) => {
         const field = block.fields[fieldName];
-        const keys = [];
+        const keys: string[] = [];
         const variable = addFieldKeys(target, stage, field, type, keys);
         if (keys.length === 0) return;
         const nameKey = nameKeyOf(variable ? variable.name : field.value);
@@ -167,13 +213,13 @@ const summarize = (runtime, target, stage) => {
         }
     };
 
-    const sinkEverything = block => {
+    const sinkEverything = (block: Block) => {
         for (const inputName in block.inputs) {
             if (!hasOwn(block.inputs, inputName)) continue;
             for (const source of sourcesOf(block, inputName)) {
                 if (source !== ANYTHING) sinks.push(source);
             }
-            const child = blocks[block.inputs[inputName].block];
+            const child = blocks[String(block.inputs[inputName].block)];
             const constantField = child && CONSTANT_FIELDS.get(child.opcode);
             if (constantField && child.fields[constantField]) {
                 sinks.push(nameKeyOf(child.fields[constantField].value));
@@ -190,7 +236,7 @@ const summarize = (runtime, target, stage) => {
         }
     };
 
-    const visit = block => {
+    const visit = (block: Block) => {
         const opcode = block.opcode;
 
         const store = STORES.get(opcode);
@@ -230,19 +276,19 @@ const summarize = (runtime, target, stage) => {
 
     container.populateProcedureCache();
 
-    const visited = new Set();
-    const pending = [];
-    const walk = topId => {
+    const visited = new Set<string>();
+    const pending: string[] = [];
+    const walk = (topId: string) => {
         const top = blocks[topId];
         if (!top || visited.has(topId)) return;
         procedureCode = null;
         if (top.opcode === 'procedures_definition' && top.inputs.custom_block) {
-            const prototype = blocks[top.inputs.custom_block.block];
+            const prototype = blocks[String(top.inputs.custom_block.block)];
             if (prototype && prototype.mutation) procedureCode = prototype.mutation.proccode;
         }
         pending.push(topId);
         while (pending.length > 0) {
-            const id = pending.pop();
+            const id = pending.pop()!;
             const block = blocks[id];
             if (!block || visited.has(id)) continue;
             visited.add(id);
@@ -267,7 +313,7 @@ const summarize = (runtime, target, stage) => {
     return {sinks, flows, declarations: target.declRevision, stageDeclarations: stage ? stage.declRevision : 0};
 };
 
-const summarizeOrPreserve = (runtime, target, stage) => {
+const summarizeOrPreserve = (runtime: Runtime, target: Target, stage: Stage) => {
     try {
         return summarize(runtime, target, stage);
     } catch (error) {
@@ -280,9 +326,9 @@ const summarizeOrPreserve = (runtime, target, stage) => {
     }
 };
 
-const solve = summaries => {
-    const incoming = new Map();
-    const pending = [];
+const solve = (summaries: Summary[]) => {
+    const incoming = new Map<string, string[]>();
+    const pending: string[] = [];
     for (const {sinks, flows} of summaries) {
         for (const key of sinks) pending.push(key);
         for (let i = 0; i < flows.length; i += 2) {
@@ -295,9 +341,9 @@ const solve = summaries => {
         }
     }
 
-    const reached = new Set();
+    const reached = new Set<string>();
     while (pending.length > 0) {
-        const key = pending.pop();
+        const key = pending.pop()!;
         if (reached.has(key)) continue;
         reached.add(key);
         const sources = incoming.get(key);
@@ -308,7 +354,7 @@ const solve = summaries => {
     return reached;
 };
 
-const sameKeys = (a, b) => {
+const sameKeys = (a: Set<string>, b: Set<string>) => {
     if (a.size !== b.size) return false;
     for (const key of a) {
         if (!b.has(key)) return false;
@@ -316,14 +362,14 @@ const sameKeys = (a, b) => {
     return true;
 };
 
-const states = new WeakMap();
+const states = new WeakMap<Runtime, State>();
 
-const namesReachingLookups = runtime => {
+const namesReachingLookups = (runtime: Runtime) => {
     runtime.nameFlowStale = false;
     const stage = runtime.getTargetForStage();
     const stageDeclarations = stage ? stage.declRevision : 0;
     const previous = states.get(runtime);
-    const summaries = [];
+    const summaries: Summary[] = [];
     let unchanged = !!previous;
     for (const target of runtime.targets) {
         if (!target.isOriginal) continue;
@@ -336,10 +382,10 @@ const namesReachingLookups = runtime => {
         ) {
             cache.nameFlow = summarizeOrPreserve(runtime, target, stage);
         }
-        if (unchanged && previous.summaries[summaries.length] !== cache.nameFlow) unchanged = false;
-        summaries.push(cache.nameFlow);
+        if (unchanged && previous && previous.summaries[summaries.length] !== cache.nameFlow) unchanged = false;
+        summaries.push(cache.nameFlow!);
     }
-    if (unchanged && previous.summaries.length === summaries.length) return previous.usable;
+    if (unchanged && previous && previous.summaries.length === summaries.length) return previous.usable;
 
     const reached = solve(summaries);
     if (previous && !sameKeys(previous.reached, reached)) {
@@ -352,7 +398,7 @@ const namesReachingLookups = runtime => {
     return usable;
 };
 
-const refreshNameFlow = runtime => {
+const refreshNameFlow = (runtime: Runtime) => {
     if (states.has(runtime)) {
         namesReachingLookups(runtime);
     } else {
@@ -360,7 +406,7 @@ const refreshNameFlow = runtime => {
     }
 };
 
-module.exports = {
+export = {
     WHOLE_NUMBER,
     storeKeyOf,
     argumentKeyOf,
