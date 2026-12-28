@@ -1,3 +1,5 @@
+import type Target = require('../engine/target');
+
 declare namespace Sprite {
     interface Media {
         name: string;
@@ -25,7 +27,7 @@ declare namespace Sprite {
         dispose (): void;
     }
     type Block = Parameters<typeof newBlockIds>[0][number] & {opcode: string};
-    interface BlockStore {
+    interface BlockStore extends Target.BlockStore {
         _blocks: Record<string, Block>;
         createBlock (block: Block): void;
         updateAssetName (from: string, to: string, type: 'sound' | 'costume' | 'backdrop'): void;

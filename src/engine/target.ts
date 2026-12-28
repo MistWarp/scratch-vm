@@ -1,13 +1,90 @@
+import type Sprite = require('../sprites/sprite');
+type Kind = Variable['type'];
+type Variables = Record<string, Variable>;
+type Reference = {type: Kind; referencingField: {id: string; value: string}};
+type References = Record<string, Reference[]>;
+type CommentChange = Partial<Pick<Comment, 'text' | 'x' | 'y' | 'width' | 'height' | 'minimized' | 'blockId'>>;
+const emptyDictionary = <T> (): Record<string, T> => {
+    const dictionary: Record<string, T> = {};
+    Reflect.setPrototypeOf(dictionary, null);
+    return dictionary;
+};
+const hasChange = <K extends keyof CommentChange>(change: CommentChange, key: K):
+    change is CommentChange & Pick<Comment, K> => Object.prototype.hasOwnProperty.call(change, key);
+const applyChange = <K extends keyof CommentChange> (comment: Comment, change: CommentChange, key: K) => {
+    if (hasChange(change, key)) {
+        const fields: Pick<Comment, K> = change;
+        comment[key] = fields[key];
+    }
+};
+type ScriptState = {
+    thread: {inThreadList: boolean} | null;
+    result: object | null;
+    instance: {stage?: Target; checks: (() => boolean)[]} | null;
+    toJSON (): void;
+};
+interface Events {
+    on <Args extends unknown[]>(event: string, listener: (...args: Args) => void): this;
+    off <Args extends unknown[]>(event: string, listener: (...args: Args) => void): this;
+    emit (event: string, ...args: unknown[]): boolean;
+    once <Args extends unknown[]>(event: string, listener: (...args: Args) => void): this;
+    removeListener <Args extends unknown[]>(event: string, listener: (...args: Args) => void): this;
+    removeAllListeners (event?: string): this;
+    listenerCount (event: string): number;
+}
+declare namespace Target {
+    interface BlockStore {
+        revision: number;
+        getBlock (id: string): (Sprite.Block & {comment?: string}) | undefined;
+        resetCache (): void;
+        updateSensingOfReference (oldName: string, newName: string, target: string): boolean;
+        getAllVariableAndListReferences (blocks?: Sprite.Block[] | Record<string, Sprite.Block> | null,
+            broadcasts?: boolean): References;
+    }
+    interface Runtime {
+        nameFlowStale: boolean;
+        targets: Target[];
+        getTargetForStage (): Target | undefined;
+        addCloudVariable (): void;
+        removeCloudVariable (): void;
+        canAddCloudVariable (): boolean;
+        ioDevices: {
+            cloud: {
+                requestCreateVariable (variable: Variable): void;
+                requestRenameVariable (from: string, to: string): void;
+                requestDeleteVariable (name: string): void;
+            };
+        };
+        monitorBlocks: {
+            _blocks: Record<string, {targetId?: string | null}>;
+            getBlock (id: string): Sprite.Block | undefined;
+            _getBlockParams (block: Sprite.Block): Record<string, unknown>;
+            changeBlock (change: {id: string; element: 'field'; name: 'LIST' | 'VARIABLE'; value: string},
+                runtime: Runtime): void;
+            deleteBlock (id: string): void;
+        };
+        requestBlocksUpdate (): void;
+        requestUpdateMonitor (change: {id: string; params: Record<string, unknown>}): void;
+        requestRemoveMonitor (id: string): void;
+        requestRemoveMonitorByTargetId (id: string): void;
+        removeExecutable (target: Target): void;
+        createNewGlobalVariable (name: string, id: string, type: Kind): Variable;
+        getAllVarNamesOfType (type: Kind): string[];
+    }
+}
+declare function require (name: 'events'): new () => Events;
+declare function require (name: './blocks'): new (runtime: Target.Runtime) => Sprite.BlockStore;
+
 const EventEmitter = require('events');
 
 const Blocks = require('./blocks');
-const Variable = require('../engine/variable');
-const Comment = require('../engine/comment');
-const Frame = require('../engine/frame');
-const uid = require('../util/uid');
-const log = require('../util/log');
-const StringUtil = require('../util/string-util');
-const VariableUtil = require('../util/variable-util');
+import Variable = require('../engine/variable');
+import Comment = require('../engine/comment');
+import Frame = require('../engine/frame');
+import uid = require('../util/uid');
+import log = require('../util/log');
+import StringUtil = require('../util/string-util');
+import VariableUtil = require('../util/variable-util');
 
 /**
  * @fileoverview
@@ -15,14 +92,31 @@ const VariableUtil = require('../util/variable-util');
  * Examples include sprites/clones or potentially physical-world devices.
  */
 
-class Target extends EventEmitter {
+class Target<R extends Target.Runtime = Target.Runtime> extends EventEmitter {
+    runtime: R;
+    id: string;
+    declare isOriginal?: boolean;
+    declare isStage?: boolean;
+    threadIds: Map<string, string> | null;
+    threadIdsFor: string | null;
+    blocks: Sprite.BlockStore;
+    variables: Variables;
+    comments: Record<string, Comment>;
+    frames: Record<string, Frame>;
+    _customState: Record<string, unknown>;
+    _edgeActivatedHatValues: Record<string, unknown>;
+    extensionStorage: Record<string, unknown>;
+    declRevision: number;
+    scriptStates: Map<string, ScriptState> | null;
+    scriptStatesFor: Record<string, object> | null;
+    _variableLookupCaches: {variables: Variables; byType: Record<string, Map<string, Variable>>} | null;
 
     /**
      * @param {Runtime} runtime Reference to the runtime.
      * @param {?Blocks} blocks Blocks instance for the blocks owned by this target.
      * @constructor
      */
-    constructor (runtime, blocks) {
+    constructor (runtime: R, blocks?: Sprite.BlockStore | null) {
         super();
 
         if (!blocks) {
@@ -104,7 +198,7 @@ class Target extends EventEmitter {
         if (this.isOriginal && this.runtime) this.runtime.nameFlowStale = true;
     }
 
-    installVariable (variable, id = variable.id) {
+    installVariable (variable: Variable, id = variable.id) {
         this.variables[id] = variable;
         this._variableLookupCaches = null;
         this.declRevision++;
@@ -134,13 +228,13 @@ class Target extends EventEmitter {
      * @param {*} newValue Value to store for edge-activated hat.
      * @return {*} The old value for the edge-activated hat.
      */
-    updateEdgeActivatedValue (blockId, newValue) {
+    updateEdgeActivatedValue (blockId: string, newValue: unknown) {
         const oldValue = this._edgeActivatedHatValues[blockId];
         this._edgeActivatedHatValues[blockId] = newValue;
         return oldValue;
     }
 
-    hasEdgeActivatedValue (blockId) {
+    hasEdgeActivatedValue (blockId: string) {
         return Object.prototype.hasOwnProperty.call(this._edgeActivatedHatValues, blockId);
     }
 
@@ -158,8 +252,8 @@ class Target extends EventEmitter {
      * @param {string} name Name of the variable.
      * @return {!Variable} Variable object.
      */
-    lookupOrCreateVariable (id, name) {
-        let variable = this.lookupVariableById(id);
+    lookupOrCreateVariable (id: string, name: string) {
+        let variable: Variable | null | undefined = this.lookupVariableById(id);
         if (variable) return variable;
 
         variable = this.lookupVariableByNameAndType(name, Variable.SCALAR_TYPE);
@@ -177,8 +271,8 @@ class Target extends EventEmitter {
      * @param {string} name Name of the variable.
      * @return {?Variable} Variable object.
      */
-    lookupBroadcastMsg (id, name) {
-        let broadcastMsg;
+    lookupBroadcastMsg (id: string | null, name?: string) {
+        let broadcastMsg: Variable | undefined;
         if (id) {
             broadcastMsg = this.lookupVariableById(id);
         } else if (name) {
@@ -206,7 +300,7 @@ class Target extends EventEmitter {
      * @param {string} name Name of the variable.
      * @return {?Variable} Variable object.
      */
-    lookupBroadcastByInputValue (name) {
+    lookupBroadcastByInputValue (name: string) {
         const vars = this.variables;
         for (const propName in vars) {
             if ((vars[propName].type === Variable.BROADCAST_MESSAGE_TYPE) &&
@@ -223,7 +317,7 @@ class Target extends EventEmitter {
      * @param {string} name Name of the variable.
      * @return {!Variable} Variable object.
      */
-    lookupVariableById (id) {
+    lookupVariableById (id: string) {
         // If we have a local copy, return it.
         if (Object.prototype.hasOwnProperty.call(this.variables, id)) {
             return this.variables[id];
@@ -246,7 +340,7 @@ class Target extends EventEmitter {
      * @param {?bool} skipStage Optional flag to skip checking the stage
      * @return {?Variable} Variable object if found, or null if not.
      */
-    lookupVariableByNameAndType (name, type, skipStage) {
+    lookupVariableByNameAndType (name: string, type?: Kind, skipStage?: boolean): Variable | null | undefined {
         if (typeof name !== 'string') return;
         if (typeof type !== 'string') type = Variable.SCALAR_TYPE;
         skipStage = skipStage || false;
@@ -254,7 +348,7 @@ class Target extends EventEmitter {
         const variables = this.variables;
         let caches = this._variableLookupCaches;
         if (caches === null || caches.variables !== variables) {
-            caches = this._variableLookupCaches = {variables, byType: Object.create(null)};
+            caches = this._variableLookupCaches = {variables, byType: emptyDictionary<Map<string, Variable>>()};
         }
         let cache = caches.byType[type];
         if (cache) {
@@ -263,7 +357,7 @@ class Target extends EventEmitter {
                 return cached;
             }
         } else {
-            cache = caches.byType[type] = new Map();
+            cache = caches.byType[type] = new Map<string, Variable>();
         }
 
         for (const varId in variables) {
@@ -291,8 +385,8 @@ class Target extends EventEmitter {
     * @param {!string} name Name of the list.
     * @return {!Varible} Variable object representing the found/created list.
      */
-    lookupOrCreateList (id, name) {
-        let list = this.lookupVariableById(id);
+    lookupOrCreateList (id: string, name: string) {
+        let list: Variable | null | undefined = this.lookupVariableById(id);
         if (list) return list;
 
         list = this.lookupVariableByNameAndType(name, Variable.LIST_TYPE);
@@ -312,7 +406,7 @@ class Target extends EventEmitter {
      * @param {boolean} isCloud Whether the variable to create has the isCloud flag set.
      * Additional checks are made that the variable can be created as a cloud variable.
      */
-    createVariable (id, name, type, isCloud) {
+    createVariable (id: string, name: string, type: Kind, isCloud?: boolean) {
         if (!Object.prototype.hasOwnProperty.call(this.variables, id)) {
             const newVariable = Variable.create(id, name, type, false);
             if (isCloud && this.isStage && this.runtime.canAddCloudVariable()) {
@@ -336,7 +430,8 @@ class Target extends EventEmitter {
      * @param {number} height The height of the comment when it is full size
      * @param {boolean} minimized Whether the comment is minimized.
      */
-    createComment (id, blockId, text, x, y, width, height, minimized) {
+    createComment (id: string, blockId: string | null, text: string, x: number, y: number, width: number,
+        height: number, minimized: boolean) {
         if (!Object.prototype.hasOwnProperty.call(this.comments, id)) {
             const newComment = new Comment(id, text, x, y,
                 width, height, minimized);
@@ -356,13 +451,13 @@ class Target extends EventEmitter {
         }
     }
 
-    updateComment (id, change) {
+    updateComment (id: string, change: CommentChange) {
         if (!Object.prototype.hasOwnProperty.call(this.comments, id)) return false;
         const comment = this.comments[id];
-        for (const key of ['text', 'x', 'y', 'width', 'height', 'minimized']) {
-            if (Object.prototype.hasOwnProperty.call(change, key)) comment[key] = change[key];
+        for (const key of ['text', 'x', 'y', 'width', 'height', 'minimized'] as const) {
+            applyChange(comment, change, key);
         }
-        if (Object.prototype.hasOwnProperty.call(change, 'blockId') && change.blockId !== comment.blockId) {
+        if (hasChange(change, 'blockId') && change.blockId !== comment.blockId) {
             const oldBlock = comment.blockId && this.blocks.getBlock(comment.blockId);
             if (oldBlock && oldBlock.comment === id) delete oldBlock.comment;
             comment.blockId = change.blockId;
@@ -374,7 +469,7 @@ class Target extends EventEmitter {
         return true;
     }
 
-    deleteComment (id, blockId) {
+    deleteComment (id: string, blockId?: string | null) {
         if (!Object.prototype.hasOwnProperty.call(this.comments, id)) return;
         const attachedTo = typeof blockId === 'undefined' ? this.comments[id].blockId : blockId;
         delete this.comments[id];
@@ -397,7 +492,8 @@ class Target extends EventEmitter {
      * @param {boolean} collapsed Whether the frame is collapsed.
      * @param {Array.<string>} blocks Ids of the blocks the frame swallowed when collapsed.
      */
-    createFrame (id, title, x, y, width, height, collapsed, blocks) {
+    createFrame (id: string, title: string, x: number, y: number, width: number, height: number,
+        collapsed: boolean, blocks: string[]) {
         const frame = new Frame(id, title, x, y, width, height, collapsed, blocks);
         if (!Object.prototype.hasOwnProperty.call(this.frames, frame.id)) {
             this.frames[frame.id] = frame;
@@ -409,7 +505,7 @@ class Target extends EventEmitter {
      * @param {string} id Id of variable to rename.
      * @param {string} newName New name for the variable.
      */
-    renameVariable (id, newName) {
+    renameVariable (id: string, newName: string) {
         if (Object.prototype.hasOwnProperty.call(this.variables, id)) {
             const variable = this.variables[id];
             if (variable.id === id) {
@@ -466,7 +562,7 @@ class Target extends EventEmitter {
      * Removes the variable with the given id from the dictionary of variables.
      * @param {string} id Id of variable to delete.
      */
-    deleteVariable (id) {
+    deleteVariable (id: string) {
         if (Object.prototype.hasOwnProperty.call(this.variables, id)) {
             // Get info about the variable before deleting it
             const deletedVariableName = this.variables[id].name;
@@ -493,7 +589,7 @@ class Target extends EventEmitter {
      */
     deleteMonitors () {
         this.runtime.requestRemoveMonitorByTargetId(this.id);
-        let targetSpecificMonitorBlockIds;
+        let targetSpecificMonitorBlockIds: string[];
         if (this.isStage) {
             // This only deletes global variables and not other stage monitors like backdrop number.
             targetSpecificMonitorBlockIds = Object.keys(this.variables);
@@ -515,7 +611,7 @@ class Target extends EventEmitter {
      * @return {?Variable} The duplicated variable, or null if
      * the original variable was not found.
      */
-    duplicateVariable (id, optKeepOriginalId) {
+    duplicateVariable (id: string, optKeepOriginalId?: boolean) {
         if (Object.prototype.hasOwnProperty.call(this.variables, id)) {
             const originalVariable = this.variables[id];
             const newVariable = Variable.createSibling(
@@ -525,7 +621,7 @@ class Target extends EventEmitter {
                 originalVariable.type,
                 originalVariable.isCloud
             );
-            if (newVariable.type === Variable.LIST_TYPE) {
+            if (newVariable.type === Variable.LIST_TYPE && Array.isArray(originalVariable.value)) {
                 newVariable.value = originalVariable.value.slice(0);
             } else {
                 newVariable.value = originalVariable.value;
@@ -543,13 +639,14 @@ class Target extends EventEmitter {
      * in this blocks container will be updated to refer to the corresponding new IDs.
      * @return {object} The duplicated dictionary of variables
      */
-    duplicateVariables (optBlocks) {
-        let allVarRefs;
+    duplicateVariables (optBlocks?: Sprite.BlockStore) {
+        let allVarRefs: References | undefined;
         if (optBlocks) {
             allVarRefs = optBlocks.getAllVariableAndListReferences();
         }
-        return Object.keys(this.variables).reduce((accum, varId) => {
+        return Object.keys(this.variables).reduce<Variables>((accum, varId) => {
             const newVariable = this.duplicateVariable(varId, !optBlocks);
+            if (!newVariable) throw new Error('Variable disappeared during duplication');
             accum[newVariable.id] = newVariable;
             if (optBlocks && allVarRefs) {
                 const currVarRefs = allVarRefs[varId];
@@ -566,14 +663,14 @@ class Target extends EventEmitter {
      * @param {object} data An object with sprite info data to set.
      * @abstract
      */
-    postSpriteInfo () {}
+    postSpriteInfo (..._args: object[]) {}
 
     /**
      * Retrieve custom state associated with this target and the provided state ID.
      * @param {string} stateId - specify which piece of state to retrieve.
      * @returns {*} the associated state, if any was found.
      */
-    getCustomState (stateId) {
+    getCustomState (stateId: string) {
         return this._customState[stateId];
     }
 
@@ -582,7 +679,7 @@ class Target extends EventEmitter {
      * @param {string} stateId - specify which piece of state to store on this target.
      * @param {*} newValue - the state value to store.
      */
-    setCustomState (stateId, newValue) {
+    setCustomState (stateId: string, newValue: unknown) {
         this._customState[stateId] = newValue;
     }
 
@@ -609,7 +706,7 @@ class Target extends EventEmitter {
      * @param {?bool} skipStage Optional flag to skip the stage.
      * @return {Array<string>} A list of variable names
      */
-    getAllVariableNamesInScopeByType (type, skipStage) {
+    getAllVariableNamesInScopeByType (type?: Kind, skipStage?: boolean): string[] {
         if (typeof type !== 'string') type = Variable.SCALAR_TYPE;
         skipStage = skipStage || false;
         const targetVariables = Object.values(this.variables)
@@ -619,6 +716,7 @@ class Target extends EventEmitter {
             return targetVariables;
         }
         const stage = this.runtime.getTargetForStage();
+        if (!stage) throw new Error('Missing stage for variable lookup');
         const stageVariables = stage.getAllVariableNamesInScopeByType(type);
         return targetVariables.concat(stageVariables);
     }
@@ -633,7 +731,8 @@ class Target extends EventEmitter {
      * variable name in the references being updated should be replaced with this new name.
      * If this parameter is not provided or is '', no name change occurs.
      */
-    mergeVariables (idToBeMerged, idToMergeWith, optReferencesToUpdate, optNewName) {
+    mergeVariables (idToBeMerged: string, idToMergeWith: string, optReferencesToUpdate?: Reference[],
+        optNewName?: string) {
         const referencesToChange = optReferencesToUpdate ||
             // TODO should there be a separate helper function that traverses the blocks
             // for all references for a given ID instead of doing the below..?
@@ -650,7 +749,7 @@ class Target extends EventEmitter {
      * that reference the given variable ID. The names and IDs of these variable
      * references will be updated to refer to the new (or pre-existing) global variable.
      */
-    shareLocalVariableToStage (varId, varRefs) {
+    shareLocalVariableToStage (varId: string, varRefs: Reference[]) {
         if (!this.runtime) return;
         const variable = this.variables[varId];
         if (!variable) {
@@ -665,6 +764,7 @@ class Target extends EventEmitter {
 
         // First check if we've already done the local to global transition for this
         // variable. If we have, merge it with the global variable we've already created.
+        if (!stage) throw new Error('Missing stage for shared variable');
         const varIdForStage = `StageVarFromLocal_${varId}`;
         let stageVar = stage.lookupVariableById(varIdForStage);
         // If a global var doesn't already exist, create a new one with a fresh name.
@@ -688,7 +788,7 @@ class Target extends EventEmitter {
      * @param {Target} sprite The sprite to share the variable with
      * @param {Array<object>} varRefs A list of all the variable references currently being shared.
      */
-    shareLocalVariableToSprite (varId, sprite, varRefs) {
+    shareLocalVariableToSprite (varId: string, sprite: Target, varRefs: Reference[]) {
         if (!this.runtime) return;
         if (this.isStage) return;
         const variable = this.variables[varId];
@@ -701,7 +801,7 @@ class Target extends EventEmitter {
         // Check if the receiving sprite already has a variable of the same name and type
         // and use the existing variable, otherwise create a new one.
         const existingLocalVar = sprite.lookupVariableByNameAndType(varName, varType);
-        let newVarId;
+        let newVarId: string;
         if (existingLocalVar) {
             newVarId = existingLocalVar.id;
         } else {
@@ -739,7 +839,8 @@ class Target extends EventEmitter {
      * potential conflicting references to variables.
      * @param {Target} receivingTarget The target receiving the variables
      */
-    resolveVariableSharingConflictsWithTarget (blocks, receivingTarget) {
+    resolveVariableSharingConflictsWithTarget (blocks: Sprite.Block[] | Record<string, Sprite.Block>,
+        receivingTarget: Target) {
         if (this.isStage) return;
 
         // Get all the variable references in the given list of blocks
@@ -789,7 +890,7 @@ class Target extends EventEmitter {
         const stage = this.runtime.getTargetForStage();
         if (!stage || !stage.variables) return;
 
-        const renameConflictingLocalVar = (id, name, type) => {
+        const renameConflictingLocalVar = (id: string, name: string, type: Kind) => {
             const conflict = stage.lookupVariableByNameAndType(name, type);
             if (conflict) {
                 const newName = StringUtil.unusedName(
@@ -802,20 +903,20 @@ class Target extends EventEmitter {
         };
 
         const allReferences = this.blocks.getAllVariableAndListReferences(null, true);
-        const unreferencedLocalVarIds = [];
+        const unreferencedLocalVarIds: string[] = [];
         if (Object.keys(this.variables).length > 0) {
             for (const localVarId in this.variables) {
                 if (!Object.prototype.hasOwnProperty.call(this.variables, localVarId)) continue;
                 if (!allReferences[localVarId]) unreferencedLocalVarIds.push(localVarId);
             }
         }
-        const conflictIdsToReplace = Object.create(null);
-        const conflictNamesToReplace = Object.create(null);
+        const conflictIdsToReplace = emptyDictionary<string>();
+        const conflictNamesToReplace = emptyDictionary<string>();
 
         // Cache the list of all variable names by type so that we don't need to
         // re-calculate this in every iteration of the following loop.
-        const varNamesByType = {};
-        const allVarNames = type => {
+        const varNamesByType: Partial<Record<Kind, string[]>> = {};
+        const allVarNames = (type: Kind) => {
             const namesOfType = varNamesByType[type];
             if (namesOfType) return namesOfType;
             varNamesByType[type] = this.runtime.getAllVarNamesOfType(type);
@@ -908,4 +1009,4 @@ class Target extends EventEmitter {
 
 }
 
-module.exports = Target;
+export = Target;

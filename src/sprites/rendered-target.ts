@@ -1,7 +1,4 @@
 import type Sprite = require('./sprite');
-import type Variable = require('../engine/variable');
-import type Comment = require('../engine/comment');
-import type Frame = require('../engine/frame');
 
 const hasInfo = <K extends keyof SpriteInfo>(info: SpriteInfo, key: K): info is SpriteInfo & Required<Pick<SpriteInfo, K>> =>
     Object.prototype.hasOwnProperty.call(info, key);
@@ -31,7 +28,7 @@ interface Renderer {
     setDrawableOrder (id: Drawable, order: number, group: string, relative?: boolean): number;
 }
 declare namespace RenderedTarget {
-    interface Runtime {
+    interface Runtime extends Target.Runtime {
         renderer?: Renderer | null;
         audioEngine?: {createBank (): Sprite.Bank} | null;
         targets: RenderedTarget[];
@@ -39,7 +36,7 @@ declare namespace RenderedTarget {
         stageWidth: number;
         stageHeight: number;
         runtimeOptions: {fencing: boolean};
-        ioDevices: {mouse?: {getClientX (): number; getClientY (): number}};
+        ioDevices: Target.Runtime['ioDevices'] & {mouse?: {getClientX (): number; getClientY (): number}};
         getSpriteTargetByName (name: string): RenderedTarget | undefined;
         requestRedraw (): void;
         requestTargetsUpdate (target: RenderedTarget): void;
@@ -56,43 +53,11 @@ declare namespace RenderedTarget {
         emit (event: string, target: RenderedTarget): boolean;
     }
 }
-interface TargetState {
-    on <Args extends unknown[]>(event: string, listener: (...args: Args) => void): this;
-    off <Args extends unknown[]>(event: string, listener: (...args: Args) => void): this;
-    emit (event: string, ...args: unknown[]): boolean;
-    getCustomState (id: string): unknown;
-    setCustomState (id: string, value: unknown): void;
-    lookupVariableById (id: string): Variable | undefined;
-    lookupVariableByNameAndType (name: string, type?: Variable['type'], skipStage?: boolean): Variable | null | undefined;
-    lookupOrCreateList (id: string, name: string): Variable;
-    lookupOrCreateVariable (id: string, name: string): Variable;
-    getAllVariableNamesInScopeByType (type?: Variable['type'], skipStage?: boolean): string[];
-    createVariable (id: string, name: string, type: Variable['type'], isCloud?: boolean): void;
-    deleteVariable (id: string): void;
-    renameVariable (id: string, name: string): void;
-    updateComment (id: string, change: Partial<Omit<Comment, 'id' | 'toXML'>>): boolean;
-    deleteComment (id: string, blockId?: string | null): void;
-    runtime: RenderedTarget.Runtime;
-    id: string;
-    blocks: Sprite.BlockStore;
-    variables: Record<string, Variable>;
-    comments: Record<string, Comment>;
-    frames: Record<string, Frame>;
-    _edgeActivatedHatValues: Record<string, unknown>;
-    duplicateVariables (blocks?: Sprite.BlockStore): Record<string, Variable>;
-    createComment (id: string, block: string | null, text: string, x: number, y: number, width: number,
-        height: number, minimized: boolean): void;
-    createFrame (id: string, title: string, x: number, y: number, width: number, height: number,
-        collapsed: boolean, blocks: string[]): void;
-}
-declare function require (name: '../engine/target'): new (runtime: RenderedTarget.Runtime,
-    blocks: Sprite.BlockStore) => TargetState;
-
 import MathUtil = require('../util/math-util');
 import StringUtil = require('../util/string-util');
 import Cast = require('../util/cast');
 import Clone = require('../util/clone');
-const Target = require('../engine/target');
+import Target = require('../engine/target');
 import StageLayering = require('../engine/stage-layering');
 import RuntimeEvents = require('../engine/runtime-events');
 import reserved = require('../serialization/reserved-comments');
@@ -114,7 +79,7 @@ const copyEffects = (effects: Effects): Effects => (
 /**
  * Rendered target: instance of a sprite (clone), or the stage.
  */
-class RenderedTarget extends Target {
+class RenderedTarget extends Target<RenderedTarget.Runtime> {
     sprite: Sprite;
     renderer: Renderer | null | undefined;
     drawableID: Drawable;
