@@ -12,7 +12,7 @@ type Blocks = CompilerThread['blockContainer'] & {
     forceNoGlow?: boolean;
     _cache: {compiledScripts: Record<string, object>};
     getNextBlock (id: string | null): string | null;
-    getCachedCompileResult (id: string): Cached | undefined;
+    getCachedCompileResult (id: string): Cached | null;
     cacheCompileResult (id: string, result: Result): void;
     cacheCompileError (id: string, error: unknown): void;
 };
@@ -139,7 +139,7 @@ class _StackFrame {
     isLoop: boolean;
     warpMode: boolean;
     justReported: unknown;
-    reporting: string;
+    reporting: string | null;
     reported: {opCached: string; inputValue: unknown}[] | null;
     waitingReporter: boolean | null;
     params: Record<string, unknown> | null;
