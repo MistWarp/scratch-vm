@@ -9,7 +9,7 @@ interface Input {
 interface Block {
     next?: string | null;
     inputs: Record<string, Input>;
-    fields: Record<string, {id?: string}>;
+    fields: Record<string, {id?: string | null}>;
     obscuredHeadShadows?: (string | null)[];
 }
 type Blocks = Record<string, Block>;

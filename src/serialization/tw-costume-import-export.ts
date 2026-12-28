@@ -3,7 +3,7 @@ declare function require (name: 'text-encoding'): {
     TextDecoder: typeof TextDecoder;
 };
 interface Costume {
-    asset: {data: Uint8Array<ArrayBuffer>};
+    asset: {data: Uint8Array};
     dataFormat: string;
     rotationCenterX: number;
     rotationCenterY: number;
