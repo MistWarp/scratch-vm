@@ -1,8 +1,48 @@
-const ArgumentType = require('../../extension-support/argument-type');
-const Cast = require('../../util/cast');
-const BlockType = require('../../extension-support/block-type');
+import RuntimeEvents = require('../../engine/runtime-events');
+import type BlockUtility = require('../../engine/block-utility');
+type Input = BlockUtility.Input;
+interface Block {
+    opcode: string;
+    inputs: Record<string, {block: string}>;
+    fields: Record<string, {value: string}>;
+}
+interface Runtime {
+    targets: {blocks: {_scripts: string[]; getBlock (id: string): Block}}[];
+    emitMicListening (active: boolean): void;
+    on (event: typeof RuntimeEvents.PROJECT_STOP_ALL | typeof RuntimeEvents.PROJECT_START, callback: () => void): void;
+}
+interface Matcher {
+    Match_Threshold: number;
+    match_main (text: string, pattern: string, start: number): number;
+}
+declare function require (name: 'diff-match-patch'): new () => Matcher;
+declare function require (name: 'format-message'): {
+    (descriptor: {id: string; default: string; description?: string}): string;
+    setup (): {locale: string};
+};
+interface Result {
+    alternatives: [{transcript: string}, ...unknown[]];
+    stability?: number;
+    isFinal?: boolean;
+}
+const isArray = (value: unknown): value is unknown[] => Array.isArray(value);
+const isResult = (value: unknown): value is Result => {
+    if (!value || typeof value !== 'object' || !('alternatives' in value) || !isArray(value.alternatives)) return false;
+    const first = value.alternatives[0];
+    return first !== null && typeof first === 'object' && 'transcript' in first && typeof first.transcript === 'string' &&
+        (!('isFinal' in value) || typeof value.isFinal === 'boolean') &&
+        (!('stability' in value) || typeof value.stability === 'number');
+};
+const required = <T>(value: T | null | undefined): T => {
+    if (value == null) throw new TypeError('Missing speech recognition resource');
+    return value;
+};
+const legacyLanguage = (browser: Navigator & {userLanguage?: string}) => browser.userLanguage;
+import ArgumentType = require('../../extension-support/argument-type');
+import Cast = require('../../util/cast');
+import BlockType = require('../../extension-support/block-type');
 const formatMessage = require('format-message');
-const log = require('../../util/log');
+import log = require('../../util/log');
 const DiffMatchPatch = require('diff-match-patch');
 
 
@@ -46,7 +86,22 @@ const listenAndWaitBlockTimeoutMs = 10000;
 
 
 class Scratch3Speech2TextBlocks {
-    constructor (runtime) {
+    runtime: Runtime;
+    _phraseList: string[];
+    _currentUtterance: string;
+    _utteranceForEdgeTrigger: string | null;
+    _speechPromises: (() => void)[];
+    _speechTimeoutId: ReturnType<typeof setTimeout> | null;
+    _speechFinalResponseTimeout: ReturnType<typeof setTimeout> | null;
+    _scriptNode: ScriptProcessorNode | null;
+    _socket: WebSocket | null;
+    _context: AudioContext | null;
+    _sourceNode: MediaStreamAudioSourceNode | null;
+    _audioPromise: Promise<MediaStream> | null;
+    _micStream?: MediaStream;
+    _dmp: Matcher;
+
+    constructor (runtime: Runtime) {
         /**
          * The runtime instantiating this block package.
          * @type {Runtime}
@@ -164,8 +219,8 @@ class Scratch3Speech2TextBlocks {
         this._stopTranscription = this._stopTranscription.bind(this);
 
 
-        this.runtime.on('PROJECT_STOP_ALL', this._resetListening.bind(this));
-        this.runtime.on('PROJECT_START', this._resetEdgeTriggerUtterance.bind(this));
+        this.runtime.on(RuntimeEvents.PROJECT_STOP_ALL, this._resetListening.bind(this));
+        this.runtime.on(RuntimeEvents.PROJECT_START, this._resetEdgeTriggerUtterance.bind(this));
 
     }
 
@@ -177,7 +232,7 @@ class Scratch3Speech2TextBlocks {
      * @private
      */
     _scanBlocksForPhraseList () {
-        const words = [];
+        const words: string[] = [];
         // For each each target, walk through the top level blocks and check whether
         // they are speech hat/when I hear blocks.
         this.runtime.targets.forEach(target => {
@@ -204,7 +259,7 @@ class Scratch3Speech2TextBlocks {
      * @return {string} the language code.
      */
     _getViewerLanguageCode () {
-        return formatMessage.setup().locale || navigator.language || navigator.userLanguage || 'en-US';
+        return formatMessage.setup().locale || navigator.language || legacyLanguage(navigator) || 'en-US';
     }
 
     /**
@@ -296,7 +351,7 @@ class Scratch3Speech2TextBlocks {
      * @returns {boolean} true If a result is good enough to be kept.
      * @private
      */
-    _shouldKeepResult (fuzzyMatchIndex, result, normalizedTranscript) {
+    _shouldKeepResult (fuzzyMatchIndex: number, result: Result, normalizedTranscript: string) {
         // The threshold above which we decide transcription results are unlikely to change again.
         // See https://cloud.google.com/speech-to-text/docs/basics#streaming_responses.
         const stabilityThreshold = .85;
@@ -305,7 +360,7 @@ class Scratch3Speech2TextBlocks {
         // yet marked 'isFinal' by the speech api.  Here are some signals we use.
 
         // If the result from the speech api isn't very stable and we only had a fuzzy match, we don't want to use it.
-        const shouldKeepFuzzyMatch = fuzzyMatchIndex !== -1 && result.stability > stabilityThreshold;
+        const shouldKeepFuzzyMatch = fuzzyMatchIndex !== -1 && (result.stability ?? 0) > stabilityThreshold;
 
         // TODO: This is for debugging. Remove when this function is finalized.
         if (shouldKeepFuzzyMatch) {
@@ -340,7 +395,7 @@ class Scratch3Speech2TextBlocks {
      * @returns {string} The normalized text.
      * @private
      */
-    _normalizeText (text) {
+    _normalizeText (text: Input | null) {
         text = Cast.toString(text).toLowerCase();
         text = text.replace(/[.?!]/g, '');
         text = text.trim();
@@ -353,7 +408,7 @@ class Scratch3Speech2TextBlocks {
      * @param {string} pattern The pattern to look for in text.
      * @returns {number} The index of the match or -1 if there isn't one.
      */
-    _computeFuzzyMatch (text, pattern) {
+    _computeFuzzyMatch (text: string, pattern: string) {
         // Don't bother matching if any are null.
         if (!pattern || !text) {
             return -1;
@@ -375,7 +430,7 @@ class Scratch3Speech2TextBlocks {
      * @param {object} result The transcription result.
      * @private
      */
-    _processTranscriptionResult (result) {
+    _processTranscriptionResult (result: Result) {
         log.info(`Got result: ${JSON.stringify(result)}`);
         const transcriptionResult = this._normalizeText(result.alternatives[0].transcript);
 
@@ -413,16 +468,18 @@ class Scratch3Speech2TextBlocks {
      * @param {MessageEvent} e The message event containing data from speech server.
      * @private
      */
-    _onTranscriptionFromServer (e) {
-        let result = null;
+    _onTranscriptionFromServer (e: MessageEvent<unknown>) {
+        if (typeof e.data !== 'string') return;
+        let result: unknown;
         try {
-            result = JSON.parse(e.data);
+            const parsed: unknown = JSON.parse(e.data);
+            result = parsed;
         } catch (ex) {
             log.error(`Problem parsing json. continuing: ${ex}`);
             // TODO: Question - Should we kill listening and continue?
             return;
         }
-        this._processTranscriptionResult(result);
+        if (isResult(result)) this._processTranscriptionResult(result);
     }
 
 
@@ -433,7 +490,7 @@ class Scratch3Speech2TextBlocks {
      * @returns {boolean} true if there is a fuzzy match.
      * @private
      */
-    _speechMatches (pattern, text) {
+    _speechMatches (pattern: Input, text: string | null) {
         pattern = this._normalizeText(pattern);
         text = this._normalizeText(text);
         const match = this._computeFuzzyMatch(text, pattern);
@@ -456,7 +513,7 @@ class Scratch3Speech2TextBlocks {
      * @private
      */
     _resumeListening () {
-        this._context.resume.bind(this._context);
+        required(this._context).resume.bind(this._context);
         this._newWebsocket();
     }
 
@@ -479,7 +536,8 @@ class Scratch3Speech2TextBlocks {
         // Don't make a new context if we already made one.
         if (!this._context) {
             // Safari still needs a webkit prefix for audio context
-            this._context = new (window.AudioContext || window.webkitAudioContext)();
+            const browser: typeof window & {webkitAudioContext?: typeof AudioContext} = window;
+            this._context = new (browser.AudioContext || browser.webkitAudioContext)();
         }
         // In safari we have to call getUserMedia every time we want to listen. Other browsers allow
         // you to reuse the mediaStream.  See #1202 for more context.
@@ -487,7 +545,7 @@ class Scratch3Speech2TextBlocks {
             audio: true
         });
 
-        this._audioPromise.then().catch(e => {
+        this._audioPromise.then().catch((e: unknown) => {
             log.error(`Problem connecting to microphone:  ${e}`);
         });
     }
@@ -499,7 +557,7 @@ class Scratch3Speech2TextBlocks {
      */
     _initScriptNode () {
         // Create a node that sends raw bytes across the websocket
-        this._scriptNode = this._context.createScriptProcessor(4096, 1, 1);
+        this._scriptNode = required(this._context).createScriptProcessor(4096, 1, 1);
     }
 
     /**
@@ -507,7 +565,7 @@ class Scratch3Speech2TextBlocks {
      * @param {Function} resolve - function to call when the web socket opens succesfully.
      * @param {Function} reject - function to call if opening the web socket fails.
      */
-    _newSocketCallback (resolve, reject) {
+    _newSocketCallback (resolve: (event: Event) => void, reject: (error: unknown) => void) {
         this._socket = new WebSocket(serverURL);
         this._socket.addEventListener('open', resolve);
         this._socket.addEventListener('error', reject);
@@ -520,7 +578,7 @@ class Scratch3Speech2TextBlocks {
      * @private
      */
     _socketMessageCallback () {
-        this._socket.addEventListener('message', this._onTranscriptionFromServer);
+        required(this._socket).addEventListener('message', this._onTranscriptionFromServer);
         this._startByteStream();
     }
 
@@ -529,10 +587,10 @@ class Scratch3Speech2TextBlocks {
      * @private
      */
     _newWebsocket () {
-        const websocketPromise = new Promise(this._newSocketCallback);
+        const websocketPromise = new Promise<Event>(this._newSocketCallback);
         Promise.all([this._audioPromise, websocketPromise]).then(
             this._setupSocketCallback)
-            .catch(e => {
+            .catch((e: unknown) => {
                 log.error(`Problem with setup:  ${e}`);
             });
     }
@@ -543,8 +601,9 @@ class Scratch3Speech2TextBlocks {
      * be useful to send more data so we can do quota stuff.
      * @param {Array} values The
      */
-    _setupSocketCallback (values) {
-        this._micStream = values[0];
+    _setupSocketCallback (values: [MediaStream | null, Event]) {
+        this._micStream = required(values[0]);
+        if (!(values[1].target instanceof WebSocket)) throw new TypeError('Missing socket');
         this._socket = values[1].target;
 
         this._socket.addEventListener('error', e => {
@@ -558,7 +617,7 @@ class Scratch3Speech2TextBlocks {
         const langCode = this._getViewerLanguageCode();
         this._socket.send(JSON.stringify(
             {
-                sampleRate: this._context.sampleRate,
+                sampleRate: required(this._context).sampleRate,
                 phrases: this._phraseList,
                 locale: langCode
             }
@@ -571,10 +630,11 @@ class Scratch3Speech2TextBlocks {
      */
     _startByteStream () {
         // Hook up the scriptNode to the mic
-        this._sourceNode = this._context.createMediaStreamSource(this._micStream);
-        this._sourceNode.connect(this._scriptNode);
-        this._scriptNode.addEventListener('audioprocess', this._processAudioCallback);
-        this._scriptNode.connect(this._context.destination);
+        this._sourceNode = required(this._context).createMediaStreamSource(required(this._micStream));
+        const processor = required(this._scriptNode);
+        this._sourceNode.connect(processor);
+        processor.addEventListener('audioprocess', this._processAudioCallback);
+        processor.connect(required(this._context).destination);
     }
 
     /**
@@ -583,10 +643,11 @@ class Scratch3Speech2TextBlocks {
      * @param {audioProcessingEvent} e The event with audio data in it.
      * @private
      */
-    _processAudioCallback (e) {
-        if (this._socket.readyState === WebSocket.CLOSED ||
-        this._socket.readyState === WebSocket.CLOSING) {
-            log.error(`Not sending data because not in ready state. State: ${this._socket.readyState}`);
+    _processAudioCallback (e: AudioProcessingEvent) {
+        const socket = required(this._socket);
+        if (socket.readyState === WebSocket.CLOSED ||
+        socket.readyState === WebSocket.CLOSING) {
+            log.error(`Not sending data because not in ready state. State: ${socket.readyState}`);
             // TODO: should we stop trying and reset state so it might work next time?
             return;
         }
@@ -594,7 +655,7 @@ class Scratch3Speech2TextBlocks {
         const floatSamples = e.inputBuffer.getChannelData(0);
         // The samples are floats in range [-1, 1]. Convert to 16-bit signed
         // integer.
-        this._socket.send(Int16Array.from(floatSamples.map(n => n * MAX_INT)));
+        socket.send(Int16Array.from(floatSamples.map(n => n * MAX_INT)));
     }
 
     /**
@@ -670,7 +731,7 @@ class Scratch3Speech2TextBlocks {
         this._phraseList = this._scanBlocksForPhraseList();
         this._resetEdgeTriggerUtterance();
 
-        const speechPromise = new Promise(resolve => {
+        const speechPromise = new Promise<void>(resolve => {
             const listeningInProgress = this._speechPromises.length > 0;
             this._speechPromises.push(resolve);
             if (!listeningInProgress) {
@@ -685,7 +746,7 @@ class Scratch3Speech2TextBlocks {
      * @param {object} args - the block arguments.
      * @return {boolean} true if the phrase matches what was transcribed.
      */
-    whenIHearHat (args) {
+    whenIHearHat (args: {PHRASE: Input}) {
         return this._speechMatches(args.PHRASE, this._utteranceForEdgeTrigger);
     }
 
@@ -697,4 +758,4 @@ class Scratch3Speech2TextBlocks {
         return this._currentUtterance;
     }
 }
-module.exports = Scratch3Speech2TextBlocks;
+export = Scratch3Speech2TextBlocks;
