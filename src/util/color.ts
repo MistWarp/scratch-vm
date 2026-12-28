@@ -133,9 +133,9 @@ class Color {
         const q = v * (1 - (s * f));
         const t = v * (1 - (s * (1 - f)));
 
-        let r;
-        let g;
-        let b;
+        let r: number;
+        let g: number;
+        let b: number;
 
         switch (i) {
         default:
