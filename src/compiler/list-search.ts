@@ -1,9 +1,27 @@
-/* eslint-disable no-undefined, prefer-template, no-self-compare */
+import type Variable = require('../engine/variable');
+
+type Index = NonNullable<Variable['_searchIndex']>;
+type Item = NonNullable<Index['array']>[number];
+type BuiltIndex = Index & {
+    numbers: Map<number, number>;
+    strings: Map<string, number>;
+    snapshot: Item[];
+};
+type List = Pick<Variable, '_monitorUpToDate' | '_searchIndex'> & {value: Item[]};
+type Runtime = {targets: {variables: Record<string, Pick<Variable, 'type' | 'value'>>}[]};
+type Thread = {target: {runtime: Runtime}};
+const hasIndex = (index: Index): index is BuiltIndex => index.numbers !== null;
 
 const COMBINING_DOT_ABOVE = '\u0307';
 const NEARBY_ITEMS = 256;
 
-const isNotActuallyZero = val => {
+const numericValue = (value: Item) => {
+    if (value === null) return 0;
+    if (typeof value === 'undefined') return NaN;
+    return +value;
+};
+
+const isNotActuallyZero = (val: Item) => {
     if (typeof val !== 'string') return false;
     for (let i = 0; i < val.length; i++) {
         const code = val.charCodeAt(i);
@@ -14,8 +32,8 @@ const isNotActuallyZero = val => {
     return true;
 };
 
-const listScanGeneric = (list, item, start) => {
-    const itemNumber = +item;
+const listScanGeneric = (list: Item[], item: Item, start: number) => {
+    const itemNumber = numericValue(item);
     const itemString = ('' + item).toLowerCase();
     if (itemNumber !== itemNumber || (itemNumber === 0 && isNotActuallyZero(item))) {
         for (let i = start; i < list.length; i++) {
@@ -34,7 +52,7 @@ const listScanGeneric = (list, item, start) => {
             }
             continue;
         }
-        const n = +value;
+        const n = numericValue(value);
         if (n !== n || (n === 0 && isNotActuallyZero(value))) {
             if (('' + value).toLowerCase() === itemString) {
                 return i;
@@ -45,7 +63,7 @@ const listScanGeneric = (list, item, start) => {
     }
     return -1;
 };
-const listScanUncased = (list, itemString, start) => {
+const listScanUncased = (list: Item[], itemString: string, start: number) => {
     const found = list.indexOf(itemString, start);
     const end = found === -1 ? list.length : found;
     for (let i = start; i < end; i++) {
@@ -56,7 +74,7 @@ const listScanUncased = (list, itemString, start) => {
     }
     return found;
 };
-const listScanCased = (list, item, itemString, start, end, lengthIsStable) => {
+const listScanCased = (list: Item[], item: Item, itemString: string, start: number, end: number, lengthIsStable: boolean) => {
     const first = itemString.charCodeAt(0);
     for (let i = start; i < end; i++) {
         const value = list[i];
@@ -84,7 +102,7 @@ const listScanCased = (list, item, itemString, start, end, lengthIsStable) => {
     }
     return -1;
 };
-const listScanText = (list, item, start) => {
+const listScanText = (list: Item[], item: Item, start: number) => {
     const itemString = ('' + item).toLowerCase();
     const nearby = Math.min(list.length, start + NEARBY_ITEMS);
     const found = listScanCased(list, item, itemString, start, nearby, false);
@@ -95,7 +113,7 @@ const listScanText = (list, item, start) => {
     const lengthIsStable = !itemString.includes(COMBINING_DOT_ABOVE);
     return listScanCased(list, item, itemString, nearby, list.length, lengthIsStable);
 };
-const listScanNumber = (list, itemNumber, start) => {
+const listScanNumber = (list: Item[], itemNumber: number, start: number) => {
     for (let i = start; i < list.length; i++) {
         const value = list[i];
         if (typeof value === 'number') {
@@ -110,13 +128,13 @@ const listScanNumber = (list, itemNumber, start) => {
             if (+value === itemNumber && (itemNumber !== 0 || !isNotActuallyZero(value))) {
                 return i;
             }
-        } else if (+value === itemNumber) {
+        } else if (numericValue(value) === itemNumber) {
             return i;
         }
     }
     return -1;
 };
-const listScan = (list, item, start) => {
+const listScan = (list: Item[], item: Item, start: number) => {
     if (typeof item === 'number') {
         if (item - item === 0) {
             return listScanNumber(list, item, start);
@@ -135,7 +153,7 @@ const listScan = (list, item, start) => {
     }
     return listScanGeneric(list, item, start);
 };
-const search = {
+const search: {epoch: number; sharedEpoch: number; shared: Set<Variable['value'] | Item[]> | null} = {
     epoch: 0,
     sharedEpoch: -1,
     shared: null
@@ -143,10 +161,10 @@ const search = {
 const listsMayHaveChanged = () => {
     search.epoch++;
 };
-const findSharedArrays = runtime => {
+const findSharedArrays = (runtime: Runtime) => {
     search.sharedEpoch = search.epoch;
     search.shared = null;
-    const seen = new Set();
+    const seen = new Set<Variable['value'] | Item[]>();
     const targets = runtime.targets;
     let cost = 0;
     for (let i = 0; i < targets.length; i++) {
@@ -160,7 +178,7 @@ const findSharedArrays = runtime => {
             cost += 200;
             const value = variable.value;
             if (seen.has(value)) {
-                if (search.shared === null) search.shared = new Set();
+                if (search.shared === null) search.shared = new Set<Variable['value'] | Item[]>();
                 search.shared.add(value);
             } else {
                 seen.add(value);
@@ -169,18 +187,18 @@ const findSharedArrays = runtime => {
     }
     return cost;
 };
-const isShared = (index, array, thread) => {
+const isShared = (index: Index, array: Item[], thread?: Thread | null) => {
     if (!thread) return false;
     if (search.sharedEpoch !== search.epoch) index.saved -= findSharedArrays(thread.target.runtime);
     return search.shared !== null && search.shared.has(array);
 };
-const listIndexDrop = index => {
+const listIndexDrop = (index: Index) => {
     index.numbers = null;
     index.strings = null;
     index.snapshot = null;
     index.scanned = -Infinity;
 };
-const listIndexUnchanged = (index, array) => {
+const listIndexUnchanged = (index: BuiltIndex, array: Item[]) => {
     const snapshot = index.snapshot;
     const count = index.indexed;
     for (let i = 0; i < count; i++) {
@@ -192,7 +210,7 @@ const listIndexUnchanged = (index, array) => {
     }
     return true;
 };
-const listIndexExtend = (index, array) => {
+const listIndexExtend = (index: BuiltIndex, array: Item[]) => {
     const numbers = index.numbers;
     const strings = index.strings;
     const snapshot = index.snapshot;
@@ -242,7 +260,7 @@ const listIndexExtend = (index, array) => {
     index.indexed = array.length;
     return true;
 };
-const listIndexLookup = (index, item) => {
+const listIndexLookup = (index: BuiltIndex, item: string | number) => {
     if (typeof item === 'number') {
         if (item - item === 0) {
             const found = index.numbers.get(item);
@@ -255,7 +273,7 @@ const listIndexLookup = (index, item) => {
     }
     const itemNumber = +item;
     if (itemNumber !== itemNumber || (itemNumber === 0 && isNotActuallyZero(item))) {
-        const found = index.strings.get(item.toLowerCase());
+        const found = index.strings.get(('' + item).toLowerCase());
         return found === undefined ? -1 : found;
     }
     const byNumber = index.numbers.get(itemNumber);
@@ -268,7 +286,7 @@ const listIndexLookup = (index, item) => {
     }
     return byString === undefined || byNumber < byString ? byNumber : byString;
 };
-const listFind = (list, item, thread) => {
+const listFind = (list: List, item: Item, thread?: Thread | null) => {
     const array = list.value;
     const length = array.length;
     if (length < 32 || (typeof item !== 'number' && typeof item !== 'string')) {
@@ -293,10 +311,10 @@ const listFind = (list, item, thread) => {
             epoch: search.epoch
         };
     }
-    let stale = !(state > 1) || index.array !== array || index.length > length;
+    let stale = !(typeof state === 'number' && state > 1) || index.array !== array || index.length > length;
     let edited = false;
     let unprofitable = false;
-    if (!stale && index.numbers !== null && index.epoch !== search.epoch) {
+    if (!stale && hasIndex(index) && index.epoch !== search.epoch) {
         const textual = index.texts * 2 > index.indexed;
         index.saved = Math.min(index.saved, index.indexed * 16) - (index.indexed * (textual ? 4 : 3));
         edited = !listIndexUnchanged(index, array);
@@ -328,7 +346,7 @@ const listFind = (list, item, thread) => {
         index.epoch = search.epoch;
         index.epochs++;
     }
-    if (index.numbers !== null) {
+    if (hasIndex(index)) {
         if (index.indexed === length || listIndexExtend(index, array)) {
             index.hits++;
             const position = listIndexLookup(index, item);
@@ -345,20 +363,20 @@ const listFind = (list, item, thread) => {
         index.scanned = 0;
         index.epochs = 0;
     } else if (index.scanned >= index.patience * length) {
-        index.numbers = new Map();
-        index.strings = new Map();
+        index.numbers = new Map<number, number>();
+        index.strings = new Map<string, number>();
         index.snapshot = [];
         index.texts = 0;
         index.saved = length;
         index.indexed = 0;
-        if (isShared(index, array, thread) || !listIndexExtend(index, array)) {
+        if (isShared(index, array, thread) || !hasIndex(index) || !listIndexExtend(index, array)) {
             listIndexDrop(index);
         }
     }
     return found;
 };
 
-module.exports = {
+export = {
     listFind,
     listsMayHaveChanged,
     listScan,

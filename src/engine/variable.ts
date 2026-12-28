@@ -9,8 +9,9 @@ import xmlEscape = require('../util/xml-escape');
 type VariableKind = '' | 'list' | 'broadcast_msg';
 type Scalar = string | boolean | number;
 
+type ListItem = Scalar | object | null | undefined;
 interface ListSearchIndex {
-    array: Scalar[] | null;
+    array: ListItem[] | null;
     length: number;
     indexed: number;
     scanned: number;
@@ -18,7 +19,7 @@ interface ListSearchIndex {
     hits: number;
     numbers: Map<number, number> | null;
     strings: Map<string, number> | null;
-    snapshot: Scalar[] | null;
+    snapshot: ListItem[] | null;
     texts: number;
     saved: number;
     epochs: number;
