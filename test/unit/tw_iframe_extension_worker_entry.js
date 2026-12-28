@@ -23,3 +23,28 @@ test('a sandboxed extension only takes messages from the page that made it', () 
     context.onmessage({source: parent, data: 'the page'});
     assert.deepStrictEqual(received, ['the page']);
 });
+
+test('the iframe loader exports the bundled worker as CommonJS text', () => {
+    const {pitch} = require('../../src/extension-support/tw-load-script-as-plain-text');
+    const script = 'self.postMessage("worker");\n';
+    const compiler = {
+        hooks: {compilation: {tap () {}}, make: {tapAsync () {}}},
+        runAsChild (done) {
+            done(null, [{files: ['worker.js']}], {assets: {'worker.js': {source: () => script}}});
+        }
+    };
+    let generated;
+    pitch.call({
+        target: 'web',
+        context: __dirname,
+        cacheable () {},
+        async: () => (error, text) => {
+            assert.ifError(error);
+            generated = text;
+        },
+        _compilation: {createChildCompiler: () => compiler}
+    }, 'entry.js');
+    const context = {module: {exports: {}}};
+    nodeVM.runInNewContext(generated, context);
+    assert.strictEqual(context.module.exports, script);
+});

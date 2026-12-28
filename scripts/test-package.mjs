@@ -28,6 +28,10 @@ try {
     }
     fs.writeFileSync(path.join(cwd, 'check.ts'), [
         "import WorkerDispatch = require('scratch-vm/src/dispatch/worker-dispatch');",
+        "import central = require('scratch-vm/src/dispatch/central-dispatch');",
+        "declare const worker: Worker;",
+        "central.addWorker(worker);",
+        "central.removeWorker(worker);",
         "import MonitorState = require('scratch-vm/monitor-state');",
         "import MonitorRecord = require('scratch-vm/monitor-record');",
         "import BlockType = require('scratch-vm/block-type');",

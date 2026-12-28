@@ -1,4 +1,5 @@
-interface WorkerPort extends SharedDispatch.Port {
+type WorkerPort = Worker | FramePort;
+interface FramePort extends SharedDispatch.Port {
     onmessage: ((event: SharedDispatch.Event) => void) | null;
     terminate? (): void;
 }
