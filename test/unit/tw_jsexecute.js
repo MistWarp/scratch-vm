@@ -160,9 +160,11 @@ test('listReplace is equivalent to listIndexSlow', () => {
 test('compiled functions and generators restore the outer thread after nested execution', () => {
     const state = jsexecute.scopedEval('globalState');
     const initial = state.thread;
+    let ran = false;
     const inner = {
         generator: (function * () {
             assert.strictEqual(state.thread, inner);
+            ran = true;
             throw jsexecute.RETIRE_MAGIC;
         }())
     };
@@ -180,6 +182,7 @@ test('compiled functions and generators restore the outer thread after nested ex
     jsexecute.saveGlobalState();
     try {
         jsexecute(outer);
+        assert.strictEqual(ran, true);
         const failure = new Error('unexpected failure');
         assert.throws(() => jsexecute({compiledFunction () {
             throw failure;
