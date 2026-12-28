@@ -388,6 +388,9 @@ class VirtualMachine extends EventEmitter {
         this.runtime.on(Runtime.FRAMERATE_CHANGED, framerate => {
             this.emit(Runtime.FRAMERATE_CHANGED, framerate);
         });
+        this.runtime.on(Runtime.WAITING_FOR_COSTUMES, waiting => {
+            this.emit(Runtime.WAITING_FOR_COSTUMES, waiting);
+        });
         this.runtime.on(Runtime.INTERPOLATION_CHANGED, framerate => {
             this.emit(Runtime.INTERPOLATION_CHANGED, framerate);
         });
@@ -540,6 +543,10 @@ class VirtualMachine extends EventEmitter {
 
     setInterpolation (interpolationEnabled: Parameters<Runtime['setInterpolation']>[0]) {
         this.runtime.setInterpolation(interpolationEnabled);
+    }
+
+    setLoadsOtherCostumesLater (loadsOtherCostumesLater: boolean) {
+        this.runtime.setLoadsOtherCostumesLater(loadsOtherCostumesLater);
     }
 
     setExtendableOperators (extendableOperators: Parameters<Runtime['setExtendableOperators']>[0]) {

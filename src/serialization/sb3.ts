@@ -94,7 +94,7 @@ type Runtime = {
         canAddCloudVariable (): boolean; addCloudVariable (): void;
         fontManager: FontManager; assetManager: AssetManager; extensionManager?: ExtensionManager;
         getMonitorState (): MonitorState; stageWidth: number; stageHeight: number;
-        extensionStorage: Dict<unknown>; extendableOperators: boolean;
+        extensionStorage: Dict<unknown>; extendableOperators: boolean; loadsOtherCostumesLater: boolean;
         platform: Platform; origin: string | null; listenerCount (name: string): number;
         emit (name: string, platform: Platform, done: () => void): void;
     };
@@ -1491,7 +1491,8 @@ function deserializeBlocks (blocks: Dict<PackedBlock | Primitive | Blocks.Data>,
  * Object of arrays of promises for asset objects used in Sprites. As well as a
  * SoundBank for the sound assets. null for unsupported objects.
  */
-const parseScratchAssets = function (object: SavedTarget, runtime: Runtime, zip: Zip, assetLoad: Load) {
+const parseScratchAssets = function (object: SavedTarget, runtime: Runtime, zip: Zip, assetLoad: Load,
+    otherCostumesLater: boolean) {
     if (!owns(object, 'name')) {
         // Watcher/monitor - skip this object until those are implemented in VM.
         // @todo
@@ -1504,6 +1505,8 @@ const parseScratchAssets = function (object: SavedTarget, runtime: Runtime, zip:
         soundPromises: [],
         soundBank: runtime.audioEngine ? runtime.audioEngine.createBank() : null
     };
+
+    const costumeInUse = MathUtil.clamp(object.currentCostume || 0, 0, (object.costumes || []).length - 1);
 
     // Costumes from JSON.
     assets.costumePromises = (object.costumes || []).map((costumeSource, referenceIndex) => {
@@ -1545,7 +1548,8 @@ const parseScratchAssets = function (object: SavedTarget, runtime: Runtime, zip:
             });
         });
         return assetLoad.prepareReference(assetPromise,
-            () => loadCostume(costumeMd5Ext, costume, runtime, null, assetPromise, assetLoad));
+            () => loadCostume(costumeMd5Ext, costume, runtime, null, assetPromise, assetLoad,
+                otherCostumesLater && referenceIndex !== costumeInUse));
         // Only attempt to load the costume after the deserialization
         // process has been completed
     });
@@ -2107,7 +2111,9 @@ const deserialize = async function (json: Project | SavedTarget, runtime: Runtim
     let layerOrder: number[];
 
     return fontPromise.then(() => {
-        const assets = targetObjects.map(target => parseScratchAssets(target, runtime, zip, assetLoad));
+        const otherCostumesLater = !isSingleSprite && runtime.loadsOtherCostumesLater;
+        const assets = targetObjects.map(target =>
+            parseScratchAssets(target, runtime, zip, assetLoad, otherCostumesLater));
         assetLoad.finishDiscovery();
         return assets;
     })
