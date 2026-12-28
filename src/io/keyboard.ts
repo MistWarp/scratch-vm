@@ -1,5 +1,14 @@
-const Cast = require('../util/cast');
-const RuntimeEvents = require('../engine/runtime-events');
+interface Runtime {
+    emit (event: typeof RuntimeEvents.KEY_PRESSED, key: string): void;
+}
+interface KeyData {
+    key?: string;
+    keyCode?: number;
+    isDown?: boolean;
+}
+
+import Cast = require('../util/cast');
+import RuntimeEvents = require('../engine/runtime-events');
 
 /**
  * Names used internally for keys used in scratch, also known as "scratch keys".
@@ -34,7 +43,12 @@ const KEY_NAME = {
 const KEY_NAME_SET = new Set(Object.values(KEY_NAME));
 
 class Keyboard {
-    constructor (runtime) {
+    runtime: Runtime;
+    _keysPressed: string[];
+    lastKeyPressed: string;
+    _numeralKeyCodesToStringKey: Map<number, string>;
+    _usedKeys: Set<string>;
+    constructor (runtime: Runtime) {
         /**
          * List of currently pressed scratch keys.
          * A scratch key is:
@@ -53,11 +67,11 @@ class Keyboard {
         this.runtime = runtime;
         // tw: track last pressed key
         this.lastKeyPressed = '';
-        this._numeralKeyCodesToStringKey = new Map();
+        this._numeralKeyCodesToStringKey = new Map<number, string>();
         /**
          * Set of Scratch keys used by the project.
          */
-        this._usedKeys = new Set();
+        this._usedKeys = new Set<string>();
     }
 
     /**
@@ -65,8 +79,8 @@ class Keyboard {
      * @param  {string} keyString the input key string.
      * @return {string} the corresponding Scratch key, or an empty string.
      */
-    _keyStringToScratchKey (keyString) {
-        keyString = Cast.toString(keyString);
+    _keyStringToScratchKey (key: string) {
+        const keyString = Cast.toString(key);
         // Convert space and arrow keys to their Scratch key names.
         switch (keyString) {
         case ' ': return KEY_NAME.SPACE;
@@ -106,7 +120,7 @@ class Keyboard {
      * @param  {string} keyArg the input arg.
      * @return {string} the corresponding Scratch key.
      */
-    _keyArgToScratchKey (keyArg) {
+    _keyArgToScratchKey (keyArg: string | number) {
         // If a number was dropped in, try to convert from ASCII to Scratch key.
         if (typeof keyArg === 'number') {
             // Check for the ASCII range containing numbers, some punctuation,
@@ -158,7 +172,7 @@ class Keyboard {
      * Keyboard DOM event handler.
      * @param  {object} data Data from DOM event.
      */
-    postData (data) {
+    postData (data: KeyData) {
         if (!data.key) return;
         // tw: convert single letter keys to uppercase because of changes in _keyStringToScratchKey
         const scratchKeyCased = this._keyStringToScratchKey(data.key);
@@ -178,11 +192,11 @@ class Keyboard {
             this._keysPressed.splice(index, 1);
         }
         // Fix for https://github.com/LLK/scratch-vm/issues/2271
-        if (Object.prototype.hasOwnProperty.call(data, 'keyCode')) {
+        if (Object.prototype.hasOwnProperty.call(data, 'keyCode') && typeof data.keyCode === 'number') {
             const keyCode = data.keyCode;
             if (this._numeralKeyCodesToStringKey.has(keyCode)) {
                 const lastKeyOfSameCode = this._numeralKeyCodesToStringKey.get(keyCode);
-                if (lastKeyOfSameCode !== scratchKey) {
+                if (typeof lastKeyOfSameCode !== 'undefined' && lastKeyOfSameCode !== scratchKey) {
                     const indexToUnpress = this._keysPressed.indexOf(lastKeyOfSameCode);
                     if (indexToUnpress !== -1) {
                         this._keysPressed.splice(indexToUnpress, 1);
@@ -198,7 +212,7 @@ class Keyboard {
      * @param  {Any} keyArg key argument.
      * @return {boolean} Is the specified key down?
      */
-    getKeyIsDown (keyArg) {
+    getKeyIsDown (keyArg: string | number) {
         if (keyArg === 'any') {
             return this._keysPressed.length > 0;
         }
@@ -216,9 +230,9 @@ class Keyboard {
      * @param {string} scratchKey Scratch key
      * @returns {boolean} true if the project has used this key
      */
-    hasUsedKey (scratchKey) {
+    hasUsedKey (scratchKey: string) {
         return this._usedKeys.has(scratchKey);
     }
 }
 
-module.exports = Keyboard;
+export = Keyboard;

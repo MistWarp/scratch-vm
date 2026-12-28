@@ -11,6 +11,12 @@ interface Response {
     error?: unknown;
     result?: unknown;
 }
+const isId = (id: unknown): id is RequestId => typeof id === 'string' || typeof id === 'number';
+const isRequest = (message: {jsonrpc: unknown}): message is Request =>
+    message.jsonrpc === '2.0' && 'method' in message && typeof message.method === 'string' &&
+    (!('id' in message) || message.id == null || isId(message.id));
+const isResponse = (message: {jsonrpc: unknown}): message is Response =>
+    message.jsonrpc === '2.0' && 'id' in message && isId(message.id);
 interface Pending {
     resolve (value: unknown): void;
     reject (reason: unknown): void;
@@ -79,14 +85,15 @@ class JSONRPC {
         this._sendMessage(request);
     }
 
-    _handleMessage (json: Request | Response) {
-        if (json.jsonrpc !== '2.0') {
+    _handleMessage (json: unknown) {
+        if (!json || typeof json !== 'object' || !('jsonrpc' in json) || json.jsonrpc !== '2.0') {
             throw new Error(`Bad or missing JSON-RPC version in message: ${json}`);
         }
         if (Object.prototype.hasOwnProperty.call(json, 'method')) {
-            this._handleRequest(json as Request);
-        } else {
-            this._handleResponse(json as Response);
+            if (!isRequest(json)) throw new Error('Invalid RPC request');
+            this._handleRequest(json);
+        } else if (isResponse(json)) {
+            this._handleResponse(json);
         }
     }
 

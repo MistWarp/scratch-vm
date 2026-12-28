@@ -1,7 +1,21 @@
-const Variable = require('../engine/variable');
-const log = require('../util/log');
+import type Target = require('../engine/target');
+type Runtime = Pick<Target.Runtime, 'canAddCloudVariable'>;
+type Update = {name: string; value: string | number};
+interface Provider {
+    createVariable (name: string, value: Variable['value']): void;
+    updateVariable (name: string, value: Update['value']): void;
+    renameVariable (from: string, to: string): void;
+    deleteVariable (name: string): void;
+    requestCloseConnection (): void;
+}
+
+import Variable = require('../engine/variable');
+import log = require('../util/log');
 
 class Cloud {
+    runtime: Runtime;
+    stage: Target | null;
+    provider: Provider | null;
     /**
      * @typedef updateVariable
      * @param {string} name The name of the cloud variable to update on the server
@@ -39,7 +53,7 @@ class Cloud {
      * with cloud variables in the current project.
      * @param {Runtime} runtime The runtime context for this cloud io device.
      */
-    constructor (runtime) {
+    constructor (runtime: Runtime) {
         /**
          * Reference to the cloud data provider, responsible for mananging
          * the web socket connection to the cloud data server.
@@ -65,7 +79,7 @@ class Cloud {
      * Set a reference to the cloud data provider.
      * @param {CloudProvider} provider The cloud data provider
      */
-    setProvider (provider) {
+    setProvider (provider: Provider | null) {
         this.provider = provider;
     }
 
@@ -74,7 +88,7 @@ class Cloud {
      * cloud variables in the project.
      * @param {Target} stage The stage target
      */
-    setStage (stage) {
+    setStage (stage: Target | null) {
         this.stage = stage;
     }
 
@@ -82,13 +96,13 @@ class Cloud {
      * Handle incoming data to this io device.
      * @param {CloudIOData} data The {@link CloudIOData} object to process
      */
-    postData (data) {
+    postData (data: {varUpdate?: Update}) {
         if (data.varUpdate) {
             this.updateCloudVariable(data.varUpdate);
         }
     }
 
-    requestCreateVariable (variable) {
+    requestCreateVariable (variable: Variable) {
         if (this.runtime.canAddCloudVariable()) {
             if (this.provider) {
                 this.provider.createVariable(variable.name, variable.value);
@@ -105,7 +119,7 @@ class Cloud {
      * @param {string} name The name of the variable to update
      * @param {string | number} value The value to update the variable with
      */
-    requestUpdateVariable (name, value) {
+    requestUpdateVariable (name: string, value: Update['value']) {
         if (this.provider) {
             this.provider.updateVariable(name, value);
         }
@@ -117,7 +131,7 @@ class Cloud {
      * @param {string} oldName The name of the variable to rename
      * @param {string | number} newName The new name for the variable
      */
-    requestRenameVariable (oldName, newName) {
+    requestRenameVariable (oldName: string, newName: string) {
         if (this.provider) {
             this.provider.renameVariable(oldName, newName);
         }
@@ -128,7 +142,7 @@ class Cloud {
      * Does nothing if this io device does not have a provider set.
      * @param {string} name The name of the variable to delete
      */
-    requestDeleteVariable (name) {
+    requestDeleteVariable (name: string) {
         if (this.provider) {
             this.provider.deleteVariable(name);
         }
@@ -140,10 +154,10 @@ class Cloud {
      * @param {VarData} varUpdate A {@link VarData} object describing
      * a cloud variable update received from the cloud data provider.
      */
-    updateCloudVariable (varUpdate) {
+    updateCloudVariable (varUpdate: Update) {
         const varName = varUpdate.name;
 
-        const variable = this.stage.lookupVariableByNameAndType(varName, Variable.SCALAR_TYPE);
+        const variable = this.stage?.lookupVariableByNameAndType(varName, Variable.SCALAR_TYPE);
         if (!variable || !variable.isCloud) {
             log.warn(`Received an update for a cloud variable that does not exist: ${varName}`);
             return;
@@ -166,4 +180,4 @@ class Cloud {
     }
 }
 
-module.exports = Cloud;
+export = Cloud;

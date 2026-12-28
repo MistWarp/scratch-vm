@@ -1,14 +1,37 @@
-const MathUtil = require('../util/math-util');
+import type RenderedTarget = require('../sprites/rendered-target');
 
-const roundToThreeDecimals = number => Math.round(number * 1000) / 1000;
+interface Runtime {
+    stageWidth: number;
+    stageHeight: number;
+    runtimeOptions: {miscLimits: boolean};
+    renderer?: {pick (x: number, y: number): number} | null;
+    targets: RenderedTarget[];
+    getTargetForStage (): RenderedTarget | undefined;
+    startHats (opcode: string, fields: null, target: RenderedTarget): void;
+}
+type MouseData = {button?: number; isDown?: boolean; wasDragged?: boolean} &
+    ({x: number; canvasWidth: number} | {x?: undefined; canvasWidth?: number}) &
+    ({y: number; canvasHeight: number} | {y?: undefined; canvasHeight?: number});
+
+import MathUtil = require('../util/math-util');
+
+const roundToThreeDecimals = (number: number) => Math.round(number * 1000) / 1000;
 
 class Mouse {
-    constructor (runtime) {
+    runtime: Runtime;
+    _clientX: number;
+    _clientY: number;
+    _scratchX: number;
+    _scratchY: number;
+    _buttons: Set<number>;
+    usesRightClickDown: boolean;
+    _isDown: boolean;
+    constructor (runtime: Runtime) {
         this._clientX = 0;
         this._clientY = 0;
         this._scratchX = 0;
         this._scratchY = 0;
-        this._buttons = new Set();
+        this._buttons = new Set<number>();
         this.usesRightClickDown = false;
         this._isDown = false;
         /**
@@ -24,7 +47,7 @@ class Mouse {
      * @param  {Target} target to trigger hats on.
      * @private
      */
-    _activateClickHats (target) {
+    _activateClickHats (target: RenderedTarget) {
         // Activate both "this sprite clicked" and "stage clicked"
         // They were separated into two opcodes for labeling,
         // but should act the same way.
@@ -43,7 +66,7 @@ class Mouse {
      * @return {Target} the target at that location
      * @private
      */
-    _pickTarget (x, y) {
+    _pickTarget (x: number, y: number) {
         if (this.runtime.renderer) {
             const drawableID = this.runtime.renderer.pick(x, y);
             for (let i = 0; i < this.runtime.targets.length; i++) {
@@ -62,7 +85,7 @@ class Mouse {
      * Mouse DOM event handler.
      * @param  {object} data Data from DOM event.
      */
-    postData (data) {
+    postData (data: MouseData) {
         if (typeof data.x === 'number') {
             this._clientX = data.x;
             this._scratchX = MathUtil.clamp(
@@ -98,6 +121,7 @@ class Mouse {
             if (data.wasDragged) return;
 
             // Do not activate click hats for clicks outside canvas bounds
+            if (typeof data.x !== 'number' || typeof data.y !== 'number') return;
             if (!(data.x > 0 && data.x < data.canvasWidth &&
                 data.y > 0 && data.y < data.canvasHeight)) return;
 
@@ -169,7 +193,7 @@ class Mouse {
      * @param {number} button The ID of the button. 0 = left, 1 = middle, 2 = right
      * @return {boolean} Is the mouse button down?
      */
-    getButtonIsDown (button) {
+    getButtonIsDown (button: number) {
         if (button === 2) {
             this.usesRightClickDown = true;
         }
@@ -177,4 +201,4 @@ class Mouse {
     }
 }
 
-module.exports = Mouse;
+export = Mouse;

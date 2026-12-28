@@ -1,7 +1,47 @@
-const StageLayering = require('../engine/stage-layering');
+type Format = 'image-data' | 'canvas';
+type Frame = ImageData | HTMLCanvasElement;
+interface FrameRequest {
+    dimensions?: [number, number];
+    mirror?: boolean;
+    format?: Format;
+    cacheTimeout?: number;
+}
+interface Provider {
+    videoReady: boolean;
+    enableVideo (): Promise<unknown>;
+    disableVideo (): void;
+    getFrame (request: FrameRequest): Frame | null;
+}
+interface Renderer {
+    updateDrawableEffect (id: number, effect: string, value: number): void;
+    updateBitmapSkin (id: number, data: Frame, scale: number): void;
+    updateDrawableVisible (id: number, visible: boolean): void;
+    createBitmapSkin (data: ImageData, scale: number): number;
+    createDrawable (group: string): number;
+    updateDrawableSkinId (id: number, skin: number): void;
+    markSkinAsPrivate? (id: number): void;
+    markDrawableAsNoninteractive? (id: number): void;
+}
+interface Runtime {
+    renderer?: Renderer | null;
+    currentStepTime: number;
+    requestRedraw (): void;
+}
+
+import StageLayering = require('../engine/stage-layering');
 
 class Video {
-    constructor (runtime) {
+    runtime: Runtime;
+    provider: Provider | null;
+    _skinId: number;
+    _drawable: number;
+    _ghost: number;
+    _forceTransparentPreview: boolean;
+    _renderPreviewFrame?: (() => void) | null;
+    _renderPreviewTimeout?: number;
+    mirror?: boolean;
+    _frameCacheTimeout?: number;
+    constructor (runtime: Runtime) {
         this.runtime = runtime;
 
         /**
@@ -41,11 +81,11 @@ class Video {
         this._forceTransparentPreview = false;
     }
 
-    static get FORMAT_IMAGE_DATA () {
+    static get FORMAT_IMAGE_DATA (): 'image-data' {
         return 'image-data';
     }
 
-    static get FORMAT_CANVAS () {
+    static get FORMAT_CANVAS (): 'canvas' {
         return 'canvas';
     }
 
@@ -54,7 +94,7 @@ class Video {
      * sample canvas.
      * @type {Array.<number>}
      */
-    static get DIMENSIONS () {
+    static get DIMENSIONS (): [number, number] {
         return [480, 360];
     }
 
@@ -71,7 +111,7 @@ class Video {
      * a video provider can be found in scratch-gui/src/lib/video/video-provider
      * @param {VideoProvider} provider - Video provider to use
      */
-    setProvider (provider) {
+    setProvider (provider: Provider | null) {
         this.provider = provider;
     }
 
@@ -110,12 +150,15 @@ class Video {
      *
      * @return {ArrayBuffer|Canvas|string|null} Frame data in requested format, null when errors.
      */
+    getFrame (request: FrameRequest & {format: 'canvas'}): HTMLCanvasElement | null;
+    getFrame (request: FrameRequest & {format?: 'image-data'}): ImageData | null;
+    getFrame (request: FrameRequest): Frame | null;
     getFrame ({
         dimensions = Video.DIMENSIONS,
         mirror = this.mirror,
         format = Video.FORMAT_IMAGE_DATA,
         cacheTimeout = this._frameCacheTimeout
-    }) {
+    }: FrameRequest) {
         if (this.provider) return this.provider.getFrame({dimensions, mirror, format, cacheTimeout});
         return null;
     }
@@ -124,11 +167,11 @@ class Video {
      * Set the preview ghost effect
      * @param {number} ghost from 0 (visible) to 100 (invisible) - ghost effect
      */
-    setPreviewGhost (ghost) {
+    setPreviewGhost (ghost: number) {
         this._ghost = ghost;
         // Confirm that the default value has been changed to a valid id for the drawable
         if (this._drawable !== -1) {
-            this.runtime.renderer.updateDrawableEffect(
+            this.runtime.renderer?.updateDrawableEffect(
                 this._drawable,
                 'ghost',
                 this._forceTransparentPreview ? 100 : ghost
@@ -138,8 +181,8 @@ class Video {
 
     _disablePreview () {
         if (this._skinId !== -1) {
-            this.runtime.renderer.updateBitmapSkin(this._skinId, new ImageData(...Video.DIMENSIONS), 1);
-            this.runtime.renderer.updateDrawableVisible(this._drawable, false);
+            this.runtime.renderer?.updateBitmapSkin(this._skinId, new ImageData(...Video.DIMENSIONS), 1);
+            this.runtime.renderer?.updateDrawableVisible(this._drawable, false);
         }
         this._renderPreviewFrame = null;
     }
@@ -205,7 +248,7 @@ class Video {
      * @param {object} - data passed to this IO device.
      * @property {boolean} forceTransparentPreview - whether the preview should be forced transparent.
      */
-    postData ({forceTransparentPreview}) {
+    postData ({forceTransparentPreview}: {forceTransparentPreview: boolean}) {
         this._forceTransparentPreview = forceTransparentPreview;
         // Setting the ghost to the current value will pick up the forceTransparentPreview
         // flag and override the current ghost. The complexity is to prevent blocks
@@ -215,4 +258,4 @@ class Video {
 }
 
 
-module.exports = Video;
+export = Video;
