@@ -146,11 +146,23 @@ test('timed out microphone grants and socket failures release every track', asyn
     permissions[1].grant();
     await Promise.resolve();
     sockets[0].dispatchEvent(new Event('error'));
-    await second;
+    assert.equal(contexts[1].closed, true);
+    assert.deepEqual(permissions[1].stops(), [1, 1]);
+    const retry = speech.listenAndWait();
+    assert.equal(permissions.length, 2);
+    t.mock.timers.tick(10000);
+    await Promise.all([second, retry]);
     assert.deepEqual(permissions[1].stops(), [1, 1]);
     assert.equal(contexts[1].closed, true);
     const third = speech.listenAndWait();
     permissions[2].deny(new Error('denied'));
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(contexts[2].closed, true);
+    const afterDenial = speech.listenAndWait();
+    assert.equal(permissions.length, 3);
+    t.mock.timers.tick(10000);
+    await afterDenial;
     await third;
     assert.equal(contexts[2].closed, true);
     assert.equal(sockets.length, 1);
@@ -205,4 +217,22 @@ test('runtime disposal closes active capture and prevents later messages', async
     assert.deepEqual(permissions[0].stops(), [1, 1]);
     t.mock.timers.tick(14000);
     assert.equal(sockets[0].sent.length, 1);
+});
+
+test('runtime shutdown cancels pending permission and disposal clears prior speech', async t => {
+    const {speech, runtime, sockets, permissions} = mockCapture(t);
+    const pending = speech.listenAndWait();
+    runtime.emit(RuntimeEvents.RUNTIME_STOPPED);
+    await pending;
+    permissions[0].grant();
+    await Promise.resolve();
+    assert.deepEqual(permissions[0].stops(), [1, 1]);
+    assert.equal(sockets.length, 0);
+    speech._currentUtterance = 'previous';
+    speech._phraseList = ['previous'];
+    speech._utteranceForEdgeTrigger = 'previous';
+    runtime.emit(RuntimeEvents.RUNTIME_DISPOSED);
+    assert.equal(speech.getSpeech(), '');
+    assert.deepEqual(speech._phraseList, []);
+    assert.equal(speech._utteranceForEdgeTrigger, '');
 });

@@ -10,7 +10,7 @@ interface Runtime {
     targets: {blocks: {_scripts: string[]; getBlock (id: string): Block}}[];
     emitMicListening (active: boolean): void;
     on (event: typeof RuntimeEvents.PROJECT_STOP_ALL | typeof RuntimeEvents.PROJECT_START |
-        typeof RuntimeEvents.RUNTIME_DISPOSED, callback: () => void): void;
+        typeof RuntimeEvents.RUNTIME_STOPPED | typeof RuntimeEvents.RUNTIME_DISPOSED, callback: () => void): void;
 }
 interface Matcher {
     Match_Threshold: number;
@@ -206,7 +206,13 @@ class Scratch3Speech2TextBlocks {
 
 
         this.runtime.on(RuntimeEvents.PROJECT_STOP_ALL, this._resetListening);
-        this.runtime.on(RuntimeEvents.RUNTIME_DISPOSED, this._resetListening);
+        this.runtime.on(RuntimeEvents.RUNTIME_STOPPED, this._resetListening);
+        this.runtime.on(RuntimeEvents.RUNTIME_DISPOSED, () => {
+            this._currentUtterance = '';
+            this._resetEdgeTriggerUtterance();
+            this._phraseList = [];
+            this._resetListening();
+        });
         this.runtime.on(RuntimeEvents.PROJECT_START, this._resetEdgeTriggerUtterance.bind(this));
 
     }
@@ -463,6 +469,13 @@ class Scratch3Speech2TextBlocks {
         return match !== -1;
     }
 
+    _captureFailed () {
+        this._session++;
+        this._stopListening();
+        this._closeWebsocket();
+        this.runtime.emitMicListening(false);
+    }
+
     /**
      * Kick off the listening process.
      * @private
@@ -473,7 +486,7 @@ class Scratch3Speech2TextBlocks {
         if (session !== this._session) return;
         this._speechTimeoutId = setTimeout(this._stopTranscription, listenAndWaitBlockTimeoutMs);
         this._initListening(session).catch(() => {
-            if (session === this._session) this._resetListening();
+            if (session === this._session) this._captureFailed();
         });
     }
 
@@ -492,7 +505,7 @@ class Scratch3Speech2TextBlocks {
         const socket = new WebSocket(serverURL);
         this._socket = socket;
         const abort = () => {
-            if (socket === this._socket) this._resetListening();
+            if (socket === this._socket) this._captureFailed();
         };
         socket.addEventListener('error', abort);
         socket.addEventListener('close', abort);
