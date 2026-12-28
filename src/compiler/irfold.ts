@@ -1,8 +1,24 @@
-// @ts-check
-
+interface Helpers {
+    compareEqual (left: unknown, right: unknown): boolean;
+    compareGreaterThan (left: unknown, right: unknown): boolean;
+    compareLessThan (left: unknown, right: unknown): boolean;
+    mod (n: number, modulus: number): number;
+    tan (angle: number): number;
+    roundTrig (value: number): number;
+    repeatString (string: string, count: number): string;
+    replaceString (substring: string, string: string, replacement: string): string;
+}
+declare function require (path: './jsexecute'): {scopedEval (source: string): Helpers};
 const jsexecute = require('./jsexecute');
-const {StackOpcode, InputOpcode, InputType} = require('./enums.js');
-const {IntermediateInput, IntermediateStack} = require('./intermediate');
+import enums = require('./enums.js');
+import ir = require('./intermediate');
+const {StackOpcode, InputOpcode, InputType} = enums;
+const {IntermediateInput, IntermediateStack} = ir;
+type Input = InstanceType<typeof ir.IntermediateInput>;
+type Stack = InstanceType<typeof ir.IntermediateStack>;
+type Block = InstanceType<typeof ir.IntermediateStackBlock>;
+type Value = Input['inputs'][string];
+type Literal<T> = Input & {opcode: typeof InputOpcode.CONSTANT, inputs: {value: T}};
 
 /**
  * @fileoverview Constant folding and dead branch removal on the intermediate representation.
@@ -28,7 +44,7 @@ const MAX_FOLDED_REPEAT_LENGTH = 1024;
 /**
  * Inputs whose evaluation can be observed, so they may never be dropped.
  */
-const IMPURE_INPUTS = new Set([
+const IMPURE_INPUTS = new Set<Input['opcode']>([
     InputOpcode.ADDON_CALL,
     InputOpcode.COMPATIBILITY_LAYER,
     InputOpcode.OLD_COMPILER_COMPATIBILITY_LAYER,
@@ -41,17 +57,17 @@ const IMPURE_INPUTS = new Set([
  * Inputs that expect their direct inputs to stay in the shape the project author wrote them,
  * because a constant is spliced into their source as-is instead of as a literal.
  */
-const RAW_INPUT_CONSUMERS = new Set([
+const RAW_INPUT_CONSUMERS = new Set<Input['opcode'] | Block['opcode']>([
     InputOpcode.EXTENSION,
     InputOpcode.RAW_SOURCE,
     StackOpcode.EXTENSION,
     StackOpcode.RAW_SOURCE
 ]);
 
-const isPlainContainer = value => {
+const isPlainContainer = (value: Value): value is Input['inputs'] => {
     if (Array.isArray(value)) return true;
     if (value === null || typeof value !== 'object') return false;
-    const prototype = Object.getPrototypeOf(value);
+    const prototype = Reflect.getPrototypeOf(value);
     return prototype === Object.prototype || prototype === null;
 };
 
@@ -62,7 +78,9 @@ const isPlainContainer = value => {
  * @param {(input: IntermediateInput) => IntermediateInput} onInput
  * @param {(stack: IntermediateStack) => IntermediateStack} onStack
  */
-const mapChildren = (container, onInput, onStack) => {
+const mapChildren = (
+    container: Input['inputs'], onInput: (input: Input) => Input, onStack: (stack: Stack) => Stack
+): void => {
     for (const key of Object.keys(container)) {
         const value = container[key];
         if (value instanceof IntermediateInput) {
@@ -79,7 +97,7 @@ const mapChildren = (container, onInput, onStack) => {
  * @param {IntermediateInput} input
  * @returns {boolean} true if evaluating the input has no observable effect.
  */
-const isPure = input => {
+const isPure = (input: Input): boolean => {
     if (IMPURE_INPUTS.has(input.opcode)) return false;
     let pure = true;
     mapChildren(input.inputs, child => {
@@ -89,19 +107,23 @@ const isPure = input => {
     return pure;
 };
 
-const isConstant = input => input.opcode === InputOpcode.CONSTANT;
-const isNumberConstant = input => isConstant(input) && typeof input.inputs.value === 'number';
-const isStringConstant = input => isConstant(input) && typeof input.inputs.value === 'string';
-const isBooleanConstant = input => isConstant(input) && typeof input.inputs.value === 'boolean';
-const isPositiveZero = input => isNumberConstant(input) && Object.is(input.inputs.value, 0);
-const isNegativeZero = input => isNumberConstant(input) && Object.is(input.inputs.value, -0);
-const isNumber = (input, value) => isNumberConstant(input) && input.inputs.value === value;
+const isConstant = (input: Value): input is Literal<string | number | boolean | number[]> =>
+    input instanceof IntermediateInput && input.opcode === InputOpcode.CONSTANT;
+const isNumberConstant = (input: Value): input is Literal<number> =>
+    isConstant(input) && typeof input.inputs.value === 'number';
+const isStringConstant = (input: Value): input is Literal<string> =>
+    isConstant(input) && typeof input.inputs.value === 'string';
+const isBooleanConstant = (input: Value): input is Literal<boolean> =>
+    isConstant(input) && typeof input.inputs.value === 'boolean';
+const isPositiveZero = (input: Value) => isNumberConstant(input) && Object.is(input.inputs.value, 0);
+const isNegativeZero = (input: Value) => isNumberConstant(input) && Object.is(input.inputs.value, -0);
+const isNumber = (input: Value, value: number) => isNumberConstant(input) && input.inputs.value === value;
 
-const numberConstant = value => new IntermediateInput(
+const numberConstant = (value: number) => new IntermediateInput(
     InputOpcode.CONSTANT, IntermediateInput.getNumberInputType(value), {value}
 );
 
-const booleanConstant = value => new IntermediateInput(InputOpcode.CONSTANT, InputType.BOOLEAN, {value});
+const booleanConstant = (value: boolean) => new IntermediateInput(InputOpcode.CONSTANT, InputType.BOOLEAN, {value});
 
 /**
  * Same classification the IR generator gives string literals, without ever turning the
@@ -109,8 +131,8 @@ const booleanConstant = value => new IntermediateInput(InputOpcode.CONSTANT, Inp
  * @param {string} value
  * @returns {IntermediateInput}
  */
-const stringConstant = value => {
-    let type = InputType.STRING_NAN;
+const stringConstant = (value: string) => {
+    let type: number = InputType.STRING_NAN;
     if (!Number.isNaN(+value) && (value.trim() !== '' || value.includes('\t'))) {
         type = InputType.STRING_NUM;
     } else if (value === 'true' || value === 'false') {
@@ -123,21 +145,21 @@ const stringConstant = value => {
  * Mirrors what the generated code does for each math block.
  */
 const MATH_OPERATIONS = {
-    [InputOpcode.OP_ABS]: value => Math.abs(value),
-    [InputOpcode.OP_FLOOR]: value => Math.floor(value),
-    [InputOpcode.OP_CEILING]: value => Math.ceil(value),
-    [InputOpcode.OP_ROUND]: value => Math.round(value),
-    [InputOpcode.OP_SQRT]: value => Math.sqrt(value),
-    [InputOpcode.OP_SIN]: value => helpers.roundTrig(Math.sin((Math.PI * value) / 180)),
-    [InputOpcode.OP_COS]: value => helpers.roundTrig(Math.cos((Math.PI * value) / 180)),
-    [InputOpcode.OP_TAN]: value => helpers.tan(value),
-    [InputOpcode.OP_ASIN]: value => (Math.asin(value) * 180) / Math.PI,
-    [InputOpcode.OP_ACOS]: value => (Math.acos(value) * 180) / Math.PI,
-    [InputOpcode.OP_ATAN]: value => (Math.atan(value) * 180) / Math.PI,
-    [InputOpcode.OP_LOG_E]: value => Math.log(value),
-    [InputOpcode.OP_LOG_10]: value => Math.log(value) / Math.LN10,
-    [InputOpcode.OP_POW_E]: value => Math.exp(value),
-    [InputOpcode.OP_POW_10]: value => 10 ** value
+    [InputOpcode.OP_ABS]: (value: number) => Math.abs(value),
+    [InputOpcode.OP_FLOOR]: (value: number) => Math.floor(value),
+    [InputOpcode.OP_CEILING]: (value: number) => Math.ceil(value),
+    [InputOpcode.OP_ROUND]: (value: number) => Math.round(value),
+    [InputOpcode.OP_SQRT]: (value: number) => Math.sqrt(value),
+    [InputOpcode.OP_SIN]: (value: number) => helpers.roundTrig(Math.sin((Math.PI * value) / 180)),
+    [InputOpcode.OP_COS]: (value: number) => helpers.roundTrig(Math.cos((Math.PI * value) / 180)),
+    [InputOpcode.OP_TAN]: (value: number) => helpers.tan(value),
+    [InputOpcode.OP_ASIN]: (value: number) => (Math.asin(value) * 180) / Math.PI,
+    [InputOpcode.OP_ACOS]: (value: number) => (Math.acos(value) * 180) / Math.PI,
+    [InputOpcode.OP_ATAN]: (value: number) => (Math.atan(value) * 180) / Math.PI,
+    [InputOpcode.OP_LOG_E]: (value: number) => Math.log(value),
+    [InputOpcode.OP_LOG_10]: (value: number) => Math.log(value) / Math.LN10,
+    [InputOpcode.OP_POW_E]: (value: number) => Math.exp(value),
+    [InputOpcode.OP_POW_10]: (value: number) => 10 ** value
 };
 
 /**
@@ -146,14 +168,14 @@ const MATH_OPERATIONS = {
  * @param {IntermediateInput} right
  * @returns {IntermediateInput}
  */
-const joinConstants = (left, right) => stringConstant(left.inputs.value + right.inputs.value);
+const joinConstants = (left: Literal<string>, right: Literal<string>) => stringConstant(left.inputs.value + right.inputs.value);
 
 /**
  * Fold a single node whose children have already been folded.
  * @param {IntermediateInput} input
  * @returns {IntermediateInput} The replacement node, or the same node if nothing applies.
  */
-const foldOperation = input => {
+const foldOperation = (input: Input): Input => {
     const node = input.inputs;
 
     switch (input.opcode) {
@@ -172,6 +194,7 @@ const foldOperation = input => {
 
     case InputOpcode.OP_ADD: {
         const {left, right} = node;
+        if (!(left instanceof IntermediateInput && right instanceof IntermediateInput)) return input;
         if (isNumberConstant(left) && isNumberConstant(right)) {
             return numberConstant(left.inputs.value + right.inputs.value);
         }
@@ -186,6 +209,7 @@ const foldOperation = input => {
     }
     case InputOpcode.OP_SUBTRACT: {
         const {left, right} = node;
+        if (!(left instanceof IntermediateInput && right instanceof IntermediateInput)) return input;
         if (isNumberConstant(left) && isNumberConstant(right)) {
             return numberConstant(left.inputs.value - right.inputs.value);
         }
@@ -197,6 +221,7 @@ const foldOperation = input => {
     }
     case InputOpcode.OP_MULTIPLY: {
         const {left, right} = node;
+        if (!(left instanceof IntermediateInput && right instanceof IntermediateInput)) return input;
         if (isNumberConstant(left) && isNumberConstant(right)) {
             return numberConstant(left.inputs.value * right.inputs.value);
         }
@@ -206,6 +231,7 @@ const foldOperation = input => {
     }
     case InputOpcode.OP_DIVIDE: {
         const {left, right} = node;
+        if (!(left instanceof IntermediateInput && right instanceof IntermediateInput)) return input;
         if (isNumberConstant(left) && isNumberConstant(right)) {
             return numberConstant(left.inputs.value / right.inputs.value);
         }
@@ -214,6 +240,7 @@ const foldOperation = input => {
     }
     case InputOpcode.OP_MOD: {
         const {left, right} = node;
+        if (!(left instanceof IntermediateInput && right instanceof IntermediateInput)) return input;
         if (isNumberConstant(left) && isNumberConstant(right)) {
             return numberConstant(helpers.mod(left.inputs.value, right.inputs.value));
         }
@@ -242,10 +269,12 @@ const foldOperation = input => {
 
     case InputOpcode.OP_NOT:
         if (isBooleanConstant(node.operand)) return booleanConstant(!node.operand.inputs.value);
-        if (node.operand.opcode === InputOpcode.OP_NOT) return node.operand.inputs.operand;
+        if (node.operand instanceof IntermediateInput && node.operand.opcode === InputOpcode.OP_NOT &&
+            node.operand.inputs.operand instanceof IntermediateInput) return node.operand.inputs.operand;
         return input;
     case InputOpcode.OP_AND: {
         const {left, right} = node;
+        if (!(left instanceof IntermediateInput && right instanceof IntermediateInput)) return input;
         // The generated && never evaluates the right side after a false left side.
         if (isBooleanConstant(left)) return left.inputs.value ? right : left;
         if (isBooleanConstant(right)) {
@@ -256,6 +285,7 @@ const foldOperation = input => {
     }
     case InputOpcode.OP_OR: {
         const {left, right} = node;
+        if (!(left instanceof IntermediateInput && right instanceof IntermediateInput)) return input;
         if (isBooleanConstant(left)) return left.inputs.value ? left : right;
         if (isBooleanConstant(right)) {
             if (!right.inputs.value) return left;
@@ -282,6 +312,7 @@ const foldOperation = input => {
 
     case InputOpcode.OP_JOIN: {
         const {left, right} = node;
+        if (!(left instanceof IntermediateInput && right instanceof IntermediateInput)) return input;
         if (isStringConstant(left) && isStringConstant(right)) return joinConstants(left, right);
         if (isStringConstant(left) && left.inputs.value === '') return right;
         if (isStringConstant(right) && right.inputs.value === '') return left;
@@ -309,8 +340,7 @@ const foldOperation = input => {
         return input;
     case InputOpcode.OP_LETTERS_OF:
         if (isStringConstant(node.string) && isNumberConstant(node.start) && isNumberConstant(node.end)) {
-            const {string, start, end} = node;
-            return stringConstant(string.inputs.value.substring(start.inputs.value - 1, end.inputs.value));
+            return stringConstant(node.string.inputs.value.substring(node.start.inputs.value - 1, node.end.inputs.value));
         }
         return input;
     case InputOpcode.OP_CONTAINS:
@@ -362,7 +392,7 @@ const foldOperation = input => {
  * @param {boolean} [allowConstant] Whether this input may be replaced by a constant.
  * @returns {IntermediateInput}
  */
-const foldInput = (input, allowConstant = true) => {
+const foldInput = (input: Input, allowConstant = true): Input => {
     const childrenMayBecomeConstants = !RAW_INPUT_CONSUMERS.has(input.opcode);
     // eslint-disable-next-line no-use-before-define
     mapChildren(input.inputs, child => foldInput(child, childrenMayBecomeConstants), foldStack);
@@ -377,13 +407,15 @@ const foldInput = (input, allowConstant = true) => {
  * @param {import('./intermediate').IntermediateStackBlock} block A block whose inputs are folded.
  * @returns {import('./intermediate').IntermediateStackBlock[]} What the block reduces to.
  */
-const foldStackBlock = block => {
+const foldStackBlock = (block: Block): Block[] => {
     const node = block.inputs;
 
     switch (block.opcode) {
     case StackOpcode.NOP:
         return [];
     case StackOpcode.CONTROL_IF_ELSE:
+        if (!(node.whenTrue instanceof IntermediateStack && node.whenFalse instanceof IntermediateStack &&
+            node.condition instanceof IntermediateInput)) return [block];
         if (isBooleanConstant(node.condition)) {
             return (node.condition.inputs.value ? node.whenTrue : node.whenFalse).blocks;
         }
@@ -413,8 +445,8 @@ const foldStackBlock = block => {
  * @param {IntermediateStack} stack
  * @returns {IntermediateStack} The same stack.
  */
-const foldStack = stack => {
-    const blocks = [];
+const foldStack = (stack: Stack): Stack => {
+    const blocks: Block[] = [];
     for (const block of stack.blocks) {
         const childrenMayBecomeConstants = !RAW_INPUT_CONSUMERS.has(block.opcode);
         mapChildren(block.inputs, child => foldInput(child, childrenMayBecomeConstants), foldStack);
@@ -424,7 +456,7 @@ const foldStack = stack => {
     return stack;
 };
 
-module.exports = {
+export = {
     foldInput,
     foldStack,
     isPure
