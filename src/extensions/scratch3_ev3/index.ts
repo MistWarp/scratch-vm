@@ -1,13 +1,24 @@
-const ArgumentType = require('../../extension-support/argument-type');
-const BlockType = require('../../extension-support/block-type');
-const Cast = require('../../util/cast');
+import type BlockUtility = require('../../engine/block-utility');
+type Input = BlockUtility.Input;
+declare function require (name: 'format-message'): (descriptor: {
+    id: string; default: string; description?: string
+}) => string;
+type Runtime = ConstructorParameters<typeof BT>[0] & {
+    on (event: 'PROJECT_STOP_ALL', listener: () => void): void;
+    on (event: 'PLAY_NOTE', listener: (note: Input, category: string) => void): void;
+    registerPeripheralExtension (id: string, peripheral: EV3): void;
+};
+type Device = 'color' | 'ultrasonic' | 'gyro' | 'touch' | 'mediumMotor' | 'largeMotor' | 'none';
+import ArgumentType = require('../../extension-support/argument-type');
+import BlockType = require('../../extension-support/block-type');
+import Cast = require('../../util/cast');
 const formatMessage = require('format-message');
-const uid = require('../../util/uid');
-const BT = require('../../io/bt');
-const Base64Util = require('../../util/base64-util');
-const MathUtil = require('../../util/math-util');
-const RateLimiter = require('../../util/rateLimiter.js');
-const log = require('../../util/log');
+import uid = require('../../util/uid');
+import BT = require('../../io/bt');
+import Base64Util = require('../../util/base64-util');
+import MathUtil = require('../../util/math-util');
+import RateLimiter = require('../../util/rateLimiter.js');
+import log = require('../../util/log');
 
 /**
  * Icon svg to be displayed at the left edge of each extension block, encoded as a data URI.
@@ -107,7 +118,8 @@ const Ev3Args = {
  * @readonly
  * @enum {string}
  */
-const Ev3Device = {
+const hasMissingPort = (ports: readonly (Device | undefined)[]) => ports.includes(undefined);
+const Ev3Device: Partial<Record<number, Device>> = {
     29: 'color',
     30: 'ultrasonic',
     32: 'gyro',
@@ -125,7 +137,7 @@ const Ev3Device = {
  * @readonly
  * @enum {number}
  */
-const Ev3Mode = {
+const Ev3Mode: Partial<Record<Device, number>> = {
     touch: 0, // touch
     color: 1, // ambient
     ultrasonic: 1, // inch
@@ -137,7 +149,7 @@ const Ev3Mode = {
  * @readonly
  * @enum {string}
  */
-const Ev3Label = {
+const Ev3Label: Partial<Record<Device, 'button' | 'distance' | 'brightness'>> = {
     touch: 'button',
     color: 'brightness',
     ultrasonic: 'distance'
@@ -147,6 +159,15 @@ const Ev3Label = {
  * Manage power, direction, and timers for one EV3 motor.
  */
 class EV3Motor {
+    _parent: EV3;
+    _index: number;
+    _type: Device;
+    _direction: number;
+    _power: number;
+    _position: number;
+    _commandID: string | null;
+    _coastDelay: number;
+
 
     /**
      * Construct a EV3 Motor instance, which could be of type 'largeMotor' or
@@ -156,7 +177,7 @@ class EV3Motor {
      * @param {int} index - the zero-based index of this motor on its parent peripheral.
      * @param {string} type - the type of motor (i.e. 'largeMotor' or 'mediumMotor').
      */
-    constructor (parent, index, type) {
+    constructor (parent: EV3, index: number, type: Device) {
         /**
          * The EV3 peripheral which owns this motor.
          * @type {EV3}
@@ -226,7 +247,7 @@ class EV3Motor {
     /**
      * @param {string} value - this motor's new type: 'largeMotor' or 'mediumMotor'
      */
-    set type (value) {
+    set type (value: Device) {
         this._type = value;
     }
 
@@ -240,7 +261,7 @@ class EV3Motor {
     /**
      * @param {int} value - this motor's new direction: 1 for "clockwise" or -1 for "counterclockwise"
      */
-    set direction (value) {
+    set direction (value: number) {
         if (value < 0) {
             this._direction = -1;
         } else {
@@ -258,21 +279,21 @@ class EV3Motor {
     /**
      * @param {int} value - this motor's new power level, in the range [0,100].
      */
-    set power (value) {
+    set power (value: number) {
         this._power = value;
     }
 
     /**
      * @return {int} - this motor's current position, in the range [-inf,inf].
      */
-    get position () {
+    get position (): number {
         return this._position;
     }
 
     /**
      * @param {int} array - this motor's new position, in the range [0,360].
      */
-    set position (array) {
+    set position (array: ArrayLike<number>) {
         // tachoValue from Paula
         let value = array[0] + (array[1] * 256) + (array[2] * 256 * 256) + (array[3] * 256 * 256 * 256);
         if (value > 0x7fffffff) {
@@ -297,7 +318,7 @@ class EV3Motor {
      *
      * @param {number} milliseconds - run the motor for this long.
      */
-    turnOnFor (milliseconds) {
+    turnOnFor (milliseconds: number) {
         if (this._power === 0) return;
 
         const port = this._portMask(this._index);
@@ -305,7 +326,7 @@ class EV3Motor {
         let speed = this._power * this._direction;
         const ramp = Ev3Args.RAMP;
 
-        let byteCommand = [];
+        let byteCommand: number[] = [];
         byteCommand[0] = Ev3Opcode.OPOUTPUT_TIME_SPEED;
 
         // If speed is less than zero, make it positive and multiply the input
@@ -355,7 +376,7 @@ class EV3Motor {
      * Set the motor to coast after a specified amount of time.
      * @param {number} time - the time in milliseconds.
      */
-    coastAfter (time) {
+    coastAfter (time: number) {
         if (this._power === 0) return;
 
         // Set the motor command id to check before starting coast
@@ -396,7 +417,7 @@ class EV3Motor {
      * @param  {number} run - run input.
      * @return {array} - run values as a byte array.
      */
-    _runValues (run) {
+    _runValues (run: number) {
         // If run duration is less than max 16-bit integer
         if (run < 0x7fff) {
             return [
@@ -424,14 +445,27 @@ class EV3Motor {
      * @param {number} port - the port number to convert to an 'output bit field'.
      * @return {number} - the converted port number.
      */
-    _portMask (port) {
+    _portMask (port: number) {
         return Math.pow(2, port);
     }
 }
 
 class EV3 {
+    _runtime: Runtime;
+    _extensionId: string;
+    _sensorPorts: Device[];
+    _motorPorts: Device[];
+    _sensors: {distance: number; brightness: number; buttons: number[]};
+    _motors: (EV3Motor | null)[];
+    _pollingInterval: number;
+    _pollingIntervalID: number | null;
+    _pollingCounter: number;
+    _updateDevices?: boolean;
+    _bt: BT | null;
+    _rateLimiter: RateLimiter;
 
-    constructor (runtime, extensionId) {
+
+    constructor (runtime: Runtime, extensionId: string) {
 
         /**
          * The Scratch 3.0 runtime used to trigger the green flag button.
@@ -538,15 +572,15 @@ class EV3 {
      * @param {int} index - the zero-based index of the desired motor.
      * @return {EV3Motor} - the EV3Motor instance, if any, at that index.
      */
-    motor (index) {
+    motor (index: number) {
         return this._motors[index];
     }
 
-    isButtonPressed (port) {
+    isButtonPressed (port: number) {
         return this._sensors.buttons[port] === 1;
     }
 
-    beep (freq, time) {
+    beep (freq: number, time: number) {
         const cmd = this.generateCommand(
             Ev3Command.DIRECT_COMMAND_NO_REPLY,
             [
@@ -608,7 +642,7 @@ class EV3 {
      * Called by the runtime when user wants to connect to a certain EV3 peripheral.
      * @param {number} id - the id of the peripheral to connect to.
      */
-    connect (id) {
+    connect (id: string | number) {
         if (this._bt) {
             this._bt.connectPeripheral(id, Ev3PairingPin);
         }
@@ -639,7 +673,7 @@ class EV3 {
         this._motors = [null, null, null, null];
 
         if (this._pollingIntervalID) {
-            window.clearInterval(this._pollingIntervalID);
+            window.clearInterval(this._pollingIntervalID ?? undefined);
             this._pollingIntervalID = null;
         }
     }
@@ -662,13 +696,14 @@ class EV3 {
      * @param {boolean} [useLimiter=true] - if true, use the rate limiter
      * @return {Promise} - a promise result of the send operation.
      */
-    send (message, useLimiter = true) {
+    send (message: number[], useLimiter = true) {
         if (!this.isConnected()) return Promise.resolve();
 
         if (useLimiter) {
             if (!this._rateLimiter.okayToSend()) return Promise.resolve();
         }
 
+        if (!this._bt) throw new TypeError('Missing EV3 connection');
         return this._bt.sendMessage({
             message: Base64Util.uint8ArrayToBase64(message),
             encoding: 'base64'
@@ -700,10 +735,10 @@ class EV3 {
      * @param {number} allocation - the allocation of global and local vars needed for replies.
      * @return {array} - generated complete command byte array, with header and compounded commands.
      */
-    generateCommand (type, byteCommands, allocation = 0) {
+    generateCommand (type: number, byteCommands: number[], allocation = 0) {
 
         // Header (Bytes 0 - 6)
-        let command = [];
+        let command: number[] = [];
         command[2] = 0; // Message counter unused for now
         command[3] = 0; // Message counter unused for now
         command[4] = type;
@@ -742,11 +777,11 @@ class EV3 {
      */
     _pollValues () {
         if (!this.isConnected()) {
-            window.clearInterval(this._pollingIntervalID);
+            window.clearInterval(this._pollingIntervalID ?? undefined);
             return;
         }
 
-        const cmds = []; // compound command
+        const cmds: number[] = []; // compound command
         let allocation = 0;
         let sensorCount = 0;
 
@@ -773,7 +808,7 @@ class EV3 {
                     cmds[index + 1] = Ev3Args.LAYER;
                     cmds[index + 2] = i; // PORT
                     cmds[index + 3] = Ev3Args.DO_NOT_CHANGE_TYPE;
-                    cmds[index + 4] = Ev3Mode[this._sensorPorts[i]];
+                    cmds[index + 4] = Ev3Mode[this._sensorPorts[i]] ?? 0;
                     cmds[index + 5] = Ev3Encoding.GLOBAL_VARIABLE_ONE_BYTE;
                     cmds[index + 6] = sensorCount * 4; // GLOBAL INDEX
                     index += 7;
@@ -830,7 +865,7 @@ class EV3 {
      * @param {object} params - incoming message parameters
      * @private
      */
-    _onMessage (params) {
+    _onMessage (params: {message: string}) {
         const message = params.message;
         const data = Base64Util.base64ToUint8Array(message);
 
@@ -865,7 +900,7 @@ class EV3 {
             this._updateDevices = false;
 
         // eslint-disable-next-line no-undefined
-        } else if (!this._sensorPorts.includes(undefined) && !this._motorPorts.includes(undefined)) {
+        } else if (!hasMissingPort(this._sensorPorts) && !hasMissingPort(this._motorPorts)) {
 
             // PARSE SENSOR VALUES
             let offset = 5; // start reading sensor values at byte 5
@@ -880,12 +915,13 @@ class EV3 {
                 const view = new DataView(buffer);
                 const value = view.getFloat32(0, true);
 
-                if (Ev3Label[this._sensorPorts[i]] === 'button') {
+                const label = Ev3Label[this._sensorPorts[i]];
+                if (label === 'button') {
                     // Read a button value per port
                     this._sensors.buttons[i] = value ? value : 0;
-                } else if (Ev3Label[this._sensorPorts[i]]) { // if valid
+                } else if (label) { // if valid
                     // Read brightness / distance values and set to 0 if null
-                    this._sensors[Ev3Label[this._sensorPorts[i]]] = value ? value : 0;
+                    this._sensors[label] = value ? value : 0;
                 }
                 offset += 4;
             }
@@ -898,8 +934,9 @@ class EV3 {
                     data[offset + 2],
                     data[offset + 3]
                 ];
-                if (this._motors[i]) {
-                    this._motors[i].position = positionArray;
+                const motor = this._motors[i];
+                if (motor) {
+                    motor.position = positionArray;
                 }
                 offset += 4;
             }
@@ -925,6 +962,9 @@ const Ev3MotorMenu = ['A', 'B', 'C', 'D'];
 const Ev3SensorMenu = ['1', '2', '3', '4'];
 
 class Scratch3Ev3Blocks {
+    runtime: Runtime;
+    _peripheral: EV3;
+
 
     /**
      * The ID of the extension.
@@ -939,7 +979,7 @@ class Scratch3Ev3Blocks {
      * @param  {object} runtime VM runtime
      * @constructor
      */
-    constructor (runtime) {
+    constructor (runtime: Runtime) {
         /**
          * The Scratch 3.0 runtime.
          * @type {Runtime}
@@ -1153,12 +1193,12 @@ class Scratch3Ev3Blocks {
         };
     }
 
-    motorTurnClockwise (args) {
+    motorTurnClockwise (args: {PORT: Input; TIME: Input}) {
         const port = Cast.toNumber(args.PORT);
         let time = Cast.toNumber(args.TIME) * 1000;
         time = MathUtil.clamp(time, 0, 15000);
 
-        return new Promise(resolve => {
+        return new Promise<void>(resolve => {
             this._forEachMotor(port, motorIndex => {
                 const motor = this._peripheral.motor(motorIndex);
                 if (motor) {
@@ -1172,12 +1212,12 @@ class Scratch3Ev3Blocks {
         });
     }
 
-    motorTurnCounterClockwise (args) {
+    motorTurnCounterClockwise (args: {PORT: Input; TIME: Input}) {
         const port = Cast.toNumber(args.PORT);
         let time = Cast.toNumber(args.TIME) * 1000;
         time = MathUtil.clamp(time, 0, 15000);
 
-        return new Promise(resolve => {
+        return new Promise<void>(resolve => {
             this._forEachMotor(port, motorIndex => {
                 const motor = this._peripheral.motor(motorIndex);
                 if (motor) {
@@ -1191,7 +1231,7 @@ class Scratch3Ev3Blocks {
         });
     }
 
-    motorSetPower (args) {
+    motorSetPower (args: {PORT: Input; POWER: Input}) {
         const port = Cast.toNumber(args.PORT);
         const power = MathUtil.clamp(Cast.toNumber(args.POWER), 0, 100);
 
@@ -1203,7 +1243,7 @@ class Scratch3Ev3Blocks {
         });
     }
 
-    getMotorPosition (args) {
+    getMotorPosition (args: {PORT: Input}) {
         const port = Cast.toNumber(args.PORT);
 
         if (![0, 1, 2, 3].includes(port)) {
@@ -1219,7 +1259,7 @@ class Scratch3Ev3Blocks {
         return position;
     }
 
-    whenButtonPressed (args) {
+    whenButtonPressed (args: {PORT: Input}) {
         const port = Cast.toNumber(args.PORT);
 
         if (![0, 1, 2, 3].includes(port)) {
@@ -1229,19 +1269,19 @@ class Scratch3Ev3Blocks {
         return this._peripheral.isButtonPressed(port);
     }
 
-    whenDistanceLessThan (args) {
+    whenDistanceLessThan (args: {DISTANCE: Input}) {
         const distance = MathUtil.clamp(Cast.toNumber(args.DISTANCE), 0, 100);
 
         return this._peripheral.distance < distance;
     }
 
-    whenBrightnessLessThan (args) {
+    whenBrightnessLessThan (args: {DISTANCE: Input}) {
         const brightness = MathUtil.clamp(Cast.toNumber(args.DISTANCE), 0, 100);
 
         return this._peripheral.brightness < brightness;
     }
 
-    buttonPressed (args) {
+    buttonPressed (args: {PORT: Input}) {
         const port = Cast.toNumber(args.PORT);
 
         if (![0, 1, 2, 3].includes(port)) {
@@ -1259,7 +1299,7 @@ class Scratch3Ev3Blocks {
         return this._peripheral.brightness;
     }
 
-    _playNoteForPicker (note, category) {
+    _playNoteForPicker (note: Input, category: string) {
         if (category !== this.getInfo().name) return;
         this.beep({
             NOTE: note,
@@ -1267,7 +1307,7 @@ class Scratch3Ev3Blocks {
         });
     }
 
-    beep (args) {
+    beep (args: {NOTE: Input; TIME: Input}) {
         const note = MathUtil.clamp(Cast.toNumber(args.NOTE), 47, 99); // valid EV3 sounds
         let time = Cast.toNumber(args.TIME) * 1000;
         time = MathUtil.clamp(time, 0, 3000);
@@ -1276,7 +1316,7 @@ class Scratch3Ev3Blocks {
             return; // don't send a beep time of 0
         }
 
-        return new Promise(resolve => {
+        return new Promise<void>(resolve => {
             // https://en.wikipedia.org/wiki/MIDI_tuning_standard#Frequency_values
             const freq = Math.pow(2, ((note - 69 + 12) / 12)) * 440;
             this._peripheral.beep(freq, time);
@@ -1296,8 +1336,8 @@ class Scratch3Ev3Blocks {
      * @param {Function} callback - the function to call with the numeric motor index for each motor.
      * @private
      */
-    _forEachMotor (motorID, callback) {
-        let motors;
+    _forEachMotor (motorID: number, callback: (index: number) => void) {
+        let motors: number[];
         switch (motorID) {
         case 0:
             motors = [0];
@@ -1340,16 +1380,13 @@ class Scratch3Ev3Blocks {
      * @return {object} - a formatted menu as an object.
      * @private
      */
-    _formatMenu (menu) {
-        const m = [];
+    _formatMenu (menu: string[]) {
+        const m: {text: string; value: string}[] = [];
         for (let i = 0; i < menu.length; i++) {
-            const obj = {};
-            obj.text = menu[i];
-            obj.value = i.toString();
-            m.push(obj);
+            m.push({text: menu[i], value: i.toString()});
         }
         return m;
     }
 }
 
-module.exports = Scratch3Ev3Blocks;
+export = Scratch3Ev3Blocks;

@@ -1,0 +1,30 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const Ev3 = require('../../src/extensions/scratch3_ev3');
+
+test('EV3 reads device types, float sensor values and signed motor counts', () => {
+    const blocks = new Ev3({on () {}, registerPeripheralExtension () {}});
+    const ev3 = blocks._peripheral;
+    const reply = Buffer.alloc(37);
+    const send = () => ev3._onMessage({message: reply.toString('base64')});
+    ev3._updateDevices = true;
+    reply[4] = 2;
+    reply.set([16, 29, 30, 126], 5);
+    reply[21] = 7;
+    send();
+    assert.equal(ev3.motor(0).type, 'largeMotor');
+    reply.writeFloatLE(1, 5);
+    reply.writeFloatLE(75.25, 9);
+    reply.writeFloatLE(35, 13);
+    reply.writeInt32LE(-250, 21);
+    send();
+    assert.equal(ev3.brightness, 75.25);
+    assert.equal(ev3.distance, 35);
+    assert.equal(ev3.motor(0).position, -250);
+    reply[4] = 4;
+    reply.writeFloatLE(0, 9);
+    send();
+    assert.equal(ev3.brightness, 75.25);
+    ev3.reset();
+    assert.equal(ev3.motor(0), null);
+});
