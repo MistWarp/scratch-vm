@@ -1,6 +1,7 @@
 const {test} = require('node:test');
 const assert = require('node:assert');
 const VirtualMachine = require('../../src/virtual-machine');
+const Runtime = require('../../src/engine/runtime');
 const Thread = require('../../src/engine/thread');
 const Variable = require('../../src/engine/variable');
 const jsexecute = require('../../src/compiler/jsexecute');
@@ -726,4 +727,35 @@ test('a later clone takes an idle slot only when needed and links to its own var
     const third = clone();
     send(vm, 'go');
     assert.notStrictEqual(third.scriptStates, scripts);
+});
+
+const projectWithCompileError = () => makeProject({variables: ['count'], broadcasts: ['go', 'stop']}, {
+    name: 'Receiver',
+    blocks: stack({hat: receive('go'), change: changeBy('count', 1)}, 'hat', 'change')
+}, {
+    name: 'Broken',
+    blocks: stack({hat: receive('go'), bad: block('motion_missing_test_opcode')}, 'hat', 'bad')
+});
+
+test('a compile error handler can edit a receiver before its turn', async () => {
+    const vm = await load(projectWithCompileError());
+    const target = targetNamed(vm, 'Receiver');
+    vm.runtime.once(Runtime.COMPILE_ERROR, () => {
+        target.blocks.getBlock('hat').fields.BROADCAST_OPTION.value = 'stop';
+        target.blocks.resetCache();
+    });
+    assert.deepStrictEqual(broadcast(vm, 'go').map(thread => thread.target.getName()), ['Broken']);
+});
+
+test('a compile error handler can dispose a clone during a broadcast', async () => {
+    const vm = await load(projectWithCompileError());
+    const runtime = vm.runtime;
+    const clone = targetNamed(vm, 'Receiver').makeClone();
+    runtime.addTarget(clone);
+    runtime.setExecutablePosition(clone, 1);
+    runtime.once(Runtime.COMPILE_ERROR, () => runtime.disposeTarget(clone));
+    const threads = send(vm, 'go');
+    assert.strictEqual(runtime.targets.includes(clone), false);
+    assert.strictEqual(threads.some(thread => thread.target === clone), false);
+    assert.strictEqual(valueOf(vm, 'count'), 1);
 });

@@ -156,7 +156,7 @@ type BitmapAdapter = Parameters<typeof SB3.serialize>[0]['v2BitmapAdapter'];
 type PauseMap = Map<Thread, {status: number; time: number}>;
 type Script = ReturnType<typeof BlocksRuntimeCache.getScripts>[number];
 type ScriptSlot = NonNullable<Thread['scriptState']>;
-type Receiver = {target: Target; id: string; slot: ScriptSlot};
+type Receiver = {target: Target; index: number; id: string; slot: ScriptSlot};
 type State = ReturnType<typeof cloudDataManager>;
 const required = <T>(value: T | null | undefined): T => {
     if (value == null) throw new TypeError('Missing VM runtime state');
@@ -1934,7 +1934,7 @@ class Runtime extends EventEmitter {
             const scripts = BlocksRuntimeCache.getScripts(target.blocks, 'event_whenbroadcastreceived');
             for (const script of BlocksRuntimeCache.getScriptsWithField(scripts, 'BROADCAST_OPTION', message)) {
                 const id = script.blockId;
-                receivers.push({target, id, slot: Thread.scriptStateFor(target, id)});
+                receivers.push({target, index: t, id, slot: Thread.scriptStateFor(target, id)});
             }
         }
         if (receivers.length && message.length <= 256) {
@@ -1988,9 +1988,14 @@ class Runtime extends EventEmitter {
         const receivers = requestedHatOpcode === 'event_whenbroadcastreceived' && restartExistingThreads &&
             !optTarget && fieldName === 'BROADCAST_OPTION' && moreFields === null && fieldValue !== null &&
             !this.listenerCount(RuntimeEvents.THREAD_STARTED) ? this._receiversFor(fieldValue) : null;
+        let lastTarget = optTarget ? 0 : targets.length - 1;
         if (receivers) {
+            const cache = this._broadcastReceivers;
+            lastTarget = -1;
             for (let i = 0; i < receivers.length; i++) {
-                const {target, id, slot} = receivers[i];
+                const receiver = receivers[i];
+                const {target, id} = receiver;
+                const slot = this._broadcastReceivers === cache ? receiver.slot : Thread.scriptStateFor(target, id);
                 const current = slot.thread;
                 if (current && current.inThreadList &&
                     (threads[current.threadIndex] === current || threads.indexOf(current) !== -1)) {
@@ -1998,10 +2003,13 @@ class Runtime extends EventEmitter {
                 } else {
                     newThreads.push(this._pushThread(id, target, undefined, slot));
                 }
+                if (this._broadcastReceivers !== cache && receivers[i + 1]?.target !== target) {
+                    lastTarget = Math.min(receiver.index, targets.length) - 1;
+                    break;
+                }
             }
         }
-        const lastTarget = optTarget ? 0 : targets.length - 1;
-        for (let t = receivers ? -1 : lastTarget; t >= 0; t--) {
+        for (let t = lastTarget; t >= 0; t--) {
             const target = optTarget || targets[t];
             const all = BlocksRuntimeCache.getScripts(target.blocks, requestedHatOpcode);
             let scripts: readonly Script[] = all;
