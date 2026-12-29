@@ -51,6 +51,7 @@ const NO_PROCEDURES: Procedures = Object.freeze({});
 
 class ScriptState {
     thread: Thread | null;
+    frame: _StackFrame | null = null;
     result: Result | null;
     instance: Instance | null;
 
@@ -301,7 +302,7 @@ class Thread {
     stackClick?: boolean;
     updateMonitor?: boolean;
 
-    constructor (firstBlock: string, started?: boolean) {
+    constructor (firstBlock: string, started?: boolean, slot: ScriptState | null = null) {
         /**
          * ID of top block of the thread
          * @type {!string}
@@ -325,7 +326,12 @@ class Thread {
          * Stack frames for the thread. Store metadata for the executing blocks.
          * @type {Array.<_StackFrame>}
          */
-        this.stackFrames = started ? [_StackFrame.create(false)] : [];
+        if (started && slot && slot.frame) {
+            this.stackFrames = [slot.frame];
+            slot.frame = null;
+        } else {
+            this.stackFrames = started ? [_StackFrame.create(false)] : [];
+        }
 
         /**
          * Status of the thread, one of three states (below)
@@ -341,7 +347,7 @@ class Thread {
 
         this.inThreadList = false;
 
-        this.scriptState = null;
+        this.scriptState = slot;
 
         /**
          * Target of this thread.
@@ -681,6 +687,15 @@ class Thread {
         // stackClick === true disables hat block generation
         // It would be great to cache these separately, but for now it's easiest to just disable them to avoid
         // cached versions of scripts breaking projects.
+        const slot = this.scriptState;
+        if (slot && slot.instance && slot.result && this.blockContainer === this.target.blocks &&
+            !this.target.runtime.nameFlowStale &&
+            !this.target.runtime.scriptHasBreakpoint(this.blockContainer, this.topBlock) &&
+            this.target.blocks._cache.compiledScripts[this.topBlock]?.value === slot.result &&
+            isScriptInstanceCurrent(this.target, slot.instance)) {
+            this.useCompiledScript(slot.result, slot.instance);
+            return;
+        }
         const canCache = !this.stackClick;
 
         const topBlock = this.topBlock;
@@ -727,6 +742,10 @@ class Thread {
         const instance = this.scriptState !== null && canCache && blocks === this.target.blocks ?
             scriptInstanceFor(this.target, this.scriptState, result) :
             linkScript(this.target, result);
+        this.useCompiledScript(result, instance);
+    }
+
+    private useCompiledScript (result: Result, instance: Instance) {
         this.procedures = instance.procedures;
         if (result.yields) {
             const generator = instance.startingFunction();
@@ -740,7 +759,7 @@ class Thread {
 
         this.executableHat = result.executableHat;
 
-        if (!this.blockContainer.forceNoGlow) {
+        if (!required(this.blockContainer).forceNoGlow) {
             this.blockGlowInFrame = this.topBlock;
             this.requestScriptGlowInFrame = true;
         }

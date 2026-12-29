@@ -651,3 +651,39 @@ test('broadcast and wait with a name read from a variable waits for that message
     vm.runtime._step();
     assert.strictEqual(valueOf(vm, 'finished'), 2);
 });
+
+test('a completed receiver lends its reset frame to the next activation without reviving old waits', async () => {
+    const vm = await load(counter());
+    const [first] = broadcast(vm, 'go');
+    const frame = first.peekStackFrame();
+    frame.params = {old: true};
+    vm.runtime._step();
+    const [next] = broadcast(vm, 'GO');
+    assert.notStrictEqual(first, next);
+    assert.strictEqual(first.inThreadList, false);
+    assert.strictEqual(first.scriptState, next.scriptState);
+    assert.strictEqual(next.peekStackFrame(), frame);
+    assert.strictEqual(next.peekStackFrame().params, null);
+    const [restart] = broadcast(vm, 'Go');
+    assert.notStrictEqual(restart.peekStackFrame(), frame);
+    vm.runtime._step();
+    assert.strictEqual(valueOf(vm, 'count'), 2);
+});
+
+test('cached receivers follow clone lifetime, execution order and target restrictions', async () => {
+    const vm = await load(counter());
+    const runtime = vm.runtime;
+    const sprite = targetNamed(vm, 'Sprite');
+    const recipients = () => send(vm, 'go').map(thread => thread.target.id);
+    assert.deepStrictEqual(recipients(), [sprite.id]);
+    const clone = sprite.makeClone();
+    runtime.addTarget(clone);
+    assert.deepStrictEqual(recipients(), [clone.id, sprite.id]);
+    runtime.setExecutablePosition(sprite, 2);
+    assert.deepStrictEqual(recipients(), [sprite.id, clone.id]);
+    const only = runtime.startHats('event_whenbroadcastreceived', {BROADCAST_OPTION: 'go'}, clone);
+    assert.deepStrictEqual(only.map(thread => thread.target.id), [clone.id]);
+    runtime._step();
+    runtime.disposeTarget(clone);
+    assert.deepStrictEqual(recipients(), [sprite.id]);
+});

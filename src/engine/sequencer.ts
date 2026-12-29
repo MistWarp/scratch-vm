@@ -489,6 +489,11 @@ class Sequencer {
      * @param {!Thread} thread Thread object to retire.
      */
     retireThread (thread: Thread) {
+        const slot = thread.scriptState;
+        if (thread.isCompiled && slot && slot.thread === thread && thread.stackFrames.length === 1) {
+            slot.frame = thread.stackFrames[0].reset();
+            thread.stackFrames.length = 0;
+        }
         thread.stack = [];
         thread.requestScriptGlowInFrame = false;
         thread.status = Thread.STATUS_DONE;
