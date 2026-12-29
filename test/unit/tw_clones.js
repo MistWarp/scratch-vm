@@ -29,6 +29,10 @@ test('a clone copies graphic effects the way a JSON round trip does', () => {
     const changes = [
         {},
         {ghost: 50, color: -20.5},
+        {exposure: 50},
+        {exposure: -0},
+        {exposure: Infinity},
+        {exposure: {nested: [3]}},
         {ghost: NaN},
         {color: Infinity},
         {whirl: -0},

@@ -637,18 +637,20 @@ class Target<R extends Target.Runtime = Target.Runtime> extends EventEmitter {
         if (optBlocks) {
             allVarRefs = optBlocks.getAllVariableAndListReferences();
         }
-        return Object.keys(this.variables).reduce<Variables>((accum, varId) => {
+        const duplicated: Variables = {};
+        for (const varId in this.variables) {
+            if (!Object.prototype.hasOwnProperty.call(this.variables, varId)) continue;
             const newVariable = this.duplicateVariable(varId, !optBlocks);
             if (!newVariable) throw new Error('Variable disappeared during duplication');
-            accum[newVariable.id] = newVariable;
+            duplicated[newVariable.id] = newVariable;
             if (optBlocks && allVarRefs) {
                 const currVarRefs = allVarRefs[varId];
                 if (currVarRefs) {
                     this.mergeVariables(varId, newVariable.id, currVarRefs);
                 }
             }
-            return accum;
-        }, {});
+        }
+        return duplicated;
     }
 
     /**

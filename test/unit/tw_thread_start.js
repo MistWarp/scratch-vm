@@ -687,3 +687,43 @@ test('cached receivers follow clone lifetime, execution order and target restric
     runtime.disposeTarget(clone);
     assert.deepStrictEqual(recipients(), [sprite.id]);
 });
+
+test('a later clone takes an idle slot only when needed and links to its own variables', async () => {
+    const vm = await load(makeProject({broadcasts: ['go']}, {
+        name: 'Sprite',
+        variables: ['mine'],
+        blocks: stack({hat: receive('go'), change: changeBy('mine', 1)}, 'hat', 'change')
+    }));
+    const original = targetNamed(vm, 'Sprite');
+    const clone = () => {
+        const target = original.makeClone();
+        vm.runtime.addTarget(target);
+        return target;
+    };
+    const first = clone();
+    const [firstThread] = send(vm, 'go');
+    const scripts = first.scriptStates;
+    assert.strictEqual(firstThread.target, first);
+    const [followingThread] = send(vm, 'go');
+    assert.strictEqual(firstThread.scriptState, null);
+    vm.runtime.disposeTarget(first);
+    assert.strictEqual(followingThread.scriptState, null);
+    assert.strictEqual(scripts.get('hat').instance, null);
+    assert.strictEqual(scripts.get('hat').thread, null);
+    original.variables.mine.value = 40;
+    const second = clone();
+    assert.strictEqual(second.scriptStates, null);
+    assert.notStrictEqual(first.id, second.id);
+    const [secondThread] = send(vm, 'go');
+    assert.strictEqual(second.scriptStates, scripts);
+    assert.strictEqual(secondThread.target, second);
+    assert.strictEqual(firstThread.target, first);
+    assert.strictEqual(firstThread.inThreadList, false);
+    assert.strictEqual(first.variables.mine.value, 2);
+    assert.strictEqual(second.variables.mine.value, 41);
+    vm.runtime.disposeTarget(second);
+    original.blocks.resetCache();
+    const third = clone();
+    send(vm, 'go');
+    assert.notStrictEqual(third.scriptStates, scripts);
+});

@@ -31,7 +31,7 @@ const copySoundState = (soundState: SoundState): SoundState => {
         Clone.isRecordOf(effects, 2) &&
         Clone.isRecordOf(soundState, 1)
     ) {
-        return {effects: {...effects}};
+        return {effects: Object.assign({}, effects)};
     }
     return Clone.simple(soundState) as SoundState;
 };

@@ -59,6 +59,9 @@ declare namespace Sprite {
     type BlockStore = Blocks;
 }
 type Runtime = RenderedTarget.Runtime;
+type CloneScripts = NonNullable<RenderedTarget['scriptStates']>;
+const MAX_IDLE_CLONES = 16;
+const MAX_IDLE_SCRIPTS = 64;
 
 import RenderedTarget = require('./rendered-target');
 import Blocks = require('../engine/blocks');
@@ -78,6 +81,8 @@ class Sprite {
     costumes_: Sprite.Costume[];
     sounds: Sprite.Sound[];
     clones: RenderedTarget[];
+    private idleCloneScripts: CloneScripts[] = [];
+    private cloneScriptsFor: RenderedTarget['scriptStatesFor'] = null;
     _touchingCandidates: (number | null)[] | null;
     _costumeIndexByName: Map<string, number> | null;
     soundBank: Sprite.Bank | null;
@@ -303,6 +308,30 @@ class Sprite {
         this._touchingCandidates = null;
     }
 
+    takeCloneScripts (): CloneScripts | undefined {
+        if (this.cloneScriptsFor !== this.blocks._cache.compiledScripts) {
+            this.idleCloneScripts.length = 0;
+            this.cloneScriptsFor = this.blocks._cache.compiledScripts;
+        }
+        return this.idleCloneScripts.pop();
+    }
+
+    releaseCloneScripts (clone: RenderedTarget) {
+        const scripts = clone.scriptStates;
+        if (!scripts || clone.isOriginal || this.idleCloneScripts.length >= MAX_IDLE_CLONES ||
+            scripts.size > MAX_IDLE_SCRIPTS || !this.clones.length ||
+            clone.scriptStatesFor !== this.blocks._cache.compiledScripts) return;
+        clone.scriptStates = null;
+        clone.scriptStatesFor = null;
+        for (const slot of scripts.values()) {
+            if (slot.thread) slot.thread.scriptState = null;
+            slot.thread = null;
+            slot.instance = null;
+            slot.result = null;
+        }
+        this.idleCloneScripts.push(scripts);
+    }
+
     createClone (optLayerGroup?: string) {
         const newClone = new RenderedTarget(this, this.runtime);
         newClone.isOriginal = this.clones.length === 0;
@@ -374,6 +403,8 @@ class Sprite {
     }
 
     dispose () {
+        this.idleCloneScripts.length = 0;
+        this.cloneScriptsFor = null;
         if (this.runtime.renderer) {
             for (const costume of this.costumes_) {
                 if (typeof costume.skinId === 'number') {

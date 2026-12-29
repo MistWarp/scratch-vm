@@ -61,6 +61,12 @@ class ScriptState {
         this.instance = null;
     }
 
+    attach (next: Thread) {
+        if (this.thread && !this.thread.target?.isOriginal) this.thread.scriptState = null;
+        this.thread = next;
+        next.scriptState = this;
+    }
+
     toJSON () {
         return;
     }
@@ -109,7 +115,8 @@ const scriptStateFor = (target: import('../sprites/rendered-target'), topBlock: 
     const compiledScripts = target.blocks._cache.compiledScripts;
     if (target.scriptStatesFor !== compiledScripts) {
         if (states === null) {
-            states = new Map<string, ScriptState>();
+            states = (target.isOriginal === false && target.sprite?.takeCloneScripts?.()) ||
+                new Map<string, ScriptState>();
             target.scriptStates = states;
         } else {
             pruneScriptStates(target, states);

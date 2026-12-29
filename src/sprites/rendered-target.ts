@@ -75,8 +75,8 @@ const copyEffects = (effects: Effects): Effects => (
     Clone.isPlainNumber(effects.mosaic) &&
     Clone.isPlainNumber(effects.brightness) &&
     Clone.isPlainNumber(effects.ghost) &&
-    Clone.isRecordOf(effects, 7) ?
-        {...effects} :
+    (Clone.isPlainNumber(effects.exposure) ? Clone.isRecordOf(effects, 8) : Clone.isRecordOf(effects, 7)) ?
+        Object.assign({}, effects) :
         Clone.simple(effects) as Effects
 );
 
@@ -1220,6 +1220,7 @@ class RenderedTarget extends Target<RenderedTarget.Runtime> {
             }
         }
         this.sprite.removeClone(this);
+        if (!this.isOriginal && this.scriptStates) this.sprite.releaseCloneScripts(this);
     }
 }
 

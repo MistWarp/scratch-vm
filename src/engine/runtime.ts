@@ -1736,7 +1736,7 @@ class Runtime extends EventEmitter {
         thread.threadIndex = this.threads.push(thread) - 1;
         thread.inThreadList = true;
         if (state) {
-            state.thread = thread;
+            state.attach(thread);
             this._threadMapStale = true;
         }
 
@@ -1779,7 +1779,7 @@ class Runtime extends EventEmitter {
         newThread.updateMonitor = thread.updateMonitor;
         newThread.blockContainer = thread.blockContainer;
         if (state) {
-            state.thread = newThread;
+            state.attach(newThread);
             this._threadMapStale = true;
         }
         // tw: when a thread is restarted, we have to check whether the previous script was attempted to be compiled.
@@ -2445,8 +2445,7 @@ class Runtime extends EventEmitter {
         for (const thread of this.threads) {
             if (!thread.stackClick && !thread.updateMonitor) {
                 const state = Thread.scriptStateFor(required(thread.target), thread.topBlock);
-                state.thread = thread;
-                thread.scriptState = state;
+                state.attach(thread);
                 thread.inThreadList = true;
             }
         }
