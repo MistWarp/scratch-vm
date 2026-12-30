@@ -348,6 +348,49 @@ test('a list and a variable with the same id do not share a value', async () => 
     assert.strictEqual(state.t, '84');
 });
 
+test('numeric list reads in a loop preserve Scratch coercion and signed zero', async () => {
+    const values = [-0, '-0', '02', true, false, '', 'bad', NaN, Infinity, -Infinity];
+    const {state, source} = await check('numeric items', inProcedure(warp('p'), [], b => [
+        b.set('s', b.op('operator_divide', 1, b.item(1))),
+        b.set('t', b.op('operator_divide', 1, b.item(2))),
+        b.set('k', b.op('operator_add', 1, b.item('"last'))),
+        b.forEach('i', values.length, [
+            b.addToList(b.op('operator_multiply', b.item('$i'), 2))
+        ])
+    ]), {L: values});
+    assert.deepStrictEqual([state.s, state.t, state.k], ['-Infinity', '-Infinity', '-Infinity']);
+    assert.deepStrictEqual(state.L.slice(values.length), ['0', '0', '4', '2', '0', '0', '0', '0', 'Infinity', '-Infinity']);
+    assert.match(source, /\+b\d+\.value\[a\d+ - 1\]/);
+});
+
+test('missing list items stay empty as text and become zero only in numeric expressions', async () => {
+    const {state, source} = await check('missing items', inProcedure(warp('p'), [], b => [
+        b.set('s', b.join(b.item(1), b.item('"last'))),
+        b.set('t', b.op('operator_add', b.item('"last'), 3)),
+        b.addToList('"02'),
+        b.set('x', b.join(b.item(1.9), b.item(2))),
+        b.set('i', b.op('operator_add', b.item(1.9), b.item(2))),
+        b.set('k', b.op('operator_subtract', b.item(0), b.item(4294967297)))
+    ]));
+    assert.deepStrictEqual([state.s, state.t, state.x, state.i, state.k], ['', '3', '02', '2', '0']);
+    assert.match(source, /\.value\[.*?\] \?\? ""/);
+});
+
+test('numeric updates in loops keep dynamic and special list indices on the general path', async () => {
+    const {state, source} = await check('replace items', inProcedure(warp('p', ['index']), ['"last'], b => [
+        b.forEach('i', 4, [
+            b.replaceItem('$i', b.op('operator_add', b.item('$i'), 1))
+        ]),
+        b.replaceItem(3.8, 9),
+        b.replaceItem(4294967297, 20),
+        b.replaceItem(b.argument('index'), 7),
+        b.replaceItem('$x', 6)
+    ]), {L: [1, 2, 3], x: '2.9'});
+    assert.deepStrictEqual(state.L, ['2', '6', '7']);
+    assert.match(source, /replaceNumericItem\(b\d+, a\d+,/);
+    assert.match(source, /listReplace\(b\d+, p0,/);
+});
+
 test('chains of equality checks still compile to a switch', async () => {
     const procedure = warp('p', ['a']);
     const body = b => [
