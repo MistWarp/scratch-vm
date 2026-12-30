@@ -73,6 +73,7 @@ type Cache = {
 interface Runtime {
     targets: Target[];
     nameFlowStale: boolean;
+    _broadcastReceivers?: object | null;
     getAddonBlock (name: string): {namesIdsDefaults: ParametersList} | null;
     getTargetForStage (): Target | undefined;
     getEditingTarget (): Target | null;
@@ -849,10 +850,14 @@ class Blocks {
         this._cache.compiledProcedures = {};
         this._cache.proceduresPopulated = false;
         this._cache.nameFlow = null;
-        if (this.runtime) this.runtime.nameFlowStale = true;
+        if (this.runtime) {
+            this.runtime._broadcastReceivers = null;
+            this.runtime.nameFlowStale = true;
+        }
     }
 
     forgetCompiledScripts () {
+        if (this.runtime) this.runtime._broadcastReceivers = null;
         this._cache.compiledScripts = {};
         this._cache.compiledProcedures = {};
     }

@@ -1,6 +1,7 @@
 const {test} = require('node:test');
 const assert = require('node:assert');
 const VirtualMachine = require('../../src/virtual-machine');
+const Runtime = require('../../src/engine/runtime');
 const Thread = require('../../src/engine/thread');
 const Variable = require('../../src/engine/variable');
 const jsexecute = require('../../src/compiler/jsexecute');
@@ -650,4 +651,111 @@ test('broadcast and wait with a name read from a variable waits for that message
     broadcast(vm, 'start');
     vm.runtime._step();
     assert.strictEqual(valueOf(vm, 'finished'), 2);
+});
+
+test('a completed receiver lends its reset frame to the next activation without reviving old waits', async () => {
+    const vm = await load(counter());
+    const [first] = broadcast(vm, 'go');
+    const frame = first.peekStackFrame();
+    frame.params = {old: true};
+    vm.runtime._step();
+    const [next] = broadcast(vm, 'GO');
+    assert.notStrictEqual(first, next);
+    assert.strictEqual(first.inThreadList, false);
+    assert.strictEqual(first.scriptState, next.scriptState);
+    assert.strictEqual(next.peekStackFrame(), frame);
+    assert.strictEqual(next.peekStackFrame().params, null);
+    const [restart] = broadcast(vm, 'Go');
+    assert.notStrictEqual(restart.peekStackFrame(), frame);
+    vm.runtime._step();
+    assert.strictEqual(valueOf(vm, 'count'), 2);
+});
+
+test('cached receivers follow clone lifetime, execution order and target restrictions', async () => {
+    const vm = await load(counter());
+    const runtime = vm.runtime;
+    const sprite = targetNamed(vm, 'Sprite');
+    const recipients = () => send(vm, 'go').map(thread => thread.target.id);
+    assert.deepStrictEqual(recipients(), [sprite.id]);
+    const clone = sprite.makeClone();
+    runtime.addTarget(clone);
+    assert.deepStrictEqual(recipients(), [clone.id, sprite.id]);
+    runtime.setExecutablePosition(sprite, 2);
+    assert.deepStrictEqual(recipients(), [sprite.id, clone.id]);
+    const only = runtime.startHats('event_whenbroadcastreceived', {BROADCAST_OPTION: 'go'}, clone);
+    assert.deepStrictEqual(only.map(thread => thread.target.id), [clone.id]);
+    runtime._step();
+    runtime.disposeTarget(clone);
+    assert.deepStrictEqual(recipients(), [sprite.id]);
+});
+
+test('a later clone takes an idle slot only when needed and links to its own variables', async () => {
+    const vm = await load(makeProject({broadcasts: ['go']}, {
+        name: 'Sprite',
+        variables: ['mine'],
+        blocks: stack({hat: receive('go'), change: changeBy('mine', 1)}, 'hat', 'change')
+    }));
+    const original = targetNamed(vm, 'Sprite');
+    const clone = () => {
+        const target = original.makeClone();
+        vm.runtime.addTarget(target);
+        return target;
+    };
+    const first = clone();
+    const [firstThread] = send(vm, 'go');
+    const scripts = first.scriptStates;
+    assert.strictEqual(firstThread.target, first);
+    const [followingThread] = send(vm, 'go');
+    assert.strictEqual(firstThread.scriptState, null);
+    vm.runtime.disposeTarget(first);
+    assert.strictEqual(followingThread.scriptState, null);
+    assert.strictEqual(scripts.get('hat').instance, null);
+    assert.strictEqual(scripts.get('hat').thread, null);
+    original.variables.mine.value = 40;
+    const second = clone();
+    assert.strictEqual(second.scriptStates, null);
+    assert.notStrictEqual(first.id, second.id);
+    const [secondThread] = send(vm, 'go');
+    assert.strictEqual(second.scriptStates, scripts);
+    assert.strictEqual(secondThread.target, second);
+    assert.strictEqual(firstThread.target, first);
+    assert.strictEqual(firstThread.inThreadList, false);
+    assert.strictEqual(first.variables.mine.value, 2);
+    assert.strictEqual(second.variables.mine.value, 41);
+    vm.runtime.disposeTarget(second);
+    original.blocks.resetCache();
+    const third = clone();
+    send(vm, 'go');
+    assert.notStrictEqual(third.scriptStates, scripts);
+});
+
+const projectWithCompileError = () => makeProject({variables: ['count'], broadcasts: ['go', 'stop']}, {
+    name: 'Receiver',
+    blocks: stack({hat: receive('go'), change: changeBy('count', 1)}, 'hat', 'change')
+}, {
+    name: 'Broken',
+    blocks: stack({hat: receive('go'), bad: block('motion_missing_test_opcode')}, 'hat', 'bad')
+});
+
+test('a compile error handler can edit a receiver before its turn', async () => {
+    const vm = await load(projectWithCompileError());
+    const target = targetNamed(vm, 'Receiver');
+    vm.runtime.once(Runtime.COMPILE_ERROR, () => {
+        target.blocks.getBlock('hat').fields.BROADCAST_OPTION.value = 'stop';
+        target.blocks.resetCache();
+    });
+    assert.deepStrictEqual(broadcast(vm, 'go').map(thread => thread.target.getName()), ['Broken']);
+});
+
+test('a compile error handler can dispose a clone during a broadcast', async () => {
+    const vm = await load(projectWithCompileError());
+    const runtime = vm.runtime;
+    const clone = targetNamed(vm, 'Receiver').makeClone();
+    runtime.addTarget(clone);
+    runtime.setExecutablePosition(clone, 1);
+    runtime.once(Runtime.COMPILE_ERROR, () => runtime.disposeTarget(clone));
+    const threads = send(vm, 'go');
+    assert.strictEqual(runtime.targets.includes(clone), false);
+    assert.strictEqual(threads.some(thread => thread.target === clone), false);
+    assert.strictEqual(valueOf(vm, 'count'), 1);
 });

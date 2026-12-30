@@ -1463,6 +1463,7 @@ class VirtualMachine extends EventEmitter {
         safePerformanceMark('scratch-vm-installTargets-finalize-start');
         if (layerOrders) {
             // Sort the executable targets by layer order.
+            this.runtime._broadcastReceivers = null;
             this.runtime.executableTargets.sort((a, b) => (layerOrders.get(a) ?? NaN) - (layerOrders.get(b) ?? NaN));
         }
 
