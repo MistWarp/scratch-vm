@@ -515,18 +515,18 @@ baseFunctions.listIndex = `const listIndexSlow = (index, length) => {
         return length - 1;
     } else if (index === 'random' || index === 'any') {
         if (length > 0) {
-            return (Math.random() * length) | 0;
+            return Math.floor(Math.random() * length);
         }
         return -1;
     }
     index = +index || 0;
-    return index >= 1 && index < length + 1 ? (index | 0) - 1 : -1;
+    return index >= 1 && index < length + 1 ? Math.floor(index) - 1 : -1;
 };
 const listIndex = (index, length) => {
     if (typeof index !== 'number') {
       return listIndexSlow(index, length);
     }
-    return index >= 1 && index < length + 1 ? (index | 0) - 1 : -1;
+    return index >= 1 && index < length + 1 ? Math.floor(index) - 1 : -1;
 };`;
 
 /**
@@ -550,6 +550,14 @@ const listGet = (list, idx) => {
     return listGetSlow(list, idx);
 }`;
 
+baseFunctions.replaceNumericItem = `const replaceNumericItem = (list, idx, value) => {
+    const items = list.value;
+    if (idx >= 1 && idx < items.length + 1) {
+        items[Math.floor(idx) - 1] = value;
+        list._monitorUpToDate = false;
+    }
+};`;
+
 /**
  * Replace a value in a list.
  * @param {import('../engine/variable')} list The list
@@ -565,9 +573,8 @@ runtimeFunctions.listReplace = `const listReplaceSlow = (list, idx, value) => {
     list._monitorUpToDate = false;
 };
 const listReplace = (list, idx, value) => {
-    if (typeof idx === 'number' && idx >= 1 && idx <= list.value.length) {
-        list.value[(idx | 0) - 1] = value;
-        list._monitorUpToDate = false;
+    if (typeof idx === 'number') {
+        replaceNumericItem(list, idx, value);
     } else {
         listReplaceSlow(list, idx, value);
     }

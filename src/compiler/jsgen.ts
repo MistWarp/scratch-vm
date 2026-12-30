@@ -461,6 +461,24 @@ class JSGenerator {
         return `${this.descendInputAt(input, Precedence.CALL)}.toLowerCase()`;
     }
 
+    descendListGet (node: Inputs, asNumber: boolean) {
+        const list = this.referenceVariable(required(node.list));
+        const index = reporter(node.index);
+        if (environment.supportsNullishCoalescing) {
+            let position: string | undefined;
+            if (index.isAlwaysType(InputType.NUMBER_INTERPRETABLE | InputType.NUMBER_NAN)) {
+                position = this.descendInputAt(index.toType(InputType.NUMBER_INDEX), Precedence.ADDITIVE);
+            } else if (index.isConstant('last')) {
+                position = `${list}.value.length`;
+            }
+            if (position) {
+                const item = `${list}.value[${position} - 1]`;
+                return asNumber ? primary(item) : expression(`${item} ?? ""`, Precedence.NULLISH);
+            }
+        }
+        return primary(`listGet(${list}.value, ${this.descendInputAt(index, Precedence.LOWEST)})`);
+    }
+
     /**
      * @param {IntermediateInput} block Input node to compile.
      * @returns {Expression} Compiled input and how tightly it binds.
@@ -489,16 +507,19 @@ class JSGenerator {
         case InputOpcode.CAST_BOOLEAN:
             return primary(`toBoolean(${argument(node.target)})`);
         case InputOpcode.CAST_NUMBER: {
-            if (required(node.target).isAlwaysType(InputType.BOOLEAN)) {
-                return unaryPlus(at(node.target, Precedence.UNARY));
+            const target = required(node.target);
+            if (target.isAlwaysType(InputType.BOOLEAN)) {
+                return unaryPlus(at(target, Precedence.UNARY));
             }
             const temp = this.localVariables.next();
             this.expressionTempVariables.push(temp);
-            if (required(node.target).isAlwaysType(InputType.NUMBER_OR_NAN)) {
-                const value = at(node.target, Precedence.LOWEST);
+            if (target.isAlwaysType(InputType.NUMBER_OR_NAN)) {
+                const value = at(target, Precedence.LOWEST);
                 return expression(`(${temp} = ${value}) === ${temp} ? ${temp} : 0`, Precedence.CONDITIONAL);
             }
-            const value = unaryPlus(at(node.target, Precedence.UNARY)).js;
+            const input = target.opcode === InputOpcode.LIST_GET ?
+                this.descendListGet(target.inputs, true).js : at(target, Precedence.UNARY);
+            const value = unaryPlus(input).js;
             return expression(`(${temp} = ${value}) === ${temp} ? ${temp} : 0`, Precedence.CONDITIONAL);
         }
         case InputOpcode.CAST_NUMBER_OR_NAN:
@@ -555,19 +576,8 @@ class JSGenerator {
             return primary(`listContains(${this.referenceVariable(required(node.list))}, ${argument(node.item)})`);
         case InputOpcode.LIST_CONTENTS:
             return primary(`listContents(${this.referenceVariable(required(node.list))})`);
-        case InputOpcode.LIST_GET: {
-            const list = this.referenceVariable(required(node.list));
-            if (environment.supportsNullishCoalescing) {
-                if (reporter(node.index).isAlwaysType(InputType.NUMBER_INTERPRETABLE | InputType.NUMBER_NAN)) {
-                    const index = at(reporter(node.index).toType(InputType.NUMBER_INDEX), Precedence.ADDITIVE);
-                    return expression(`${list}.value[${index} - 1] ?? ""`, Precedence.NULLISH);
-                }
-                if (reporter(node.index).isConstant('last')) {
-                    return expression(`${list}.value[${list}.value.length - 1] ?? ""`, Precedence.NULLISH);
-                }
-            }
-            return primary(`listGet(${list}.value, ${argument(node.index)})`);
-        }
+        case InputOpcode.LIST_GET:
+            return this.descendListGet(node, false);
         case InputOpcode.LIST_INDEX_OF:
             return primary(`listIndexOf(${this.referenceVariable(required(node.list))}, ${argument(node.item)})`);
         case InputOpcode.LIST_LENGTH:
@@ -1159,9 +1169,12 @@ class JSGenerator {
             this.source += `listInsert(${list}, ${this.descendInputAt(reporter(node.index), Precedence.LOWEST)}, ${item});\n`;
             break;
         }
-        case StackOpcode.LIST_REPLACE:
-            this.source += `listReplace(${this.referenceVariable(required(node.list))}, ${this.descendInputAt(reporter(node.index), Precedence.LOWEST)}, ${this.descendInputAt(reporter(node.item), Precedence.LOWEST)});\n`;
+        case StackOpcode.LIST_REPLACE: {
+            const index = reporter(node.index);
+            const replace = index.isAlwaysType(InputType.NUMBER_OR_NAN) ? 'replaceNumericItem' : 'listReplace';
+            this.source += `${replace}(${this.referenceVariable(required(node.list))}, ${this.descendInputAt(index, Precedence.LOWEST)}, ${this.descendInputAt(reporter(node.item), Precedence.LOWEST)});\n`;
             break;
+        }
         case StackOpcode.LIST_SHOW:
             this.source += `runtime.monitorBlocks.changeBlock({ id: "${sanitize(required(node.list).id)}", element: "checkbox", value: true }, runtime);\n`;
             break;

@@ -22,6 +22,37 @@ const scratchIndex = (index, length) => {
     return result === Cast.LIST_INVALID ? -1 : result - 1;
 };
 
+test('numeric list replacements change only valid items and invalidate their monitor', () => {
+    const replace = jsexecute.scopedEval('replaceNumericItem');
+    for (const items of [[], ['a'], ['a', 'b', 'c', 4, 5]]) {
+        for (const index of LIST_INDEXES) {
+            if (typeof index !== 'number') continue;
+            const position = scratchIndex(index, items.length);
+            const list = {value: items.slice(), _monitorUpToDate: true};
+            const expected = items.slice();
+            if (position !== -1) expected[position] = 'new';
+            replace(list, index, 'new');
+            assert.deepStrictEqual(list.value, expected, `index ${show(index)}`);
+            assert.strictEqual(list._monitorUpToDate, position === -1);
+        }
+    }
+});
+
+test('large valid list indices are not truncated to signed 32-bit integers', () => {
+    const {replaceNumericItem, listReplace, listGet} = jsexecute.scopedEval('({replaceNumericItem, listReplace, listGet})');
+    for (const length of [2 ** 31, TWO_32 - 1]) {
+        const list = {value: new Array(length), _monitorUpToDate: true};
+        replaceNumericItem(list, length, 'first');
+        assert.strictEqual(list.value[length - 1], 'first');
+        assert.strictEqual(listGet(list.value, String(length)), 'first');
+        listReplace(list, length + 0.5, 'second');
+        assert.strictEqual(list.value[length - 1], 'second');
+        listReplace(list, String(length), 'third');
+        assert.strictEqual(list.value[length - 1], 'third');
+        assert.deepStrictEqual(Object.keys(list.value), [String(length - 1)]);
+    }
+});
+
 test('compiled list helpers use the same index as Cast.toListIndex', () => {
     const {listIndex, listIndexSlow, listGet, listReplace, listInsert, listDelete} = jsexecute.scopedEval(
         '({listIndex, listIndexSlow, listGet, listReplace, listInsert, listDelete})'

@@ -125,23 +125,23 @@ yield* procedures["Zexit & verify"]();
 }
 if (("" + b0.value).toLowerCase() === "+") {
 yield* procedures["Zpop %n"](2);
-procedures["Zpush %n"](((a2 = +(b10.value[1 - 1] ?? "")) === a2 ? a2 : 0) + ((a3 = +(b10.value[2 - 1] ?? "")) === a3 ? a3 : 0));
+procedures["Zpush %n"](((a2 = +b10.value[1 - 1]) === a2 ? a2 : 0) + ((a3 = +b10.value[2 - 1]) === a3 ? a3 : 0));
 }
 if (("" + b0.value).toLowerCase() === "-") {
 yield* procedures["Zpop %n"](2);
-procedures["Zpush %n"](((a4 = +(b10.value[2 - 1] ?? "")) === a4 ? a4 : 0) - ((a5 = +(b10.value[1 - 1] ?? "")) === a5 ? a5 : 0));
+procedures["Zpush %n"](((a4 = +b10.value[2 - 1]) === a4 ? a4 : 0) - ((a5 = +b10.value[1 - 1]) === a5 ? a5 : 0));
 }
 if (("" + b0.value).toLowerCase() === "*") {
 yield* procedures["Zpop %n"](2);
-procedures["Zpush %n"](((a6 = +(b10.value[2 - 1] ?? "")) === a6 ? a6 : 0) * ((a7 = +(b10.value[1 - 1] ?? "")) === a7 ? a7 : 0));
+procedures["Zpush %n"](((a6 = +b10.value[2 - 1]) === a6 ? a6 : 0) * ((a7 = +b10.value[1 - 1]) === a7 ? a7 : 0));
 }
 if (("" + b0.value).toLowerCase() === "/") {
 yield* procedures["Zpop %n"](2);
-procedures["Zpush %n"](Math.floor((a8 = ((a9 = +(b10.value[2 - 1] ?? "")) === a9 ? a9 : 0) / ((a10 = +(b10.value[1 - 1] ?? "")) === a10 ? a10 : 0)) === a8 ? a8 : 0));
+procedures["Zpush %n"](Math.floor((a8 = ((a9 = +b10.value[2 - 1]) === a9 ? a9 : 0) / ((a10 = +b10.value[1 - 1]) === a10 ? a10 : 0)) === a8 ? a8 : 0));
 }
 if (("" + b0.value).toLowerCase() === "%") {
 yield* procedures["Zpop %n"](2);
-procedures["Zpush %n"](mod((a11 = +(b10.value[2 - 1] ?? "")) === a11 ? a11 : 0, (a12 = +(b10.value[1 - 1] ?? "")) === a12 ? a12 : 0));
+procedures["Zpush %n"](mod((a11 = +b10.value[2 - 1]) === a11 ? a11 : 0, (a12 = +b10.value[1 - 1]) === a12 ? a12 : 0));
 }
 if (("" + b0.value).toLowerCase() === "!") {
 yield* procedures["Zpop %n"](1);
@@ -194,20 +194,20 @@ b13._monitorUpToDate = b13._monitorUpToDate > 1 ? 2 : false;
 }
 if (("" + b0.value).toLowerCase() === ",") {
 yield* procedures["Zpop %n"](1);
-procedures["ZFAIL %s"]("did not expect ascii output: " + (b14.value[Math.floor(((a13 = +(b10.value[1 - 1] ?? "")) === a13 ? a13 : 0) + 1) - 1] ?? ""));
+procedures["ZFAIL %s"]("did not expect ascii output: " + (b14.value[Math.floor(((a13 = +b10.value[1 - 1]) === a13 ? a13 : 0) + 1) - 1] ?? ""));
 }
 if (("" + b0.value).toLowerCase() === "#") {
 yield* procedures["Znext char"]();
 }
 if (("" + b0.value).toLowerCase() === "g") {
 yield* procedures["Zpop %n"](2);
-yield* procedures["Zascii to number but it lies %s"](("" + (b1.value[Math.floor(((a14 = +(b10.value[1 - 1] ?? "")) === a14 ? a14 : 0) + 1) - 1] ?? ""))[Math.floor(((a15 = +(b10.value[2 - 1] ?? "")) === a15 ? a15 : 0) + 1) - 1] || "");
+yield* procedures["Zascii to number but it lies %s"](("" + (b1.value[Math.floor(((a14 = +b10.value[1 - 1]) === a14 ? a14 : 0) + 1) - 1] ?? ""))[Math.floor(((a15 = +b10.value[2 - 1]) === a15 ? a15 : 0) + 1) - 1] || "");
 procedures["Zpush %n"](b11.value);
 }
 if (("" + b0.value).toLowerCase() === "p") {
 yield* procedures["Zpop %n"](3);
-listReplace(b10, 1, ((a16 = +(b10.value[1 - 1] ?? "")) === a16 ? a16 : 0) + 1);
-listReplace(b10, 2, ((a17 = +(b10.value[2 - 1] ?? "")) === a17 ? a17 : 0) + 1);
+replaceNumericItem(b10, 1, ((a16 = +b10.value[1 - 1]) === a16 ? a16 : 0) + 1);
+replaceNumericItem(b10, 2, ((a17 = +b10.value[2 - 1]) === a17 ? a17 : 0) + 1);
 if (compareLessThan(b1.value.length, b10.value[1 - 1] ?? "")) {
 while (!compareEqual(b1.value.length, b10.value[1 - 1] ?? "")) {
 b1.value.push("");
@@ -221,7 +221,7 @@ listReplace(b1, b10.value[1 - 1] ?? "", "" + listGet(b1.value, b10.value[1 - 1] 
 yield;
 }
 }
-procedures["Winsert %s %n %s"](listGet(b1.value, b10.value[1 - 1] ?? ""), b10.value[2 - 1] ?? "", b15.value[Math.floor(((a18 = +(b10.value[3 - 1] ?? "")) === a18 ? a18 : 0) + 1) - 1] ?? "");
+procedures["Winsert %s %n %s"](listGet(b1.value, b10.value[1 - 1] ?? ""), b10.value[2 - 1] ?? "", b15.value[Math.floor(((a18 = +b10.value[3 - 1]) === a18 ? a18 : 0) + 1) - 1] ?? "");
 listReplace(b1, b10.value[1 - 1] ?? "", b11.value);
 }
 if (("" + b0.value).toLowerCase() === "&") {
